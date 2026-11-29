@@ -95,7 +95,8 @@ async def test_chat_keeps_model_name_and_payload(monkeypatch, ollama_wire, chat_
     installed.update({BASE, GRADER})
     assert await collect(chat_body) == [{"delta": "{}"}]
     assert sent == [{"model": BASE, "messages": [{"role": "system", "content": chat_body["system"]},
-                                                 {"role": "user", "content": "질문"}], "stream": True}]
+                                                 {"role": "user", "content": "질문"}], "stream": True,
+                     "think": False}]
 
 
 async def test_missing_grade_model_auto_falls_back_to_openai_and_logs(monkeypatch, ollama_wire, caplog):
