@@ -387,4 +387,57 @@ class RagEvalGuardsTest {
 
         assertThat(SealedRunGuard.retryAllowed(dir, ROW)).isFalse();
     }
+
+    // ---- sealed-v3 hybrid-rrf (pre-registered in 14절, measured after the v3 cosine/rerank rows) ----
+
+    @Test
+    void hybridRowNameIsItsOwnAndScoredOnceIndependentlyOfTheV3CosineRow() throws IOException {
+        String split = RagEvalMain.split(RagEvalMain.options(new String[] {"search", "--split", "sealed", "--set", "v3"}));
+        String cosineRow = RagEvalMain.rowId(split, "char800-v1", "cosine", false, 20);
+        String hybridRow = RagEvalMain.rowId(split, "char800-v1", RagEvalHybrid.MODE, false, 20);
+        assertThat(hybridRow).isEqualTo("sealed-v3_char800-v1_hybrid-rrf");
+        assertThat(RagEvalMain.rowId(split, "section-v1", RagEvalHybrid.MODE, false, 20))
+                .isEqualTo("sealed-v3_section-v1_hybrid-rrf");
+        SealedRunGuard.begin(dir, cosineRow);   // the v3 cosine row is finished
+        Files.writeString(SealedRunGuard.results(dir, cosineRow), "{}\n");
+
+        SealedRunGuard.begin(dir, hybridRow);
+
+        assertThat(SealedRunGuard.marker(dir, hybridRow)).exists();
+        assertThatThrownBy(() -> SealedRunGuard.begin(dir, cosineRow)).isInstanceOf(IllegalStateException.class);
+        Files.writeString(SealedRunGuard.results(dir, hybridRow), "{}\n");
+        assertThatThrownBy(() -> SealedRunGuard.begin(dir, hybridRow)).isInstanceOf(IllegalStateException.class);
+        assertThat(SealedRunGuard.retryAllowed(dir, hybridRow)).isFalse();
+    }
+
+    @Test
+    void hybridRowFailureWithoutResultAllowsOneRetryLikeAnyOtherSealedRow() throws IOException {
+        String hybridRow = "sealed-v3_section-v1_hybrid-rrf";
+        SealedRunGuard.begin(dir, hybridRow);
+        SealedRunGuard.recordFailure(dir, hybridRow, new IllegalStateException("boom"), 4);
+
+        assertThat(SealedRunGuard.retryAllowed(dir, hybridRow)).isTrue();
+        SealedRunGuard.begin(dir, hybridRow);
+        assertThat(SealedRunGuard.retryAllowed(dir, hybridRow)).isFalse();
+    }
+
+    @Test
+    void sealedHybridNeedsThePreRegistrationSectionAndOnlyRunsOnV3() throws IOException {
+        Path report = dir.resolve("report.md");
+        Files.writeString(report, "## 11. sealed-v3 동결 결정\n");
+
+        assertThatThrownBy(() -> RagEvalSearch.requireHybridAllowed(RagEvalHybrid.MODE, RagEvalMain.SealedSet.V3, report))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("sealed-v3 하이브리드 사전 등록");
+        assertThatThrownBy(() -> RagEvalSearch.requireHybridAllowed(RagEvalHybrid.MODE, RagEvalMain.SealedSet.V2,
+                Path.of("../docs/PT-86_RAG_EVAL.md"))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> RagEvalSearch.requireHybridAllowed(RagEvalHybrid.MODE, RagEvalMain.SealedSet.V1,
+                Path.of("../docs/PT-86_RAG_EVAL.md"))).isInstanceOf(IllegalArgumentException.class);
+        // other modes and dev (no sealed set) are not affected
+        RagEvalSearch.requireHybridAllowed("cosine", RagEvalMain.SealedSet.V3, report);
+        RagEvalSearch.requireHybridAllowed(RagEvalHybrid.MODE, null, report);
+        // the committed report has the pre-registration
+        RagEvalSearch.requireHybridAllowed(RagEvalHybrid.MODE, RagEvalMain.SealedSet.V3,
+                Path.of("../docs/PT-86_RAG_EVAL.md"));
+    }
 }

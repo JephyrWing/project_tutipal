@@ -31,7 +31,38 @@ import com.my.tutipal_back.rag.service.RagSearchService;
  */
 final class RagEvalSearch {
 
+    /** Modes a search row can run. */
+    static final List<String> MODES = List.of("cosine", "rerank", RagEvalHybrid.MODE);
+
+    /**
+     * Pre-registration heading the hybrid row needs in docs/PT-86_RAG_EVAL.md (in addition to the v3 frozen section),
+     * so the fusion and adoption rules are committed before any hybrid row is scored.
+     */
+    static final String HYBRID_PREREGISTERED_HEADING = "## 14. sealed-v3 하이브리드 사전 등록";
+
     private RagEvalSearch() {
+    }
+
+    /** One ranking path: RagSearchService::search, or the harness-only hybrid. */
+    interface Searcher {
+        List<RagHit> search(Long sessionId, String query, int limit);
+    }
+
+    /**
+     * Hybrid rows are scored only on dev or sealed-v3 (the pre-registered set) and need the pre-registration section;
+     * other modes are unaffected.
+     */
+    static void requireHybridAllowed(String mode, RagEvalMain.SealedSet sealedSet, Path report) throws IOException {
+        if (!RagEvalHybrid.MODE.equals(mode) || sealedSet == null) {
+            return;
+        }
+        if (sealedSet != RagEvalMain.SealedSet.V3) {
+            throw new IllegalArgumentException("hybrid-rrf is pre-registered for sealed-v3 only, not " + sealedSet.id());
+        }
+        if (!Files.exists(report) || !Files.readString(report).contains(HYBRID_PREREGISTERED_HEADING)) {
+            throw new IllegalStateException("write the pre-registration (\"" + HYBRID_PREREGISTERED_HEADING
+                    + "\") into docs/PT-86_RAG_EVAL.md before running a sealed hybrid-rrf row");
+        }
     }
 
     /** Records the latency and outcome of each rerank call. */
@@ -69,9 +100,13 @@ final class RagEvalSearch {
         String split = RagEvalMain.split(args);   // "sealed" + --set v2 -> "sealed-v2"
         String chunker = args.getOrDefault("chunker", Chunker.CHAR_V1);
         String mode = args.getOrDefault("mode", "cosine");
+        if (!MODES.contains(mode)) {
+            throw new IllegalArgumentException("unknown mode " + mode + " " + MODES);
+        }
         boolean rerank = "rerank".equals(mode);
+        boolean hybrid = RagEvalHybrid.MODE.equals(mode);
         int candidates = Integer.parseInt(args.getOrDefault("candidates", "20"));
-        String label = args.getOrDefault("label", rerank ? "rerank" : "cosine");
+        String label = args.getOrDefault("label", mode);
         Duration timeout = RagEvalMain.duration(args.getOrDefault("timeout", "10s"));
         Path resultDir = RagEvalMain.OUT.resolve("results");
         Files.createDirectories(resultDir);
@@ -85,6 +120,7 @@ final class RagEvalSearch {
         if (isSealed) {
             sealed = RagEvalMain.requireSealedUnchanged(RagEvalMain.ROOT, sealedSet);   // mismatch -> abort
             RagEvalMain.requireFrozenDecisions(Path.of("../docs/PT-86_RAG_EVAL.md"), sealedSet);
+            requireHybridAllowed(mode, sealedSet, Path.of("../docs/PT-86_RAG_EVAL.md"));
             if (Files.exists(SealedRunGuard.marker(resultDir, rowId)) && !SealedRunGuard.retryAllowed(resultDir, rowId)) {
                 throw new IllegalStateException("sealed row already scored once: " + rowId);
             }
@@ -109,7 +145,12 @@ final class RagEvalSearch {
         }
         RagRerankProperties props = RagEvalMain.properties(rerank, candidates, timeout);
         RagSearchService service = RagEvalMain.service(ai, repo, reranker, props);
-        int callLimit = Math.max(RagEvalMain.LIMIT, props.candidates());
+        // hybrid: BM25 indexes are built here, once per session (outside the timed search calls, like a DB index)
+        Searcher searcher = hybrid
+                ? new RagEvalHybrid(ai, repo, model, RagEvalMain.chunks(RagEvalMain.corpus(), chunker))
+                : service::search;
+        // hybrid returns its whole fused list (<= 2 x 20) so MRR@N covers every fused candidate
+        int callLimit = hybrid ? 2 * RagEvalBm25.TOP : Math.max(RagEvalMain.LIMIT, props.candidates());
         Map<String, String> sessionOfFile = new HashMap<>();
         for (RagEvalMain.Doc d : RagEvalMain.corpus()) {
             sessionOfFile.put(d.filename(), d.session());
@@ -120,7 +161,7 @@ final class RagEvalSearch {
         }
         int[] scored = {0};
         try {
-            measure(split, chunker, mode, rerank, label, rowId, sealed, model, repo, reranker, props, service, callLimit,
+            measure(split, chunker, mode, rerank, label, rowId, sealed, model, repo, reranker, props, searcher, callLimit,
                     sessionOfFile, queries, timeout, resultDir, scored, args.getOrDefault("rerank-model", ""));
         } catch (Exception e) {
             if (isSealed) {
@@ -132,7 +173,7 @@ final class RagEvalSearch {
 
     private static void measure(String split, String chunker, String mode, boolean rerank, String label, String rowId,
                                 Map<String, Object> sealed, String model, InMemoryRagSearchRepository repo,
-                                TimedRerankClient reranker, RagRerankProperties props, RagSearchService service,
+                                TimedRerankClient reranker, RagRerankProperties props, Searcher service,
                                 int callLimit, Map<String, String> sessionOfFile, List<RagEvalMain.Query> queries,
                                 Duration timeout, Path resultDir, int[] scored, String rerankModel) throws Exception {
 
@@ -157,6 +198,8 @@ final class RagEvalSearch {
         int rerankCalls = 0;
         int rerankErrors = 0;
         int over2s = 0;
+        int belowThresholdHits = 0;   // hybrid: BM25-side hits in the top 3 whose cosine similarity is < 0.5
+        int belowThresholdQueries = 0;
         for (RagEvalMain.Query q : queries) {
             reranker.reset();
             long started = System.nanoTime();
@@ -177,6 +220,9 @@ final class RagEvalSearch {
             int leaks = (int) top.stream().filter(h -> !q.session().equals(sessionOfFile.get(h.filename()))).count();
             leakHits += leaks;
             leakQueries += leaks > 0 ? 1 : 0;
+            int below = (int) top.stream().filter(h -> !(h.similarity() >= RagEvalHybrid.MIN_SIMILARITY)).count();
+            belowThresholdHits += below;
+            belowThresholdQueries += below > 0 ? 1 : 0;
             boolean hit = false;
             double r3 = 0;
             double rn = 0;
@@ -248,6 +294,16 @@ final class RagEvalSearch {
         summary.put("rerank_over_2s", over2s);
         summary.put("rerank_p50_ms", rerankMs.isEmpty() ? null : RagEvalMain.round(RagEvalMain.percentile(rerankMs, 50), 2));
         summary.put("rerank_p95_ms", rerankMs.isEmpty() ? null : RagEvalMain.round(RagEvalMain.percentile(rerankMs, 95), 2));
+        if (RagEvalHybrid.MODE.equals(mode)) {   // 14절: fusion parameters and how often BM25 brought in sub-0.5 chunks
+            Map<String, Object> h = new LinkedHashMap<>();
+            h.put("bm25", "char-bigram k1=" + RagEvalBm25.K1 + " b=" + RagEvalBm25.B + " top=" + RagEvalBm25.TOP);
+            h.put("cosine", "top=" + RagEvalBm25.TOP + " similarity>=" + RagEvalHybrid.MIN_SIMILARITY);
+            h.put("rrf_k", RagEvalBm25.RRF_K);
+            h.put("gate", "empty when no cosine hit >= " + RagEvalHybrid.MIN_SIMILARITY);
+            h.put("below_threshold_hits_in_top3", belowThresholdHits);
+            h.put("below_threshold_queries", belowThresholdQueries);
+            summary.put("hybrid", h);
+        }
         summary.put("timeout_ms", timeout.toMillis());
         summary.put("warmup_excluded", RagEvalMain.WARMUP);
         summary.put("run_at", OffsetDateTime.now().toString());

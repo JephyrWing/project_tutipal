@@ -31,7 +31,7 @@ import tools.jackson.databind.json.JsonMapper;
  * PT-86 RAG evaluation harness (Gradle task ragEval; not part of test/build). Commands:
  * <pre>
  * embed  --base-url URL --key K                 corpus chunks (both chunkers) + all queries -> embedding cache
- * search --split dev|sealed [--set v1|v2|v3] --chunker C --mode cosine|rerank [--label L --candidates N
+ * search --split dev|sealed [--set v1|v2|v3] --chunker C --mode cosine|rerank|hybrid-rrf [--label L --candidates N
  *        --rerank-url URL --key K --timeout 10s --model M --force]  one result row (sealed v2/v3 rows: "sealed-v2_*",
  *        "sealed-v3_*")
  * sealed-check [--set v1|v2|v3] [--root DIR]  hash guard only

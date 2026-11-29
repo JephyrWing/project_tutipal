@@ -21,11 +21,15 @@ index_meta = json.loads((out_dir / "cache/index-meta.json").read_text(encoding="
 # sealed-v2 (2026-11-29 re-freeze) and sealed-v3 (90 queries) rows go to their own blocks so the v1 rows/extras
 # stay as recorded
 v2_keys = sorted(k for k in rows if rows[k]["split"] == "sealed-v2")
-v3_keys = sorted(k for k in rows if rows[k]["split"] == "sealed-v3")
-v1_keys = sorted((k for k in rows if k not in v2_keys and k not in v3_keys),
+v3_all = sorted(k for k in rows if rows[k]["split"] == "sealed-v3")
+# sealed-v3 hybrid-rrf rows (pre-registered in 14절, measured after the v3 block was recorded) get their own block
+v3h_keys = [k for k in v3_all if rows[k].get("mode") == "hybrid-rrf"]
+v3_keys = [k for k in v3_all if k not in v3h_keys]
+v1_keys = sorted((k for k in rows if k not in v2_keys and k not in v3_all),
                  key=lambda k: (rows[k]["split"] != "dev", k))
 v2_extras = extras.pop("sealed_v2", None)
 v3_extras = extras.pop("sealed_v3", None)
+v3h_extras = extras.pop("sealed_v3_hybrid", None)
 result = {
     "card": "PT-86",
     "report": "docs/PT-86_RAG_EVAL.md",
@@ -39,6 +43,8 @@ if v2_keys or v2_extras:
     result["sealed_v2"] = {**(v2_extras or {}), "rows": [rows[k] for k in v2_keys]}
 if v3_keys or v3_extras:   # each v3 row carries its own "subset_new60" block (secondary report, frozen in 11절)
     result["sealed_v3"] = {**(v3_extras or {}), "rows": [rows[k] for k in v3_keys]}
+if v3h_keys or v3h_extras:
+    result["sealed_v3_hybrid"] = {**(v3h_extras or {}), "rows": [rows[k] for k in v3h_keys]}
 target = repo / "docs/eval/PT-86_rag_eval_results.json"
 target.parent.mkdir(parents=True, exist_ok=True)
 target.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
