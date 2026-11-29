@@ -12,6 +12,7 @@ const { createFocusCollector } = require('./focusCollector.cjs')
 const { canProbe, startFocusProbe } = require('./focusProbe.cjs')
 const { createFocusTransport } = require('./focusTransport.cjs')
 const { widgetChatContext } = require('./widgetChatContext.cjs')
+const { registerConversationNavigation } = require('./conversationNavigation.cjs')
 
 /**
  * Spring 업무 서버 주소. React 화면은 설치 패키지의 dist에 내장한다.
@@ -269,6 +270,17 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(async () => {
     bridge = await startBridge(BACKEND, { onAuthBoundary: stopScreenAnalysis })
     BASE = bridge.base
+    registerConversationNavigation(ipcMain, {
+      getWindows: () => [mainWindow, widgetWindow],
+      getBase: () => BASE.href,
+      openPath: async path => {
+        if (!mainWindow) mainWindow = createMainWindow()
+        await mainWindow.loadURL(new URL(path, BASE).href)
+        if (mainWindow.isMinimized()) mainWindow.restore()
+        mainWindow.show()
+        mainWindow.focus()
+      },
+    })
     session.defaultSession.cookies.on('changed', (_event, cookie) => {
       const domain = cookie.domain?.replace(/^\./, '')
       if (cookie.name === 'TUTIPAL_SESSION' && (!domain || BACKEND.hostname === domain || BACKEND.hostname.endsWith('.' + domain))) bridge.invalidateAuth()
