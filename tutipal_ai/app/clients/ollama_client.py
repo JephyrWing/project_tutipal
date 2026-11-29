@@ -86,8 +86,9 @@ async def chat_stream(settings: ModelSettings, messages: list[dict], json_mode: 
         for attempt in range(2):
             async with client.stream("POST", f"{_base_url(settings)}/api/chat", json=payload) as response:
                 if response.status_code != 200:
-                    # A model without thinking support may refuse `think`: retry once without the field.
-                    if attempt == 0 and "think" in payload and await _rejects_think(response):
+                    # A model without thinking support refuses think=true with 400: retry once without the field.
+                    # Never for think=false (grading, MODEL_THINK=false): dropping it would turn thinking back on.
+                    if attempt == 0 and payload.get("think") is True and await _rejects_think(response):
                         payload = {key: value for key, value in payload.items() if key != "think"}
                         continue
                     raise ModelUnavailable("model rejected request")

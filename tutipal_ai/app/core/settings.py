@@ -46,6 +46,11 @@ def parse_think(raw: str) -> bool:
     return value == "true"
 
 
+def validate_think_setting() -> None:
+    """Startup check of MODEL_THINK only; the other model settings stay checked per request."""
+    parse_think(_setting("MODEL_THINK", default="false"))
+
+
 def load_model_settings() -> ModelSettings:
     dimensions = int(_setting("EMBEDDING_DIMENSIONS", default="1024"))
     if dimensions != 1024:

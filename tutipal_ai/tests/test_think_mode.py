@@ -103,6 +103,16 @@ async def test_app_refuses_to_start_with_invalid_model_think(monkeypatch):
             pass
 
 
+@pytest.mark.parametrize(("name", "value"), [("OPENAI_MAX_COMPLETION_TOKENS", "abc"), ("EMBEDDING_DIMENSIONS", "768")])
+async def test_other_invalid_model_settings_do_not_block_startup(monkeypatch, name, value):
+    """Only MODEL_THINK is checked at startup; rerank/focus/insights must keep starting (other settings: per request)."""
+    monkeypatch.setenv(name, value)
+    async with lifespan(app):
+        pass
+    with pytest.raises(ValueError):
+        load_model_settings()
+
+
 # --- every generation path sends think ----------------------------------------------------------------------------
 
 async def test_chat_sends_think_false_by_default(wire):
@@ -216,14 +226,34 @@ async def test_other_400_is_not_retried(wire):
     assert len(wire["sent"]) == 1
 
 
-async def test_think_rejection_is_retried_only_once(wire):
+async def test_think_rejection_is_retried_only_once(monkeypatch, wire):
+    monkeypatch.setenv("MODEL_THINK", "true")
     rejection = httpx.Response(400, json={"error": "does not support thinking"})
     wire["replies"] = [rejection, httpx.Response(400, json={"error": "does not support thinking"})]
     assert await _chat() == [{"error": "llm_unavailable"}]
     assert len(wire["sent"]) == 2
 
 
-async def test_oversized_400_body_is_not_treated_as_think_rejection(wire):
+async def test_think_false_rejection_is_not_retried(wire):
+    """Dropping think=false would let Ollama turn thinking back on, so a refusal of false stays an error."""
+    wire["replies"] = [_no_thinking, _no_thinking]
+    assert await _chat() == [{"error": "llm_unavailable"}]
+    assert len(wire["sent"]) == 1
+    assert wire["sent"][0]["think"] is False
+
+
+@pytest.mark.parametrize("think", ["true", "false"])
+async def test_grading_think_rejection_is_not_retried(monkeypatch, wire, think):
+    monkeypatch.setenv("MODEL_THINK", think)
+    monkeypatch.setenv("GRADE_MODEL_NAME", GRADER)
+    wire["replies"] = [_no_thinking, _no_thinking]
+    assert await _chat(purpose="grade") == [{"error": "llm_unavailable"}]
+    assert len(wire["sent"]) == 1
+    assert wire["sent"][0]["think"] is False
+
+
+async def test_oversized_400_body_is_not_treated_as_think_rejection(monkeypatch, wire):
+    monkeypatch.setenv("MODEL_THINK", "true")
     wire["replies"] = [httpx.Response(400, content=b"x" * (ollama_client.THINK_REJECTION_LIMIT + 1) + b"think")]
     assert await _chat() == [{"error": "llm_unavailable"}]
     assert len(wire["sent"]) == 1

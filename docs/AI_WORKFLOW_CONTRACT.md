@@ -550,10 +550,10 @@ Ollama는 요청에 `think`가 없으면 생각 기능이 있는 모델(`qwen3.5
 
 | 항목 | 내용 |
 | --- | --- |
-| 설정 | FastAPI `MODEL_THINK`: `"true"` 또는 `"false"`(대소문자·앞뒤 공백 무시), 기본·빈 값 `false`. 그 밖의 값(`1`, `yes`, `on` 등)은 설정 오류이고 앱이 시작하지 않는다 |
+| 설정 | FastAPI `MODEL_THINK`: `"true"` 또는 `"false"`(대소문자·앞뒤 공백 무시), 기본·빈 값 `false`. 그 밖의 값(`1`, `yes`, `on` 등)은 설정 오류이고 앱이 시작하지 않는다. 시작 단계에서는 `MODEL_THINK`만 검사한다(다른 모델 설정은 기존처럼 요청마다) |
 | 적용 범위 | `ollama_client.chat_stream`의 채점이 아닌 모든 호출에 `think`를 명시한다. 모든 생성 경로가 이 함수를 거친다: `/v1/chat`(Spring 튜터 채팅, 화면 요약·질문, 문제 만들기 `QuizAi`), `/v1/agent/chat` 답변, PT-84 문항 변형 생성·검증, `/v1/agent/summarize`(PT-106) |
 | 채점 | `purpose=grade`는 설정과 관계없이 `think=false`와 9절 조건 그대로다 |
-| 생각 미지원 모델 | Ollama 0.40.18은 생각 기능이 없는 모델에 `think=true`를 보내면 모델을 올리기 전에 400 `"<model>" does not support thinking`을 돌려준다(`gemma3:4b`로 확인). 오류 본문에 `think`가 있는 400이면 `think`를 빼고 **한 번만** 다시 보낸다. 다른 400·재시도 실패는 기존과 같이 `llm_unavailable` |
+| 생각 미지원 모델 | Ollama 0.40.18은 생각 기능이 없는 모델에 `think=true`를 보내면 모델을 올리기 전에 400 `"<model>" does not support thinking`을 돌려준다(`gemma3:4b`로 확인). `think=true`를 보냈다가 오류 본문에 `think`가 있는 400을 받았을 때만 `think`를 빼고 **한 번만** 다시 보낸다. `think=false`(기본, 채점 포함)가 거절되면 다시 보내지 않고 `llm_unavailable`이다: `think`를 빼면 Ollama가 생각을 다시 켜기 때문이다(0.40.18이 미지원 모델의 `false`를 거절하지 않는다는 실측은 없다). 다른 400·재시도 실패도 `llm_unavailable` |
 | 생각 조각 | `think=true`일 때 Ollama는 생각을 `message.thinking`으로 따로 보낸다. 답변 조각은 `message.content`만이며 생각은 내보내지 않는다(수정 전에도 같았다). 생각만 하고 본문 없이 끝나면 기존 빈 답변 처리(Agent `llm_unavailable`, 요약 502 `empty_summary`, 변형 `invalid_format`)를 따른다 |
 | 바꾸지 않은 것 | `options`·`num_ctx`·온도는 채점 외 경로에 보내지 않는다(서버·Modelfile 값). OpenAI 경로 본문은 바뀌지 않는다 |
 | 운영 반영 | AI 노드 `.env.ai-node`에 값을 넣을 필요가 없다(기본 `false`). 생각을 켜 보려면 `MODEL_THINK=true` 후 컨테이너를 다시 만든다 |

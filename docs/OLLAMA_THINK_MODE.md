@@ -27,8 +27,8 @@ FastAPI의 모든 텍스트 생성은 `inference_service.stream_chat` → `ollam
 
 ## 3. 수정
 
-- `MODEL_THINK`(기본 `false`, `true`/`false` 외 값은 시작 거부)를 채점 외 모든 `chat_stream` 호출에 `think`로 명시한다. 채점은 그대로 `false`.
-- 생각을 지원하지 않는 모델이 `think`를 400(`does not support thinking`)으로 거절하면 `think` 없이 한 번만 다시 보낸다. Ollama 0.40.18에서 `gemma3:4b`(생각 미지원)에 `think=true`를 보내면 모델을 올리기 전에 400 `"gemma3:4b" does not support thinking`이 온다. `think=false`는 Ollama 서버가 생각 미지원 모델에도 거절하지 않는다(거절 조건이 `think=true`일 때뿐). 이번 점검에서는 다른 모델을 올리지 않기 위해 `gemma3:4b`에 `think=false`를 실제로 보내 보지는 않았고, 만약 거절되더라도 위 재시도가 처리한다(모의 검사로 확인).
+- `MODEL_THINK`(기본 `false`, `true`/`false` 외 값은 시작 거부, 시작 시에는 이 값만 검사)를 채점 외 모든 `chat_stream` 호출에 `think`로 명시한다. 채점은 그대로 `false`.
+- `think=true`를 보냈는데 생각을 지원하지 않는 모델이 400(`does not support thinking`)으로 거절하면 `think` 없이 한 번만 다시 보낸다. `think=false`(기본·채점)가 거절되면 다시 보내지 않고 오류로 끝낸다(`think`를 빼면 Ollama가 생각을 켜므로). Ollama 0.40.18에서 `gemma3:4b`(생각 미지원)에 `think=true`를 보내면 모델을 올리기 전에 400 `"gemma3:4b" does not support thinking`이 온다. `think=false`는 Ollama 서버가 생각 미지원 모델에도 거절하지 않는다(거절 조건이 `think=true`일 때뿐). 이번 점검에서는 다른 모델을 올리지 않기 위해 `gemma3:4b`에 `think=false`를 실제로 보내 보지는 않았다. 만약 거절된다면 그 모델은 `llm_unavailable`이 되며(채점은 선생님 채점으로), 생각이 켜진 채로 몰래 다시 보내지 않는 쪽을 택했다.
 - 생각 조각(`message.thinking`)은 답변으로 내보내지 않는다(기존 동작을 주석과 검사로 고정).
 
 ## 4. 실모델 스모크
