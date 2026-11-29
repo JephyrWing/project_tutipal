@@ -60,6 +60,19 @@ docker compose --env-file infra/.env.local -f infra/docker-compose.local.yml dow
 
 로컬과 운영 Compose는 프로젝트 이름과 DB 볼륨이 분리된다. 운영 데이터에 개발용 스키마를 덮어쓰지 않도록 구분한다.
 
+### 시연용 더미 데이터 (PT-56 · WBS-TUT-0048)
+
+로컬 Compose가 떠 있고 백엔드가 한 번 기동해 Flyway가 끝난 뒤에 실행한다. 로컬 DB(`tutipal-db`)에만 넣으며 운영 DB에는 쓰지 않는다.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File infra/seed/seed-demo.ps1
+```
+
+- 원본은 `infra/seed/demo-seed.sql`이다. 다시 실행해도 안전하다. 계정 이름은 맞추고, 시연 방은 초대 코드(`DEMJAV`·`DEMENG`·`DEMMTH`)로 방마다 확인해 없는 방만 그 방의 데이터와 함께 만든다. 방 안의 일부 데이터만 지웠다면 그 방을 지운 뒤 다시 실행한다.
+- 계정은 개발 로그인 계정(`dev-1`~`dev-9`)과 같다. `DEV_LOGIN=true`에서 `POST /dev/login?n=1~9`로 들어간다. 1 김선생(코딩·수학 선생님), 2 이선생(영어 선생님), 3~8 학생, 9 운영 관리자(ADMIN).
+- 넣는 데이터: 방 3개(진행 중 2, 종료 1), 이해도 질문 7개(마감)와 답안 23개(자동·AI·선생님 판정), 개념 태그 3개와 학생 질문 9개(이해도 대시보드·질문 군집화), 도움 요청 2건(대기 1), 공지 3개, 게시글 4개와 댓글 5개.
+- 자료(PDF·RAG 조각)와 AI 대화 기록은 넣지 않는다. 임베딩이 필요해 실제 업로드 흐름으로 만든다.
+
 ## 4. Electron 실행과 패키징
 
 ```powershell
