@@ -13,7 +13,7 @@ const temp = await mkdtemp(path.join(os.tmpdir(), 'tutipal-screen-detail-'))
 const entry = `
 import React from 'react';import{createRoot}from'react-dom/client';import{MemoryRouter}from'react-router-dom';import Widget from '/src/pages/WidgetPage.jsx';
 import '/src/styles/global.css';import '/src/styles/app.css';
-window.context={topic:'수학'};window.settings={enabled:true};window.target='ok';window.captures=0;
+window.context={mode:'personal',topic:'수학'};window.settings={enabled:true,sourceId:'window:A'};window.target='ok';window.captures=0;
 window.desktop={getWidgetChatContext:async()=>{if(window.contextGate)await window.contextGate;return {...window.context}},
  onWidgetChatContextChanged:cb=>{window.fireContext=cb;return()=>{}},captureScreen:async()=>{window.captures++;return{status:window.target,image:'SYNTHETIC_IMAGE',changed:true,sourceId:'window:A'}},
  getScreenTargetStatus:async()=>({status:window.target}),getScreenSettings:async()=>({...window.settings}),getReviewDeletionState:async()=>false,
@@ -43,14 +43,17 @@ try {
   await page.route(url=>url.pathname.startsWith('/api/'),async route=>{
     const name=new URL(route.request().url()).pathname
     const json=(body,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(body)}).catch(()=>{})
-    if(name==='/api/auth/csrf')return json({headerName:'X-CSRF',token:'synthetic'})
+    if(name==='/api/users/me')return json({id:1,role:'USER'})
+  if(name.startsWith('/api/sessions/'))return json({id:Number(name.split('/').at(-1)),myRole:'STUDENT',topic:'수학',ended:false})
+  if(name==='/api/conversations')return json({id:'31'})
+  if(name==='/api/auth/csrf')return json({headerName:'X-CSRF',token:'synthetic'})
     if(name==='/api/review/observe')return json({})
     if(name==='/api/screen'){screens.push(route.request().postDataJSON());if(accessStatus)return json({status:accessStatus,message:'수업이 종료됐어요'},accessStatus);const own={schemaVersion:1,status,summary:status==='ready'?summary:null,detail:status==='ready'&&!invalid?detail:null,warnings:[],text:summary};if(screenGate)await screenGate.promise;return json(own)}
-    if(name==='/api/tutor/chat'){
+    if(/^\/api\/conversations\/[1-9]\d*\/messages$/.test(name)){
       chats.push(route.request().postDataJSON());const own=chats.length
       if(gate)await gate.promise
       if(fail)return json({message:'모의 연결 실패'},503)
-      return route.fulfill({contentType:'text/event-stream',body:'event: delta\ndata: '+JSON.stringify({t:'답변 '+own})+'\n\nevent: done\ndata: {}\n\n'}).catch(()=>{})
+      return route.fulfill({contentType:'text/event-stream',body:'event: delta\ndata: '+JSON.stringify({t:'답변 '+own})+'\n\nevent: saved\ndata: {"userMessageId":"11","assistantMessageId":"12"}\n\nevent: done\ndata: {}\n\n'}).catch(()=>{})
     }
     throw Error('Unexpected API '+name)
   })
@@ -78,8 +81,8 @@ try {
   await expect(dialog.getByRole('button',{name:'보내기',exact:true})).toBeDisabled()
   await page.evaluate(()=>{window.releaseContext();window.contextGate=null})
   await expect(dialog.getByText('답변 1',{exact:true})).toBeVisible();expect(chats.length).toBe(1)
-  expect(chats[0].screenSummary).toBe(summary.trim());expect(chats[0].messages).toEqual([{role:'user',content:'なぜ通分するの？'}])
-  expect(Object.keys(chats[0]).sort()).toEqual(['messages','screenSummary','topic'])
+  expect(chats[0].screenSummary).toBe(summary.trim());expect(chats[0].content).toBe('なぜ通分するの？')
+  expect(Object.keys(chats[0]).sort()).toEqual(['clientMessageId','content','screenSummary'])
   expect(JSON.stringify(chats)).not.toContain('PRIVATE_DETAIL');expect(JSON.stringify(chats)).not.toContain('SYNTHETIC_IMAGE');expect(screens.length).toBe(requests)
   checks++;console.log('PASS dialog question one POST and summary only')
 
@@ -102,7 +105,7 @@ try {
   await expect(page.getByText('꺼짐',{exact:true})).toBeVisible();await expect(open).toHaveCount(0)
   checks++;console.log('PASS pause/context/off reject late analysis')
 
-  summary='<img src=x onerror=alert(1)> 새 요약';await page.evaluate(()=>{window.settings={enabled:true};window.fireSettings()})
+  summary='<img src=x onerror=alert(1)> 새 요약';await page.evaluate(()=>{window.settings={enabled:true,sourceId:'window:A'};window.fireSettings()})
   await expect(open).toBeVisible();await open.click();await expect(dialog.getByText(summary,{exact:true})).toBeVisible()
   expect(await dialog.locator('img').count()).toBe(0)
   await page.evaluate(()=>window.fireDeletion(true));await expect(dialog).toHaveCount(0);await expect(open).toHaveCount(0)
@@ -116,7 +119,7 @@ try {
     await page.keyboard.press('Escape')
   }
   checks++;console.log('PASS non-ready notices without invented detail')
-  status='ready';await page.evaluate(()=>{window.context={topic:'수학',sessionId:10};window.fireContext()});await expect(open).toBeVisible()
+  status='ready';await page.evaluate(()=>{window.context={mode:'session',topic:'수학',sessionId:10};window.fireContext()});await expect(open).toBeVisible()
   await expect.poll(()=>screens.at(-1).sessionId).toBe(10)
   checks++;console.log('PASS session context sent to screen API')
   invalid=true;await page.evaluate(()=>window.fireContext());await expect(open).toHaveCount(0)
