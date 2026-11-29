@@ -799,7 +799,7 @@
   },
   "sealed_v3": {
     "status": "measured 2026-11-29 KST (one run per row) after the pre-measurement freeze; 30 of the 90 queries (v2) were already seen in v1/v2",
-    "report_sections": "docs/PT-86_RAG_EVAL.md sections 11 (frozen before measuring) and 12 (results and judgement)",
+    "report_sections": "docs/PT-86_RAG_EVAL.md sections 11 (frozen before measuring), 12 (results) and 13 (judgement)",
     "decision": "PM 2026-11-29: add 60 new queries (Claude-written from the corpus text only, Codex automated review 60/60 approved after 2 rewrites) to remove the single-query (sealed-02) dependence and raise power",
     "frozen_commit": "8918d14c2e3026a11ddb1242a2a3b9fd082a0d22",
     "queries_file": "tutipal_back/src/ragEval/resources/rag-eval/queries-sealed-v3.jsonl",
