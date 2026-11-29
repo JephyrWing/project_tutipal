@@ -70,12 +70,12 @@ GAP-12 / FR-TUT-05 / NFR-SEC-11의 구현 원본. `docs/AI_WORKFLOW_CONTRACT.md`
 - 개인 보관 안내(Codex 2회차): 화면은 개인 대화 일수를 고정하지 않고 대화 목록·상세 응답의 `personalRetentionDays`(= `app.ai.conversations.personal-retention-days`, 운영에서 `AI_CONVERSATION_PERSONAL_RETENTION_DAYS`로 바꾼 값)를 안내에 쓴다. 응답에 없거나 1 이상 정수가 아니면(예: 예전 서버) 30으로 대체한다. 수업 대화 안내는 그 수업의 `aiRetentionDays`를 쓴다.
 - 예전 설정 `app.ai.conversations.retention-days`(`AI_CONVERSATION_RETENTION_DAYS`, 0 = 끔)는 없앴다. 그 환경변수를 넣어도 이제 아무 효과가 없다.
 
-## 대화 묶기(ThreadLocal)와 후속
+## 대화 전달(명시적 인자)과 후속
 
-PT-113(Draft)이 `TutorService` · `TutorController` · `ChatRequest` 주변을 고치고 있어 PT-106은 그 파일을 바꾸지 않는다. 대신 `ConversationTurnService`가 `tutor.openChat` / `tutor.chat`을 직접 부르고, `tutor.chat` 동안만 `ConversationBinding`(일반 ThreadLocal, 상속 안 됨)에 (사용자, 범위, 대화, 요약 id, 서버 이력)을 묶는다. `StoredConversationMemory`는 묶음이 있고 사용자·범위가 같을 때만 저장 데이터를 쓰고, 묶음이 없으면(`/api/tutor/chat`) 화면 이력만 쓴다(기존 동작과 같음).
+`ConversationTurnService`가 `tutor.openChat` / `tutor.chat`을 직접 부른다. 저장 대화 턴은 `ConversationService.prepareTurn`이 서버에서 만든 `ConversationMemory.StoredConversation`(사용자, 범위, 대화, 요약 id, 이력 창 시작)을 `TutorService.chat`의 마지막 인자로 넘기고, `AgentContextAssembler.assemble` → `ConversationMemory.recall`까지 인자로 그대로 간다. `StoredConversationMemory`는 이 값이 있고 사용자·범위가 같을 때만 저장 데이터를 쓰고, 없으면(`/api/tutor/chat`) 화면 이력만 쓴다(기존 동작과 같음). 화면 입력(`ChatRequest`)에는 대화 정보를 싣지 않는다.
 
-- 이 방식은 `TutorService`가 컨텍스트를 호출 스레드에서 동기로 조립한다는 전제에 기대며, `ConversationTurnAgentIntegrationTest`(실제 TutorService 연결)가 유일한 보호 장치다.
-- PT-113 병합 뒤 후속: `ChatRequest`에 conversationId를 실어 ThreadLocal 제거, `ConversationTurnController`와 `TutorController`의 SSE 처리 통합, `src/api/sse.js`와 `tutor.js` 파서 통합, ChatPage · SessionPage · 위젯의 자동 저장과 진입 링크, 계약 6.5의 기억 생성 기준 갱신, 계약 6.6의 대화 삭제 문구를 soft delete로 갱신.
+- 예전에는 `ConversationBinding`(ThreadLocal)에 묶었다. 이 방식은 컨텍스트를 호출 스레드에서 동기로 조립해야만 맞았다: SSE 스트림이 다른 스레드에서 이어지면 비고, 재사용 스레드에 남을 위험이 있었다. 지금은 스레드와 무관하며 `ConversationExplicitPassingTest`와 `ConversationTurnAgentIntegrationTest`(다른 스레드에서 recall, 재사용 스레드에 남지 않음)가 지킨다.
+- 남은 후속: `ConversationTurnController`와 `TutorController`의 SSE 처리 통합, `src/api/sse.js`와 `tutor.js` 파서 통합, ChatPage · SessionPage · 위젯의 자동 저장과 진입 링크, 계약 6.5의 기억 생성 기준 갱신, 계약 6.6의 대화 삭제 문구를 soft delete로 갱신.
 - 알려진 차이: 실패한 턴도 답변 조각이 나온 뒤면 CHAT 한도는 차감된다(PT-97 규칙) — 저장은 안 됨. 저장 직후 연결이 끊긴 턴은 화면에 실패로 보이지만 저장은 됐다: 같은 글을 다시 보내면 위 재생으로 한 번만 보이고, 글을 고쳐 보내거나 화면을 새로 고쳐 입력이 사라지면 새 턴이 된다(그때는 목록·새로 고침에서 앞 쌍이 보인다). 재생도 턴 자리를 잠깐 쓰므로 앞 턴이 아직 정리 중이면 429일 수 있다. 빈 대화 행 수에 상한이 없다(후속). 기억 20개 상한은 범위 단위 advisory 잠금(`pg_advisory_xact_lock`)으로 세운다. 상세 화면은 이 대화의 기억만 보여 주므로 범위 전체 기억 목록 화면은 후속이다. 턴 중복 방지·요약 자리는 서버 메모리 기준이라 다중 서버 잠금은 없다.
 
 ## 검증 경계

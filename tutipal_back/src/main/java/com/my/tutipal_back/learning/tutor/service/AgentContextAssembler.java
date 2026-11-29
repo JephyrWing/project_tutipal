@@ -34,7 +34,16 @@ public class AgentContextAssembler {
 
     public AgentDtos.Context assemble(Long userId, AgentDtos.Scope scope, String question,
                                       List<AgentDtos.ContextMessage> history, String screenSummary) {
-        ConversationMemory.Recall recall = memory.recall(userId, scope, question, history);
+        return assemble(userId, scope, question, history, screenSummary, null);
+    }
+
+    /** PT-106: conversation = 저장 대화 턴이면 그 대화 (포트에 그대로 넘김), 아니면 null. */
+    public AgentDtos.Context assemble(Long userId, AgentDtos.Scope scope, String question,
+                                      List<AgentDtos.ContextMessage> history, String screenSummary,
+                                      ConversationMemory.StoredConversation conversation) {
+        ConversationMemory.Recall recall = conversation == null
+                ? memory.recall(userId, scope, question, history)
+                : memory.recall(userId, scope, question, history, conversation);
         List<AgentDtos.ContextMessage> messages = recall == null ? List.of() : messages(recall.messages());
         ConversationMemory.StoredSummary stored = recall == null ? null : recall.summary();
         AgentDtos.Summary summary = null;

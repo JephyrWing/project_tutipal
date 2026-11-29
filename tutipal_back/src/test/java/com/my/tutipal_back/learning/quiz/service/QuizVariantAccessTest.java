@@ -78,6 +78,37 @@ class QuizVariantAccessTest {
     }
 
     @Test
+    void checkAndExecutionShareReasonsAndReadCurrentJudgment() {
+        assertThat(access.check(USER, SESSION, QUIZ))
+                .isEqualTo(new QuizVariantAccess.Eligibility(false, QuizVariantAccess.Reason.NOT_ANSWERED));
+        assertRejected(HttpStatus.CONFLICT);
+
+        QuizAnswer mine = answer(USER, null, "답", null, null);
+        myAnswer(mine);
+        assertThat(access.check(USER, SESSION, QUIZ).reason()).isEqualTo(QuizVariantAccess.Reason.PENDING);
+        assertRejected(HttpStatus.CONFLICT);
+
+        mine.grade(false, GradedBy.TEACHER, "오답");
+        assertThat(access.check(USER, SESSION, QUIZ)).isEqualTo(new QuizVariantAccess.Eligibility(true, null));
+        assertThat(access.requireWrongAnswer(USER, SESSION, QUIZ)).isSameAs(closedChoice);
+
+        mine.grade(true, GradedBy.TEACHER, "정답으로 재판정");
+        assertThat(access.check(USER, SESSION, QUIZ).reason()).isEqualTo(QuizVariantAccess.Reason.NOT_WRONG);
+        assertRejected(HttpStatus.CONFLICT);
+    }
+
+    @Test
+    void checkOpenDoesNotReadAnswerAndKeepsAccessDenialsAsErrors() {
+        when(quizzes.findById(QUIZ)).thenReturn(Optional.of(new Quiz(SESSION, QuizType.CHOICE,
+                "진행 중", List.of("a", "b"), 0, null, NOW.plusSeconds(60))));
+        assertThat(access.check(USER, SESSION, QUIZ).reason()).isEqualTo(QuizVariantAccess.Reason.OPEN);
+        verifyNoInteractions(answers);
+        when(sessions.requireActiveRole(USER, SESSION)).thenThrow(new ApiException(HttpStatus.NOT_FOUND, "퇴장"));
+        assertThatThrownBy(() -> access.check(USER, SESSION, QUIZ)).isInstanceOfSatisfying(ApiException.class,
+                e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.NOT_FOUND));
+    }
+
+    @Test
     void returnsQuizForOwnAutoGradedWrongChoice() {
         myAnswer(answer(USER, 0, null, false, GradedBy.AUTO));
 

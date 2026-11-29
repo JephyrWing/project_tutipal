@@ -123,7 +123,7 @@ class ConversationSoftDeleteTest {
         store.seedMemory(ME, null, c.id(), "지운 대화 기억", NOW);
         conversations.delete(ME, c.id());
 
-        ConversationMemory.Recall recall = recall(new ConversationBinding.Bound(ME, AgentDtos.Scope.personal(),
+        ConversationMemory.Recall recall = recall(new ConversationMemory.StoredConversation(ME, AgentDtos.Scope.personal(),
                 c.id(), summary.id(), 0L));
 
         assertThat(recall.messages()).isEmpty();
@@ -140,7 +140,7 @@ class ConversationSoftDeleteTest {
         ConversationStore.Memory keptMemory = store.seedMemory(ME, SESSION, kept.id(), "남는 기억", NOW);
         conversations.delete(ME, gone.id());
 
-        ConversationMemory.Recall recall = recall(new ConversationBinding.Bound(ME, AgentDtos.Scope.session(SESSION),
+        ConversationMemory.Recall recall = recall(new ConversationMemory.StoredConversation(ME, AgentDtos.Scope.session(SESSION),
                 kept.id(), null, 0L));
 
         assertThat(recall.memories()).extracting(ConversationMemory.StoredMemory::id)
@@ -149,12 +149,9 @@ class ConversationSoftDeleteTest {
                 .doesNotContain("지운 대화 기억");
     }
 
-    private ConversationMemory.Recall recall(ConversationBinding.Bound bound) {
-        ConversationBinding binding = new ConversationBinding();
-        StoredConversationMemory port = new StoredConversationMemory(store, binding);
-        ConversationMemory.Recall[] out = new ConversationMemory.Recall[1];
-        binding.run(bound, () -> out[0] = port.recall(bound.userId(), bound.scope(), "질문", List.of()));
-        return out[0];
+    private ConversationMemory.Recall recall(ConversationMemory.StoredConversation bound) {
+        StoredConversationMemory port = new StoredConversationMemory(store);
+        return port.recall(bound.userId(), bound.scope(), "질문", List.of(), bound);
     }
 
     @Test
@@ -192,7 +189,7 @@ class ConversationSoftDeleteTest {
         assertThat(store.allMemories()).extracting(ConversationStore.Memory::id).contains(gone.id());
         assertThat(conversations.detail(ME, c.id()).memories()).extracting(m -> m.id())
                 .containsExactly(String.valueOf(kept.id()));
-        assertThat(recall(new ConversationBinding.Bound(ME, AgentDtos.Scope.personal(), c.id(), null, 0L))
+        assertThat(recall(new ConversationMemory.StoredConversation(ME, AgentDtos.Scope.personal(), c.id(), null, 0L))
                 .memories()).extracting(ConversationMemory.StoredMemory::id).containsExactly("m_" + kept.id());
         assertStatus(() -> conversations.deleteMemory(ME, c.id(), gone.id()), HttpStatus.NOT_FOUND);
     }
