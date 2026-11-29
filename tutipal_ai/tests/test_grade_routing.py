@@ -178,4 +178,3 @@ async def test_health_reports_grade_model(monkeypatch, ollama_wire, grade_name, 
     assert body["local_grade_ready"] is ready
     assert body["model_ready"] is True   # chat + embedding readiness keeps its meaning
     assert GRADER not in json.dumps(body)
-
