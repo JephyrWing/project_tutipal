@@ -2,33 +2,69 @@
 --
 -- 로컬·개발 DB 전용입니다. 운영 DB에서는 실행하지 마세요.
 -- 실행: infra/seed/seed-demo.ps1 (또는 docs/DEVELOPMENT.md 의 "시연용 더미 데이터")
+-- 안전장치: 연결 설정 tutipal.seed_target=local 이 없으면 아무것도 바꾸지 않고 멈춥니다.
+--   seed-demo.ps1 이 로컬 Compose DB 연결에만 이 값을 붙입니다. 운영 DB 연결에는 절대 붙이지 마세요.
 --
 -- 계정은 개발 로그인 계정(provider 'dev', 'dev-1'~'dev-9')과 같습니다.
 -- app.dev-login=true 인 local 프로필에서 POST /dev/login?n=1~9 로 각 계정에 들어갈 수 있습니다.
 --   n=1 김선생(코딩·수학 선생님) · n=2 이선생(영어 선생님) · n=3~8 학생 · n=9 관리자(ADMIN)
+-- 이미 있는 계정은 이름·권한을 절대 바꾸지 않습니다(덮어쓰기·권한 승격 없음). 위 이름·권한은 계정을 새로
+-- 만들 때만 쓰고, 이미 있는 계정이 다르면 NOTICE 로 알리기만 합니다. dev-9 의 ADMIN 도 새로 만들 때만입니다.
 --
--- 다시 실행해도 안전합니다. 계정 이름은 맞추고, 시연 방은 방마다 따로 확인해 초대 코드
--- (DEMJAV·DEMENG·DEMMTH)가 이미 있는 방은 건너뛰고 없는 방만 그 방의 질문·공지·게시글과 함께 만듭니다.
--- 방 안의 일부 데이터만 지운 경우는 채우지 않으므로, 그 방을 지운 뒤 다시 실행하세요.
+-- 다시 실행해도 안전합니다. 시연 방은 방마다 따로 확인해 초대 코드(DEMJAV·DEMENG·DEMMTH)가 이미 있는
+-- 방은 건너뛰고 없는 방만 그 방의 질문·공지·게시글과 함께 만듭니다. 파일 전체가 한 트랜잭션이라 중간에
+-- 실패하면 아무것도 남지 않습니다.
+-- 방 안의 일부 데이터만 지운 경우는 채우지 않으므로 infra/seed/demo-seed-reset.sql 로 시연 방을 지운 뒤
+-- 다시 실행하세요(seed-demo.ps1 -Reset 이 둘을 차례로 실행합니다).
 
 SET client_encoding = 'UTF8';
 
 BEGIN;
 
--- 1. 계정 (개발 로그인 계정 이름을 시연용으로)
-INSERT INTO users (created_at, updated_at, name, provider, provider_id, role)
-VALUES
-    (now(), now(), '김선생', 'dev', 'dev-1', 'USER'),
-    (now(), now(), '이선생', 'dev', 'dev-2', 'USER'),
-    (now(), now(), '박민준', 'dev', 'dev-3', 'USER'),
-    (now(), now(), '최서연', 'dev', 'dev-4', 'USER'),
-    (now(), now(), '정우진', 'dev', 'dev-5', 'USER'),
-    (now(), now(), '강하은', 'dev', 'dev-6', 'USER'),
-    (now(), now(), '윤지호', 'dev', 'dev-7', 'USER'),
-    (now(), now(), '한소율', 'dev', 'dev-8', 'USER'),
-    (now(), now(), '운영 관리자', 'dev', 'dev-9', 'ADMIN')
-ON CONFLICT (provider, provider_id)
-    DO UPDATE SET name = EXCLUDED.name, role = EXCLUDED.role, updated_at = now();
+-- 0. 운영 DB 방지: 로컬 시드 스크립트가 붙이는 연결 설정이 없으면 멈춘다.
+DO $$
+BEGIN
+    IF current_setting('tutipal.seed_target', true) IS DISTINCT FROM 'local' THEN
+        RAISE EXCEPTION 'tutipal.seed_target=local 연결 설정이 없어 멈춥니다. 로컬 DB에서 infra/seed/seed-demo.ps1 로 실행하세요.';
+    END IF;
+END $$;
+
+-- 1. 계정 (없을 때만 만든다. 이미 있으면 이름·권한을 그대로 두고, 다르면 알리기만 한다)
+DO $$
+DECLARE
+    r RECORD;
+    existing RECORD;
+BEGIN
+    FOR r IN
+        SELECT * FROM (VALUES
+            ('dev-1', '김선생', 'USER'),
+            ('dev-2', '이선생', 'USER'),
+            ('dev-3', '박민준', 'USER'),
+            ('dev-4', '최서연', 'USER'),
+            ('dev-5', '정우진', 'USER'),
+            ('dev-6', '강하은', 'USER'),
+            ('dev-7', '윤지호', 'USER'),
+            ('dev-8', '한소율', 'USER'),
+            ('dev-9', '운영 관리자', 'ADMIN')
+        ) AS t (provider_id, name, role)
+    LOOP
+        INSERT INTO users (created_at, updated_at, name, provider, provider_id, role)
+        VALUES (now(), now(), r.name, 'dev', r.provider_id, r.role)
+        ON CONFLICT (provider, provider_id) DO NOTHING;
+
+        IF NOT FOUND THEN
+            SELECT name, role INTO existing FROM users WHERE provider = 'dev' AND provider_id = r.provider_id;
+            IF existing.role IS DISTINCT FROM r.role THEN
+                RAISE NOTICE '% 계정이 이미 % 권한으로 있어 그대로 둡니다(시연 기본값 %). 시드는 권한을 바꾸지 않습니다.',
+                    r.provider_id, existing.role, r.role;
+            END IF;
+            IF existing.name IS DISTINCT FROM r.name THEN
+                RAISE NOTICE '% 계정이 이미 "%" 이름으로 있어 그대로 둡니다(시연 기본값 "%").',
+                    r.provider_id, existing.name, r.name;
+            END IF;
+        END IF;
+    END LOOP;
+END $$;
 
 -- 2. 시연 방 (방마다 따로: 진행 중 Java·영어, 종료된 수학)
 DO $$
