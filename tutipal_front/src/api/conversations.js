@@ -1,5 +1,6 @@
 import { csrfHeader, request, toApiError } from './client.js'
 import { readSse } from './sse.js'
+import { boundedScreenSummary } from '../utils/screenSummary.js'
 
 /**
  * PT-106 stored AI conversations (Spring /api/conversations, docs/AI_CONVERSATIONS.md).
@@ -35,8 +36,8 @@ export function listMessages(id, { before, limit } = {}, signal) {
 }
 
 /** Personal: { topic }. Session: { sessionId } (the session topic is used). */
-export function createConversation({ topic, sessionId } = {}) {
-  return request(BASE, { method: 'POST', headers: json, body: JSON.stringify({ topic, sessionId }) })
+export function createConversation({ topic, sessionId } = {}, signal) {
+  return request(BASE, { method: 'POST', headers: json, body: JSON.stringify({ topic, sessionId }), signal })
 }
 
 export function deleteConversation(id) {
@@ -65,11 +66,16 @@ export function deleteMemory(id, memoryId) {
  * saved event was lost, resending the same text with the same key replays the stored answer (delta → saved → done)
  * instead of storing it again; a different text under a used key is 409. The page always sends one.
  */
-export async function sendMessage(id, content, handlers = {}, signal, clientMessageId) {
+export async function sendMessage(id, content, handlers = {}, signal, clientMessageId, options = {}) {
+  signal?.throwIfAborted()
+  const headers = { ...json, Accept: 'text/event-stream', ...await csrfHeader(signal) }
+  signal?.throwIfAborted()
+  const screenSummary = boundedScreenSummary(options.screenSummary)
   const res = await fetch(`${path(id)}/messages`, {
     method: 'POST',
-    headers: { ...json, Accept: 'text/event-stream', ...await csrfHeader(signal) },
-    body: JSON.stringify(clientMessageId ? { content, clientMessageId } : { content }),
+    headers,
+    body: JSON.stringify({ content, ...(clientMessageId ? { clientMessageId } : {}),
+      ...(screenSummary ? { screenSummary } : {}) }),
     signal,
   })
   if (!res.ok || !res.body) throw await toApiError(res)
@@ -78,12 +84,14 @@ export async function sendMessage(id, content, handlers = {}, signal, clientMess
   try {
     await readSse(res.body, {
       onDelta: (t) => {
+        signal?.throwIfAborted()
         text += t
         handlers.onDelta?.(t)
       },
-      onSources: (items) => handlers.onSources?.(items),
-      onAgent: (event) => handlers.onAgent?.(event),
+      onSources: (items) => { signal?.throwIfAborted(); handlers.onSources?.(items) },
+      onAgent: (event) => { signal?.throwIfAborted(); handlers.onAgent?.(event) },
       onSaved: (ids) => {
+        signal?.throwIfAborted()
         saved = ids
         handlers.onSaved?.(ids)
       },
