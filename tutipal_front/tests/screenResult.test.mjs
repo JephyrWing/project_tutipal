@@ -34,7 +34,7 @@ test('ready persists/attaches only summary; stop clears full detail and late res
  assert.equal(await engine.resultForDisplay(),undefined);assert.equal(results.at(-1),null)
 })
 test('malformed versioned responses never downgrade to text', () => {
- for (const value of [{...ready,schemaVersion:2},{...ready,status:'unknown'}, {...ready,detail:null},
+ for (const value of [2,[],{}, {...ready,schemaVersion:2},{...ready,status:'unknown'}, {...ready,detail:null},
   {...ready,summary:'가'.repeat(401)},{...ready,detail:'나'.repeat(6001)}, {...ready,warnings:['RAW_SECRET']},
   {...ready,status:'no_text',summary:'unsafe',detail:null}]) assert.throws(()=>screenResult(value))
  assert.equal(screenResult({...ready,summary:'가'.repeat(400),detail:'나'.repeat(6000)}).detail.length,6000)

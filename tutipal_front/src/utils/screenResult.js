@@ -5,11 +5,13 @@ const invalid = () => new Error('화면 분석 결과를 확인하지 못했어�
 
 /** status-bearing responses never fall back to legacy text or detail. No input images are retained. */
 export function screenResult(value) {
-  if (typeof value === 'string' || (value && value.schemaVersion === undefined && value.status === undefined)) {
+  if (typeof value === 'string' || (value && typeof value === 'object' && !Array.isArray(value)
+      && value.schemaVersion === undefined && value.status === undefined
+      && (typeof value.summary === 'string' || typeof value.text === 'string'))) {
     const summary = screenSummaryText(value).trim()
     return { status: 'legacy', summary, detail: null, text: summary, warnings: [] }
   }
-  if (!value || value.schemaVersion !== 1 || !Array.isArray(value.warnings)
+  if (!value || value.schemaVersion !== 1 || !Array.isArray(value.warnings) || value.warnings.length > 8
       || value.warnings.some(code => !warningCodes.has(code))) throw invalid()
   if (value.status === 'ready') {
     const { summary, detail } = value
