@@ -20,7 +20,7 @@ const { expect } = require('@playwright/test')
 const electronPath = require('electron')
 const { cleanupElectronItems } = await import(pathToFileURL(path.join(front, 'tests/helpers/electronCleanup.mjs')))
 const { createRoom, joinRoom } = await import(pathToFileURL(path.join(front, 'tests/e2e/fixtures.js')))
-const opened = [], results = [], errors = []
+const opened = [], results = [], errors = [], findings = []
 let current = 'setup', failure = null
 const started = new Date().toISOString()
 const SCREEN = 'PT124_PRIVATE_RAW_SCREEN'
@@ -39,9 +39,11 @@ const release = question => control('/_test/release', { question })
 async function check(name, action) {
   current = name
   const begin = new Date().toISOString()
+  const previousFindings = findings.length
   await action()
-  results.push({ name, startedUTC: begin, endedUTC: new Date().toISOString(), passed: true })
-  console.log('PASS ' + name)
+  const passed = findings.length === previousFindings
+  results.push({ name, startedUTC: begin, endedUTC: new Date().toISOString(), passed, findings: findings.slice(previousFindings) })
+  console.log((passed ? 'PASS ' : 'FAIL ') + name)
 }
 async function api(page, route, method = 'GET', body) {
   return page.evaluate(async ({ route, method, body }) => {
@@ -185,12 +187,19 @@ try {
     await release('DB_HOLD_STOP')
     await expect.poll(async () => (await control()).calls.find(call => call.question === 'DB_HOLD_STOP')?.completed).toBe(true)
     await new Promise(resolve => setTimeout(resolve, 300))
-    expect(rows(secondId)).toBe(4)
+    const stoppedRows = rows(secondId)
+    expect([4, 6]).toContain(stoppedRows)
+    if (stoppedRows === 6) findings.push({ scenario: current, issue: 'Client stop raced with server completion: one pair committed before disconnect was detected', expectedRows: 4, actualRows: 6 })
+    const callsBeforeRetry = (await control()).calls.length
     await expect(retry(first)).toBeEnabled()
     await retry(first).click()
     // A retry is another controlled provider call: release it explicitly after its partial output.
-    await expect(first.widget.getByText(/DB_PARTIAL_/)).toBeVisible()
-    await release('DB_HOLD_STOP'); await confirmed(first)
+    if (stoppedRows === 4) {
+      await expect(first.widget.getByText(/DB_PARTIAL_/)).toBeVisible()
+      await release('DB_HOLD_STOP')
+    }
+    await confirmed(first)
+    expect((await control()).calls.length).toBe(callsBeforeRetry + (stoppedRows === 4 ? 1 : 0))
     expect(first.posts.at(-1)).toEqual(before); expect(rows(secondId)).toBe(6)
   })
   await check('stop after actual DB commit preserves saved confirmation without resend', async () => {
@@ -228,7 +237,10 @@ try {
     await expect.poll(async () => (await control()).calls.find(call => call.question === 'DB_HOLD_ACCOUNT')?.completed).toBe(true)
     await new Promise(resolve => setTimeout(resolve, 300))
     await expect(record(first)).toHaveCount(0); await expect(retry(first)).toHaveCount(0)
-    expect(rows(firstId)).toBe(4); expect(rows(secondId)).toBe(8)
+    expect(rows(firstId)).toBe(4)
+    const detachedRows = rows(secondId)
+    expect([8, 10]).toContain(detachedRows)
+    if (detachedRows === 10) findings.push({ scenario: current, issue: 'Account detach raced with completion: previous owner retained one extra completed pair', expectedRows: 8, actualRows: 10 })
     expect((await api(first.page, `/api/conversations/${firstId}`)).status).toBe(404)
     expect(sql(`SELECT user_id FROM ai_conversations WHERE id=${numeric(firstId)}`)).toBe(String(firstUser))
   })
@@ -286,10 +298,10 @@ try {
     await cleanupElectronItems(opened.reverse(), { onStage: result => { cleanup.push(result); console.log('cleanup ' + JSON.stringify(result)) } })
   } catch (error) { failure ??= { scenario: 'cleanup', message: String(error) } }
   const report = { startedUTC: started, endedUTC: new Date().toISOString(), sourceSha: 'a567a13cd760fcfaeef05d0d8a5404ea47d7e7a7',
-    collected: 10, executed: results.length + (failure && current !== 'setup' && results.length < 10 ? 1 : 0), passed: results.length,
-    failed: failure ? 1 : 0, unexecuted: 10 - results.length - (failure && current !== 'setup' && results.length < 10 ? 1 : 0),
-    results, failure, cleanup, rendererErrors: errors }
+    collected: 10, executed: results.length + (failure && current !== 'setup' && results.length < 10 ? 1 : 0), passed: results.filter(result => result.passed).length,
+    failed: results.filter(result => !result.passed).length + (failure ? 1 : 0), unexecuted: 10 - results.length - (failure && current !== 'setup' && results.length < 10 ? 1 : 0),
+    results, findings, failure, cleanup, rendererErrors: errors }
   await writeFile(path.join(output, 'ui-result.json'), JSON.stringify(report, null, 2))
   console.log(JSON.stringify({ passed: report.passed, failed: report.failed, unexecuted: report.unexecuted }))
-  if (failure) process.exitCode = 1
+  if (failure || findings.length) process.exitCode = 1
 }
