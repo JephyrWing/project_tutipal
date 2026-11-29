@@ -35,7 +35,7 @@ class ConversationTurnStopTest {
     private final ConversationSummarizer summarizer = mock(ConversationSummarizer.class);
     private final ConversationTurnService turns = new ConversationTurnService(
             new ConversationService(store, sessions, new MutableClock(NOW)), tutor, sessions,
-            new ConversationBinding(), summarizer);
+            summarizer);
 
     @Test
     void stopRightAfterTheLastDeltaSavesNothing() {

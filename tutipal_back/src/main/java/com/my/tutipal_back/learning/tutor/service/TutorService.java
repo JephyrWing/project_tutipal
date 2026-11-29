@@ -155,12 +155,19 @@ public class TutorService {
      */
     public void chat(Long userId, ChatRequest request, OpenedChat opened, Consumer<List<String>> onSources,
                      Consumer<String> onDelta, Consumer<AgentDtos.AgentEvent> onAgent, Runnable heartbeat) {
+        chat(userId, request, opened, onSources, onDelta, onAgent, heartbeat, null);
+    }
+
+    /** PT-106: conversation = 저장 대화 턴이면 그 대화 (Agent 컨텍스트 조립에 인자로 넘김), 아니면 null. */
+    public void chat(Long userId, ChatRequest request, OpenedChat opened, Consumer<List<String>> onSources,
+                     Consumer<String> onDelta, Consumer<AgentDtos.AgentEvent> onAgent, Runnable heartbeat,
+                     ConversationMemory.StoredConversation conversation) {
         try {
             recordStudentQuestion(userId, request, opened);
             if (!agentEnabled || opened.role() == SessionRole.TEACHER) {
                 legacyChat(userId, request, opened.ticket(), onSources, onDelta);
             } else {
-                agentChat(userId, request, opened.ticket(), onSources, onDelta, onAgent, heartbeat);
+                agentChat(userId, request, opened.ticket(), onSources, onDelta, onAgent, heartbeat, conversation);
             }
         } finally {
             opened.release();
@@ -227,13 +234,14 @@ public class TutorService {
      * ticket.run 안: AiSlots 한 자리에서 재검색 루프 전체. 성공 · 실패 모두 턴 로그 한 줄 (AC-26).
      */
     private void agentChat(Long userId, ChatRequest request, AiQuotaTicket ticket, Consumer<List<String>> onSources,
-                           Consumer<String> onDelta, Consumer<AgentDtos.AgentEvent> onAgent, Runnable heartbeat) {
+                           Consumer<String> onDelta, Consumer<AgentDtos.AgentEvent> onAgent, Runnable heartbeat,
+                           ConversationMemory.StoredConversation conversation) {
         long startedAt = System.nanoTime();
         String kind = request.sessionId() == null ? AgentRequests.KIND_PERSONAL : AgentRequests.KIND_STUDENT;
         List<String> tools = List.of();
         AgentTurn turn = null;
         try {
-            Prepared prepared = prepare(userId, request);
+            Prepared prepared = prepare(userId, request, conversation);
             AgentDtos.AgentChatRequest first = prepared.request();
             tools = first.allowedTools();
             AgentTurn current = new AgentTurn(userId, request.sessionId(), prepared.hideAnswers(), onSources, onDelta,
@@ -254,13 +262,13 @@ public class TutorService {
     }
 
     /** ticket.run 전 준비 (실패하면 환불): 설정, 변형 접근 재확인, 컨텍스트 조립, 첫 자료 검색. */
-    private Prepared prepare(Long userId, ChatRequest request) {
+    private Prepared prepare(Long userId, ChatRequest request, ConversationMemory.StoredConversation conversation) {
         String question = AgentRequests.question(request);
         List<AgentDtos.ContextMessage> history = AgentRequests.history(request);
         Long sessionId = request.sessionId();
         if (sessionId == null) {
             AgentDtos.Context context = contextAssembler.assemble(userId, AgentDtos.Scope.personal(), question,
-                    history, request.screenSummary());
+                    history, request.screenSummary(), conversation);
             return new Prepared(AgentRequests.personal(question, request.topic(), context), false);
         }
         ChatSettings settings = sessions.chatSettings(userId, sessionId);
@@ -269,7 +277,7 @@ public class TutorService {
                 : AgentRequests.variantSource(
                         variants.requireVariantOriginal(userId, sessionId, request.variantQuizId()));
         AgentDtos.Context context = contextAssembler.assemble(userId, AgentDtos.Scope.session(sessionId), question,
-                history, request.screenSummary());
+                history, request.screenSummary(), conversation);
         List<AgentDtos.Material> materials =
                 AgentRequests.materials(ragSearch.search(sessionId, question, MATERIAL_COUNT));
         return new Prepared(AgentRequests.student(question, settings, context, materials, source),

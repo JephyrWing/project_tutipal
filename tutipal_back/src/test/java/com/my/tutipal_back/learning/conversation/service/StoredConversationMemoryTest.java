@@ -28,21 +28,18 @@ class StoredConversationMemoryTest {
             List.of(new AgentDtos.ContextMessage("user", "화면 질문"), new AgentDtos.ContextMessage("assistant", "화면 답"));
 
     private final FakeConversationStore store = new FakeConversationStore();
-    private final ConversationBinding binding = new ConversationBinding();
-    private final StoredConversationMemory memory = new StoredConversationMemory(store, binding);
+    private final StoredConversationMemory memory = new StoredConversationMemory(store);
 
-    private ConversationMemory.Recall recallBound(ConversationBinding.Bound bound, long userId,
+    private ConversationMemory.Recall recallBound(ConversationMemory.StoredConversation bound, long userId,
                                                   AgentDtos.Scope scope) {
-        ConversationMemory.Recall[] out = new ConversationMemory.Recall[1];
-        binding.run(bound, () -> out[0] = memory.recall(userId, scope, "질문", SCREEN));
-        return out[0];
+        return memory.recall(userId, scope, "질문", SCREEN, bound);
     }
 
     @Test
     void unboundRecallReturnsScreenHistoryAndNothingStoredWithoutTouchingTheStore() {
         ConversationStore mocked = mock(ConversationStore.class);
 
-        ConversationMemory.Recall recall = new StoredConversationMemory(mocked, binding).recall(ME, SESSION, "질문",
+        ConversationMemory.Recall recall = new StoredConversationMemory(mocked).recall(ME, SESSION, "질문",
                 SCREEN);
 
         assertThat(recall.messages()).isEqualTo(SCREEN);
@@ -69,7 +66,7 @@ class StoredConversationMemoryTest {
         ConversationStore.Memory newer = store.seedMemory(ME, 10L, c.id(), "새 기억", NOW.plusSeconds(5));
 
         ConversationMemory.Recall recall = recallBound(
-                new ConversationBinding.Bound(ME, SESSION, c.id(), summary.id(), summary.toMessageId()), ME, SESSION);
+                new ConversationMemory.StoredConversation(ME, SESSION, c.id(), summary.id(), summary.toMessageId()), ME, SESSION);
 
         // the stored messages after the bound summary's range, read at recall time (not the screen history)
         assertThat(recall.messages()).containsExactly(new AgentDtos.ContextMessage("user", "m3"),
@@ -96,7 +93,7 @@ class StoredConversationMemoryTest {
         }
 
         ConversationMemory.Recall recall = recallBound(
-                new ConversationBinding.Bound(ME, AgentDtos.Scope.personal(), c.id(), null, 0L), ME,
+                new ConversationMemory.StoredConversation(ME, AgentDtos.Scope.personal(), c.id(), null, 0L), ME,
                 AgentDtos.Scope.personal());
 
         assertThat(recall.memories()).hasSize(20);
@@ -112,7 +109,7 @@ class StoredConversationMemoryTest {
         ConversationStore.Memory mine = store.seedMemory(ME, null, personal.id(), "개인 기억", NOW);
 
         ConversationMemory.Recall recall = recallBound(
-                new ConversationBinding.Bound(ME, AgentDtos.Scope.personal(), personal.id(), null, 0L), ME,
+                new ConversationMemory.StoredConversation(ME, AgentDtos.Scope.personal(), personal.id(), null, 0L), ME,
                 AgentDtos.Scope.personal());
 
         assertThat(recall.memories()).extracting(ConversationMemory.StoredMemory::id).containsExactly("m_" + mine.id());
@@ -129,7 +126,7 @@ class StoredConversationMemoryTest {
         store.seedMemory(ME, 10L, c.id(), "기억", NOW);
 
         ConversationMemory.Recall recall = recallBound(
-                new ConversationBinding.Bound(ME, SESSION, c.id(), summary.id(), 2L), 3L, SESSION);
+                new ConversationMemory.StoredConversation(ME, SESSION, c.id(), summary.id(), 2L), 3L, SESSION);
 
         assertThat(recall.messages()).isEqualTo(SCREEN);
         assertThat(recall.summary()).isNull();
@@ -142,7 +139,8 @@ class StoredConversationMemoryTest {
         ConversationStore.Conversation c = store.seedConversation(ME, 10L, "파이썬", NOW);
         ConversationStore.Summary summary = store.seedSummary(c.id(), "요약", 1, 2, NOW);
         store.seedMemory(ME, 10L, c.id(), "기억", NOW);
-        ConversationBinding.Bound bound = new ConversationBinding.Bound(ME, SESSION, c.id(), summary.id(), 2L);
+        ConversationMemory.StoredConversation bound =
+                new ConversationMemory.StoredConversation(ME, SESSION, c.id(), summary.id(), 2L);
 
         for (AgentDtos.Scope asked : List.of(AgentDtos.Scope.session(11L), AgentDtos.Scope.personal())) {
             ConversationMemory.Recall recall = recallBound(bound, ME, asked);
@@ -160,7 +158,7 @@ class StoredConversationMemoryTest {
         ConversationStore.Summary foreign = store.seedSummary(other.id(), "남의 요약", 1, 2, NOW);
 
         ConversationMemory.Recall recall = recallBound(
-                new ConversationBinding.Bound(ME, SESSION, c.id(), foreign.id(), 0L), ME, SESSION);
+                new ConversationMemory.StoredConversation(ME, SESSION, c.id(), foreign.id(), 0L), ME, SESSION);
 
         assertThat(recall.summary()).isNull();
     }
@@ -172,7 +170,7 @@ class StoredConversationMemoryTest {
         store.seedSummary(c.id(), "더 새 요약", 3, 4, NOW.plusSeconds(1));
 
         ConversationMemory.Recall recall = recallBound(
-                new ConversationBinding.Bound(ME, SESSION, c.id(), bound.id(), 2L), ME, SESSION);
+                new ConversationMemory.StoredConversation(ME, SESSION, c.id(), bound.id(), 2L), ME, SESSION);
 
         assertThat(recall.summary().id()).isEqualTo("s_" + bound.id());
         assertThat(recall.summary().text()).isEqualTo("묶인 요약");
@@ -185,7 +183,7 @@ class StoredConversationMemoryTest {
         store.removeSummary(bound.id());
 
         ConversationMemory.Recall recall = recallBound(
-                new ConversationBinding.Bound(ME, SESSION, c.id(), bound.id(), 2L), ME, SESSION);
+                new ConversationMemory.StoredConversation(ME, SESSION, c.id(), bound.id(), 2L), ME, SESSION);
 
         assertThat(recall.summary()).isNull();
     }
@@ -199,8 +197,8 @@ class StoredConversationMemoryTest {
         AgentContextAssembler assembler = new AgentContextAssembler(memory);
 
         AgentDtos.Context[] context = new AgentDtos.Context[1];
-        binding.run(new ConversationBinding.Bound(ME, SESSION, c.id(), bound.id(), 2L),
-                () -> context[0] = assembler.assemble(ME, SESSION, "질문", SCREEN, null));
+        context[0] = assembler.assemble(ME, SESSION, "질문", SCREEN, null,
+                new ConversationMemory.StoredConversation(ME, SESSION, c.id(), bound.id(), 2L));
 
         assertThat(context[0].summary()).isNull();
         assertThat(context[0].messages()).containsExactly(new AgentDtos.ContextMessage("user", "m3"),
@@ -214,7 +212,7 @@ class StoredConversationMemoryTest {
         store.seedMemory(ME, 10L, c.id(), "기억", NOW);
 
         ConversationMemory.Recall recall = recallBound(
-                new ConversationBinding.Bound(ME, SESSION, c.id(), summary.id(), 2L), ME, SESSION);
+                new ConversationMemory.StoredConversation(ME, SESSION, c.id(), summary.id(), 2L), ME, SESSION);
 
         assertThat(recall.summary().id()).matches("^s_[0-9]+$").matches("^[A-Za-z0-9_-]{1,64}$");
         assertThat(recall.memories()).extracting(ConversationMemory.StoredMemory::id)
@@ -229,7 +227,7 @@ class StoredConversationMemoryTest {
         store.seedMessage(c.id(), "assistant", "x".repeat(9000), NOW);
 
         ConversationMemory.Recall recall = recallBound(
-                new ConversationBinding.Bound(ME, SESSION, c.id(), null, stored.get(1).id()), ME, SESSION);
+                new ConversationMemory.StoredConversation(ME, SESSION, c.id(), null, stored.get(1).id()), ME, SESSION);
 
         assertThat(recall.messages()).hasSize(39);
         assertThat(recall.messages().getFirst().content()).isEqualTo("m7");
@@ -251,12 +249,11 @@ class StoredConversationMemoryTest {
         racing.seedMessages(c.id(), 4, NOW);
         ConversationStore.Summary summary = racing.seedSummary(c.id(), "지운 요약", 1, 2, NOW);
         racing.seedMemory(ME, 10L, c.id(), "지운 대화 기억", NOW);
-        ConversationBinding racingBinding = new ConversationBinding();
-        StoredConversationMemory port = new StoredConversationMemory(racing, racingBinding);
+        StoredConversationMemory port = new StoredConversationMemory(racing);
 
         ConversationMemory.Recall[] out = new ConversationMemory.Recall[1];
-        racingBinding.run(new ConversationBinding.Bound(ME, SESSION, c.id(), summary.id(), 0L),
-                () -> out[0] = port.recall(ME, SESSION, "질문", SCREEN));
+        out[0] = port.recall(ME, SESSION, "질문", SCREEN,
+                new ConversationMemory.StoredConversation(ME, SESSION, c.id(), summary.id(), 0L));
 
         assertThat(racing.deletedAt(c.id())).isPresent();
         assertThat(out[0].messages()).isEmpty();
