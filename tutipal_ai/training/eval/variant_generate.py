@@ -9,7 +9,10 @@
 - 제품 코드는 바꾸지 않는다. 재현을 위해 이 프로세스에서만 Ollama /api/chat 요청에 options
   (temperature, seed)를 덧붙인다. --think default 면 think 를 보내지 않아 운영 경로와 같고,
   false/true 면 이 평가 프로세스에서만 think 를 지정한다(eval.variant_eval.patch_chat_body).
-- 중단돼도 같은 --out-dir 로 다시 실행하면 끝난 (id, arm)은 건너뛴다.
+- 중단돼도 같은 --out-dir 로 다시 실행하면 끝난 (id, arm)은 건너뛴다. 단, 처음 실행할 때 run.json 에
+  실행 지문(모델, temperature·seed, think, 원본 파일 sha256, 생성·검증 프롬프트 해시, 생성 경로 코드 해시)을
+  남기고, 다시 실행할 때 하나라도 다르면 아무 모델도 부르지 않고 종료 코드 2로 끝난다(결과 섞임 방지).
+  run.json 이 없는 옛 폴더(2026-11-29 측정분)는 이어 쓰지 않는다(종료 2). --ids/--limit 는 지문에 넣지 않는다.
 """
 
 from __future__ import annotations
@@ -34,12 +37,31 @@ from eval.variant_eval import (
     ARMS,
     GENERATIONS,
     ORIGINALS,
+    fingerprint_problem,
     load_jsonl,
     load_originals,
     patch_chat_body,
+    run_fingerprint,
+    write_run_fingerprint,
 )
 
 _model_calls = 0
+
+# 생성 결과를 바꿀 수 있는 코드. 이 중 하나라도 바뀌면 같은 폴더에 이어 쓰지 않는다.
+GENERATION_CODE = (
+    TUTIPAL_AI / "app" / "services" / "question_variant_service.py",
+    TUTIPAL_AI / "app" / "services" / "inference_service.py",
+    TUTIPAL_AI / "app" / "models" / "question_variant.py",
+    TUTIPAL_AI / "app" / "clients" / "ollama_client.py",
+    Path(__file__).resolve(),
+)
+
+
+def current_fingerprint(model: str, options: dict, think_label: str, originals_path: Path) -> dict:
+    from app.services import question_variant_service as svc
+
+    return run_fingerprint(model=model, options=options, think=think_label, originals_path=originals_path,
+                           code_paths=list(GENERATION_CODE), prompts=[svc.GENERATE_SYSTEM, svc.VERIFY_SYSTEM])
 
 
 def install_ollama_options(options: dict, think: bool | None) -> None:
@@ -120,8 +142,9 @@ async def run(originals: list[dict], out_file: Path, model: str, options: dict, 
 
 
 def main(argv: list[str] | None = None) -> int:
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8")
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description="PT-89 변형 문항 전/후 생성")
     parser.add_argument("--out-dir", required=True)
     parser.add_argument("--originals", default=str(ORIGINALS))
@@ -144,6 +167,12 @@ def main(argv: list[str] | None = None) -> int:
     os.environ.pop("OPENAI_API_KEY", None)
     options = {"temperature": args.temperature, "seed": args.seed}
     think = None if args.think == "default" else args.think == "true"
+    fingerprint = current_fingerprint(args.model, options, args.think, Path(args.originals))
+    problem = fingerprint_problem(out, fingerprint)
+    if problem:
+        print(problem, file=sys.stderr)
+        return 2
+    write_run_fingerprint(out, fingerprint)
     install_ollama_options(options, think)
     originals = load_originals(Path(args.originals))
     if args.ids:

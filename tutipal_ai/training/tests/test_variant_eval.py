@@ -2,6 +2,8 @@
 
 import json
 import random
+import sys
+import types
 
 import pytest
 
@@ -147,7 +149,7 @@ def test_outcomes_join_blind_verdicts_back_to_arms():
     _, rows = _scenario()
     got = {(r["id"], r["arm"]): r["verdict"] for r in rows}
     assert got == {("a", "before"): "pass", ("a", "after"): "pass", ("b", "before"): "fail",
-                   ("b", "after"): "pass", ("c", "before"): "judge_error", ("c", "after"): "gen_failed"}
+                   ("b", "after"): "pass", ("c", "before"): "unjudged", ("c", "after"): "gen_failed"}
     c_after = next(r for r in rows if r["id"] == "c" and r["arm"] == "after")
     assert c_after["failure_reasons"] == "concept_mismatch,no_material_difference" and c_after["blind_id"] == ""
 
@@ -156,21 +158,23 @@ def test_summarize_rates_reasons_attempts_latency_and_pairs():
     gens, rows = _scenario()
     s = ve.summarize(rows, gens)
     before, after = s["arms"]["before"], s["arms"]["after"]
-    assert before["overall"]["pass"] == 1 and before["overall"]["n"] == 3
+    assert before["overall"]["pass"] == 1 and before["overall"]["n"] == 2  # 미판정 c 는 분모에서 뺌
     assert after["overall"]["pass"] == 2 and after["overall"]["rate"] == pytest.approx(2 / 3)
     assert after["overall"]["ci"] == pytest.approx(list(ve.wilson_ci(2, 3)))
     assert after["among_generated"] == {"n": 2, "pass": 2, "rate": 1.0, "ci": list(ve.wilson_ci(2, 2))}
     assert after["gen_failed"] == 1 and after["gen_failed_rate"] == pytest.approx(1 / 3)
     assert after["gen_failed_reasons"] == {"concept_mismatch": 1, "no_material_difference": 1}
-    assert before["judge_fail_codes"] == {"WRONG_ANSWER": 1} and before["judge_errors"] == 1
+    assert before["judge_fail_codes"] == {"WRONG_ANSWER": 1} and before["unjudged"] == 1
     assert before["warn_numbers_only"] == 1 and after["warn_numbers_only"] == 1  # 같은 문항이라 판정 공유
     assert after["attempts_mean"] == pytest.approx(2.0)
     assert after["model_calls_mean"] == pytest.approx(4.0)
     assert after["latency_mean_s"] == pytest.approx(40.0) and after["latency_median_s"] == 40
-    assert before["by_type"]["CHOICE"]["pass"] == 1 and before["by_type"]["TEXT"]["n"] == 2
+    assert before["by_type"]["CHOICE"]["pass"] == 1 and before["by_type"]["TEXT"]["n"] == 1  # 미판정 c 제외
     p = s["paired"]
-    assert (p["both_pass"], p["before_only"], p["after_only"], p["neither"]) == (1, 0, 1, 1)
+    assert (p["both_pass"], p["before_only"], p["after_only"], p["neither"]) == (1, 0, 1, 0)
     assert p["identical_variant"] == 1
+    assert p["excluded_unjudged"] == 1  # c 는 전이 미판정이라 짝 비교에서 뺌
+    assert before["total"] == 3 and before["gen_failed_rate"] == 0.0  # 생성 실패율 분모는 전체
 
 
 def test_markdown_states_codex_not_human_and_csv_roundtrip(tmp_path):
@@ -205,6 +209,8 @@ def test_report_command_end_to_end(tmp_path, monkeypatch):
     assert summary["arms"]["after"]["overall"]["pass"] == 2
     assert summary["originals_sha256"] == ve.sha256_file(originals)
     assert "Not a human" in summary["judge"]
+    # 해시 파일 없이 원문만 있는 폴더 = 옛 형식. report 는 blind_id 로 묶고 그 사실을 남긴다.
+    assert summary["judge_binding"] == ve.BINDING_LEGACY
 
 
 def test_out_dir_inside_repo_is_refused(capsys):
@@ -222,3 +228,260 @@ def test_patch_chat_body_adds_options_and_optional_think_without_mutating():
     assert "think" not in same_as_prod
     assert ve.patch_chat_body(body, {"seed": 0}, False)["think"] is False
     assert body == {"model": "m", "messages": [], "format": "json", "options": {"num_predict": 9}}
+
+
+# ---------------------------------------------------------------- 판정 재사용·누락 (Codex 1회차 지적)
+
+PASS_TEXT = "RESULT: PASS | WARN: NONE | NOTE: ok"
+
+
+def _write_originals(tmp_path):
+    path = tmp_path / "orig.jsonl"
+    path.write_text("".join(json.dumps({"id": k, "subject": "코딩", "source": "작성", "original": v},
+                                       ensure_ascii=False) + "\n" for k, v in ORIG.items()), encoding="utf-8")
+    return path
+
+
+@pytest.fixture
+def judged_dir(tmp_path, monkeypatch):
+    """생성 결과 → prep 까지 한 출력 폴더와, Codex 대신 답을 쓰는 가짜 subprocess.run."""
+    originals = _write_originals(tmp_path)
+    out = tmp_path / "out"
+    out.mkdir()
+    gens, _ = _scenario()
+    ve.write_jsonl(out / ve.GENERATIONS, gens)
+    monkeypatch.setattr(ve, "output_dir_problem", lambda value: None)
+    assert ve.main(["prep", "--out-dir", str(out), "--originals", str(originals)]) == 0
+
+    fake = {"calls": [], "answer": lambda prompt: PASS_TEXT, "returncode": 0}
+
+    def fake_run(cmd, input, **kwargs):
+        fake["calls"].append(input)
+        if fake["returncode"] == 0:
+            with open(cmd[cmd.index("-o") + 1], "w", encoding="utf-8") as f:
+                f.write(fake["answer"](input))
+        return ve.subprocess.CompletedProcess(cmd, fake["returncode"], "", "boom")
+
+    monkeypatch.setattr(ve.subprocess, "run", fake_run)
+
+    def run(*extra):
+        command, *rest = extra
+        args = [command, "--out-dir", str(out), "--originals", str(originals), *rest]
+        if command == "judge":
+            args += ["--codex", "codex", "--workers", "1"]
+        return ve.main(args)
+
+    return out, fake, run
+
+
+def test_judge_writes_hash_and_reuses_only_matching_judgments(judged_dir):
+    out, fake, run = judged_dir
+    items = ve.load_jsonl(out / ve.JUDGE_ITEMS)
+    assert run("judge") == 0
+    assert len(fake["calls"]) == len(items)
+    for item in items:
+        assert (out / ve.CODEX_RAW / f"{item['blind_id']}.sha256").read_text(encoding="utf-8").strip() == ve.item_hash(item)
+    fake["calls"].clear()
+    assert run("judge") == 0
+    assert fake["calls"] == []  # 해시가 같으니 재사용
+
+
+def test_judge_refuses_raw_whose_hash_does_not_match_current_list(judged_dir, capsys):
+    out, fake, run = judged_dir
+    assert run("judge") == 0
+    first = ve.load_jsonl(out / ve.JUDGE_ITEMS)[0]["blind_id"]
+    (out / ve.CODEX_RAW / f"{first}.sha256").write_text("0" * 64, encoding="utf-8")
+    fake["calls"].clear()
+    assert run("judge") == ve.EXIT_INPUT
+    assert fake["calls"] == [] and first in capsys.readouterr().err
+
+
+def test_judge_refuses_legacy_raw_without_hash(judged_dir):
+    out, fake, run = judged_dir
+    first = ve.load_jsonl(out / ve.JUDGE_ITEMS)[0]["blind_id"]
+    (out / ve.CODEX_RAW).mkdir()
+    (out / ve.CODEX_RAW / f"{first}.txt").write_text(PASS_TEXT, encoding="utf-8")
+    assert run("judge") == ve.EXIT_INPUT
+    assert fake["calls"] == []
+
+
+def test_prep_refuses_changed_list_once_judgments_exist(judged_dir):
+    out, _fake, run = judged_dir
+    assert run("judge") == 0
+    before_items = (out / ve.JUDGE_ITEMS).read_text(encoding="utf-8")
+    assert run("prep") == 0  # 같은 생성 결과면 같은 목록이라 다시 써도 됨
+    gens = ve.load_jsonl(out / ve.GENERATIONS)
+    gens[0]["variant"] = {**gens[0]["variant"], "question": "바뀐 변형"}
+    ve.write_jsonl(out / ve.GENERATIONS, gens)
+    assert run("prep") == ve.EXIT_INPUT
+    assert (out / ve.JUDGE_ITEMS).read_text(encoding="utf-8") == before_items
+
+
+def test_prep_shuffle_seed_change_is_refused_when_judged(judged_dir):
+    _out, _fake, run = judged_dir
+    assert run("judge") == 0
+    assert run("prep", "--shuffle-seed", "999") == ve.EXIT_INPUT  # blind_id 배정이 바뀜
+
+
+def test_judge_nonzero_and_lists_unjudged_on_parse_failure(judged_dir, capsys):
+    out, fake, run = judged_dir
+    items = ve.load_jsonl(out / ve.JUDGE_ITEMS)
+    bad = items[0]
+    bad_prompt = ve.judge_prompt(bad)
+    fake["answer"] = lambda prompt: "형식 없음" if prompt == bad_prompt else PASS_TEXT
+    assert run("judge") == ve.EXIT_INCOMPLETE
+    assert len(fake["calls"]) == len(items) + 1  # 재시도 1회
+    assert bad["blind_id"] in capsys.readouterr().err
+
+
+def test_judge_nonzero_when_codex_fails_and_leaves_no_raw(judged_dir):
+    out, fake, run = judged_dir
+    fake["returncode"] = 1
+    assert run("judge") == ve.EXIT_INCOMPLETE
+    raw = out / ve.CODEX_RAW
+    assert not list(raw.glob("J*.txt.part")) and not list(raw.glob("J*.sha256"))
+    assert ve._raw_texts(raw) == []  # .err.txt 만 남음
+
+
+def test_report_refuses_unjudged_unless_allow_missing(judged_dir, capsys):
+    out, fake, run = judged_dir
+    items = ve.load_jsonl(out / ve.JUDGE_ITEMS)
+    key = {k["blind_id"]: k["members"] for k in ve.load_jsonl(out / ve.JUDGE_KEY)}
+    # b/before 문항만 판정 실패(형식 없음)로 남긴다
+    target = next(i for i in items if {"id": "b", "arm": "before"} in key[i["blind_id"]])
+    target_prompt = ve.judge_prompt(target)
+    fake["answer"] = lambda prompt: "형식 없음" if prompt == target_prompt else PASS_TEXT
+    assert run("judge") == ve.EXIT_INCOMPLETE
+    capsys.readouterr()
+    assert run("report") == ve.EXIT_INPUT
+    assert "b/before" in capsys.readouterr().err
+    assert not (out / "summary.json").exists()
+
+    assert run("report", "--allow-missing") == 0
+    summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
+    before = summary["arms"]["before"]
+    assert before["unjudged"] == 1 and before["total"] == 3
+    assert before["overall"] == {"n": 2, "pass": 2, "rate": 1.0, "ci": list(ve.wilson_ci(2, 2))}
+    assert summary["allow_missing"] is True and summary["judge_binding"] == ve.BINDING_HASH
+    assert summary["paired"]["excluded_unjudged"] == 1
+    assert "미판정" in (out / "summary.md").read_text(encoding="utf-8")
+
+
+def test_report_ignores_raw_with_mismatched_hash(judged_dir):
+    out, _fake, run = judged_dir
+    assert run("judge") == 0
+    first = ve.load_jsonl(out / ve.JUDGE_ITEMS)[0]["blind_id"]
+    (out / ve.CODEX_RAW / f"{first}.sha256").write_text("0" * 64, encoding="utf-8")
+    assert run("report") == ve.EXIT_INPUT  # 다른 문항 판정일 수 있으니 미판정 취급
+    assert run("report", "--allow-missing") == 0
+
+
+def test_report_refuses_list_out_of_date_with_generations(judged_dir, capsys):
+    out, _fake, run = judged_dir
+    assert run("judge") == 0
+    gens = ve.load_jsonl(out / ve.GENERATIONS)
+    gens[0]["variant"] = {**gens[0]["variant"], "question": "prep 뒤에 바뀐 변형"}
+    ve.write_jsonl(out / ve.GENERATIONS, gens)
+    assert run("report", "--allow-missing") == ve.EXIT_INPUT  # --allow-missing 으로도 못 넘김
+    assert "prep" in capsys.readouterr().err
+
+
+def test_report_all_judged_matches_hash_binding(judged_dir):
+    out, _fake, run = judged_dir
+    assert run("judge") == 0
+    assert run("report") == 0
+    summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
+    assert summary["judge_binding"] == ve.BINDING_HASH and summary["allow_missing"] is False
+    assert summary["arms"]["before"]["overall"]["pass"] == 3 and summary["arms"]["after"]["overall"]["pass"] == 2
+
+
+# ---------------------------------------------------------------- 생성 run 지문 (Codex 1회차 지적)
+
+def _fp(tmp_path, **over):
+    originals = over.pop("originals", None) or _write_originals(tmp_path)
+    code = tmp_path / "svc.py"
+    if not code.exists():
+        code.write_text("PROMPT = 1\n", encoding="utf-8")
+    args = {"model": "qwen3.5:4b", "options": {"temperature": 1.0, "seed": 0}, "think": "false",
+            "originals_path": originals, "code_paths": [code], "prompts": ["gen", "verify"], **over}
+    return ve.run_fingerprint(**args)
+
+
+def test_run_fingerprint_changes_with_every_component(tmp_path):
+    base = _fp(tmp_path)
+    assert _fp(tmp_path) == base
+    assert _fp(tmp_path, model="gemma3:4b")["model"] != base["model"]
+    assert _fp(tmp_path, options={"temperature": 0.0, "seed": 0}) != base
+    assert _fp(tmp_path, options={"temperature": 1.0, "seed": 1}) != base
+    assert _fp(tmp_path, think="default") != base
+    assert _fp(tmp_path, prompts=["gen2", "verify"])["prompt_sha256"] != base["prompt_sha256"]
+    other = tmp_path / "other.jsonl"
+    other.write_text('{"id": "x"}\n', encoding="utf-8")
+    assert _fp(tmp_path, originals=other)["originals_sha256"] != base["originals_sha256"]
+    (tmp_path / "svc.py").write_text("PROMPT = 2\n", encoding="utf-8")
+    assert _fp(tmp_path)["code_sha256"] != base["code_sha256"]
+
+
+def test_run_fingerprint_ignores_crlf_checkout(tmp_path):
+    lf, crlf = tmp_path / "lf.py", tmp_path / "crlf.py"
+    lf.write_bytes(b"a = 1\nb = 2\n")
+    crlf.write_bytes(b"a = 1\r\nb = 2\r\n")
+    assert ve.sha256_text_file(lf) == ve.sha256_text_file(crlf)
+
+
+def test_fingerprint_problem_new_same_changed_and_legacy(tmp_path):
+    out = tmp_path / "out"
+    out.mkdir()
+    fp = _fp(tmp_path)
+    assert ve.fingerprint_problem(out, fp) is None  # 새 폴더
+    ve.write_run_fingerprint(out, fp)
+    assert ve.fingerprint_problem(out, fp) is None  # 같은 조건이면 이어 쓰기
+    changed = ve.fingerprint_problem(out, {**fp, "model": "gemma3:4b", "think": "true"})
+    assert changed and "model" in changed and "think" in changed
+    legacy = tmp_path / "legacy"
+    legacy.mkdir()
+    ve.write_jsonl(legacy / ve.GENERATIONS, [gen("a", "before")])
+    assert "옛 폴더" in ve.fingerprint_problem(legacy, fp)
+
+
+@pytest.fixture
+def variant_generate(monkeypatch):
+    """추론 서버 의존성(httpx, app.*) 없이 variant_generate.main 의 흐름만 본다."""
+
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    monkeypatch.setitem(sys.modules, "httpx", types.ModuleType("httpx"))
+    monkeypatch.delitem(sys.modules, "eval.variant_generate", raising=False)
+    import eval.variant_generate as vg
+
+    yield vg
+    sys.modules.pop("eval.variant_generate", None)
+
+
+def test_generate_main_refuses_mismatched_fingerprint_before_any_model_call(tmp_path, monkeypatch, variant_generate):
+    vg = variant_generate
+    originals = _write_originals(tmp_path)
+    out = tmp_path / "out"
+    calls = []
+    monkeypatch.setattr(vg, "output_dir_problem", lambda value: None)
+    monkeypatch.setattr(vg, "current_fingerprint",
+                        lambda model, options, think, path: {"model": model, "options": options, "think": think})
+    monkeypatch.setattr(vg, "install_ollama_options", lambda *a: calls.append("install"))
+
+    def fake_asyncio_run(coro):
+        coro.close()
+        calls.append("run")
+
+    monkeypatch.setattr(vg, "asyncio", types.SimpleNamespace(run=fake_asyncio_run))
+    base = ["--out-dir", str(out), "--originals", str(originals), "--think", "false"]
+    assert vg.main([*base, "--model", "qwen3.5:4b"]) == 0
+    assert json.loads((out / ve.RUN_FILE).read_text(encoding="utf-8"))["model"] == "qwen3.5:4b"
+    assert vg.main([*base, "--model", "qwen3.5:4b"]) == 0  # 같은 조건 → 이어 쓰기
+    calls.clear()
+    assert vg.main([*base, "--model", "gemma3:4b"]) == 2
+    assert vg.main([*base, "--model", "qwen3.5:4b", "--seed", "7"]) == 2
+    assert calls == []
+    assert json.loads((out / ve.RUN_FILE).read_text(encoding="utf-8"))["model"] == "qwen3.5:4b"
+
+
+def test_generation_code_paths_exist(variant_generate):
+    assert all(p.is_file() for p in variant_generate.GENERATION_CODE)

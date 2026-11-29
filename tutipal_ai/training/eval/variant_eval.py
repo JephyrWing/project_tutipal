@@ -10,6 +10,14 @@
     # 4) 집계: results.csv, summary.json, summary.md
     python -m eval.variant_eval report --out-dir <폴더>
 
+종료 코드: 0 정상, 1 판정이 덜 끝남(judge 미판정 남음), 2 입력·상태 오류(목록과 판정 폴더 불일치,
+판정 누락인데 --allow-missing 없음, 생성 지문 불일치 등).
+
+판정 원문 codex_raw/<blind_id>.txt 옆에 <blind_id>.sha256(그 문항 원본+변형 내용 해시)을 둔다. judge 는
+해시가 지금 목록과 같을 때만 기존 판정을 재사용하고, prep 은 판정이 있는 폴더에서 목록이 바뀌면 거부한다.
+해시 파일이 하나도 없는 옛 폴더(2026-11-29 측정분)는 report 만 blind_id 로 묶어 집계하고(judge_binding=legacy_blind_id),
+judge 는 거부한다. 다시 판정하려면 새 --out-dir 에 generations.jsonl 만 복사해 prep 부터 돌린다.
+
 원자료(생성 결과, Codex 원문)는 저장소 밖 폴더에만 쓴다. 원본 30문항은 eval/variant_originals.jsonl 에 고정한다.
 """
 
@@ -20,6 +28,7 @@ import csv
 import hashlib
 import json
 import math
+import os
 import random
 import re
 import statistics
@@ -56,6 +65,16 @@ WARN_CODES = ("NUMBERS_ONLY",)
 OTHER = "OTHER"
 GEN_FAILED = "gen_failed"
 JUDGE_ERROR = "judge_error"
+UNJUDGED = "unjudged"  # 판정 원문이 없거나 형식 오류. --allow-missing 일 때만 집계하며 분모에서 뺀다
+RUN_FILE = "run.json"
+BINDING_HASH = "content_sha256"
+BINDING_LEGACY = "legacy_blind_id"
+EXIT_INCOMPLETE = 1
+EXIT_INPUT = 2
+
+
+class EvalStateError(Exception):
+    """출력 폴더 상태가 명령을 안전하게 실행할 수 없는 경우(종료 코드 2)."""
 
 JUDGE_PROMPT = """너는 학습용 문항 검수자다. 파일을 읽거나 명령을 실행하지 말고, 아래 데이터만 보고 판단한다.
 ORIGINAL은 교사가 낸 원본 문항이고 CANDIDATE는 같은 개념을 연습하도록 만든 변형 문항이다.
@@ -132,12 +151,62 @@ def patch_chat_body(body: dict, options: dict, think: bool | None) -> dict:
     return patched
 
 
+# ---------------------------------------------------------------- 생성 run 지문(이어서 실행할 때 섞임 방지)
+
+def sha256_text_file(path: Path) -> str:
+    """줄바꿈을 LF 로 맞춘 소스 해시(체크아웃 줄바꿈 설정 차이로 지문이 바뀌지 않게)."""
+    return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+
+
+def run_fingerprint(*, model: str, options: dict, think: str, originals_path: Path,
+                    code_paths: list[Path], prompts: list[str]) -> dict:
+    """같은 출력 폴더에 이어 쓸 수 있는 조건. 하나라도 바뀌면 다른 실험이다."""
+    code = hashlib.sha256()
+    for path in code_paths:
+        code.update(path.name.encode("utf-8") + b"\0" + sha256_text_file(path).encode("ascii") + b"\0")
+    return {
+        "model": model,
+        "options": dict(sorted(options.items())),
+        "think": think,
+        "originals_sha256": sha256_file(originals_path),
+        "prompt_sha256": hashlib.sha256("\0".join(prompts).encode("utf-8")).hexdigest(),
+        "code_sha256": code.hexdigest(),
+    }
+
+
+def fingerprint_problem(out: Path, fingerprint: dict) -> str | None:
+    """이 폴더에 이 지문으로 이어 써도 되면 None, 아니면 이유."""
+    run_file = out / RUN_FILE
+    if run_file.exists():
+        recorded = json.loads(run_file.read_text(encoding="utf-8"))
+        changed = sorted(k for k in set(recorded) | set(fingerprint) if recorded.get(k) != fingerprint.get(k))
+        if changed:
+            return f"{RUN_FILE} 와 지금 실행 조건이 다름({', '.join(changed)}). 새 --out-dir 를 쓴다"
+        return None
+    generations = out / GENERATIONS
+    if generations.exists() and generations.stat().st_size > 0:
+        return f"{GENERATIONS} 는 있는데 {RUN_FILE}(실행 지문)이 없는 옛 폴더라 이어 쓸 수 없다. 새 --out-dir 를 쓴다"
+    return None
+
+
+def write_run_fingerprint(out: Path, fingerprint: dict) -> None:
+    run_file = out / RUN_FILE
+    if not run_file.exists():
+        run_file.write_text(json.dumps(fingerprint, ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
+                            newline="\n")
+
+
 # ---------------------------------------------------------------- 블라인드 판정 목록
 
 def content_key(original: dict, candidate: dict) -> str:
     """같은 원본·같은 변형 문항이면 같은 키. 전/후가 같은 문항을 내면 한 번만 판정해 판정 잡음을 없앤다."""
     canonical = json.dumps({"o": original, "c": candidate}, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def item_hash(item: dict) -> str:
+    """판정 목록 한 건의 내용 해시. 판정 원문과 문항을 묶는 열쇠(blind_id 는 prep 마다 바뀔 수 있다)."""
+    return content_key(item["original"], item["candidate"])
 
 
 def build_blind_items(generations: list[dict], originals: dict[str, dict],
@@ -224,7 +293,10 @@ def parse_verdict(text: str) -> dict:
 
 def outcomes(generations: list[dict], key_rows: list[dict], verdicts: dict[str, dict],
              originals_meta: dict[str, dict]) -> list[dict]:
-    """(id, arm)마다 한 줄. 생성 실패는 판정 대상이 아니라 gen_failed로 둔다(실패도 결과의 일부)."""
+    """(id, arm)마다 한 줄. 생성 실패는 판정 대상이 아니라 gen_failed로 둔다(실패도 결과의 일부).
+
+    생성은 됐는데 판정이 없거나 형식 오류(judge_error)면 unjudged 다. 통과도 실패도 아니다.
+    """
     member_to_blind = {(m["id"], m["arm"]): k["blind_id"] for k in key_rows for m in k["members"]}
     rows = []
     for g in generations:
@@ -239,8 +311,8 @@ def outcomes(generations: list[dict], key_rows: list[dict], verdicts: dict[str, 
             blind = member_to_blind.get((g["id"], g["arm"]))
             verdict = verdicts.get(blind) if blind else None
             row["blind_id"] = blind or ""
-            if verdict is None:
-                row["verdict"] = JUDGE_ERROR
+            if verdict is None or verdict["verdict"] == JUDGE_ERROR:
+                row["verdict"] = UNJUDGED
             else:
                 row.update(verdict=verdict["verdict"], codes=",".join(verdict["codes"]),
                            warn=",".join(verdict["warn"]), note=verdict["note"])
@@ -267,30 +339,36 @@ def exact_mcnemar_p(b: int, c: int) -> float | None:
 
 
 def summarize(rows: list[dict], generations: list[dict]) -> dict:
+    """미판정(unjudged)은 통과율 분모(overall, among_generated, by_type, 짝 비교)에서 뺀다.
+
+    생성 실패율은 판정과 무관하므로 전체 (id, arm) 을 분모로 둔다.
+    """
     by_arm = {arm: [r for r in rows if r["arm"] == arm] for arm in ARMS}
     summary: dict = {"arms": {}, "paired": {}}
     gen_by_key = {(g["id"], g["arm"]): g for g in generations}
-    for arm, arm_rows in by_arm.items():
+    for arm, all_rows in by_arm.items():
+        arm_rows = [r for r in all_rows if r["verdict"] != UNJUDGED]
         ok_rows = [r for r in arm_rows if r["status"] == "ok"]
-        gen_failed = [r for r in arm_rows if r["status"] != "ok"]
+        gen_failed = [r for r in all_rows if r["status"] != "ok"]
         fail_codes = Counter(c for r in arm_rows if r["verdict"] == "fail" for c in r["codes"].split(",") if c)
         gen_reasons = Counter(c for r in gen_failed for c in r["failure_reasons"].split(",") if c)
-        latencies = [r["latency_s"] for r in arm_rows if isinstance(r["latency_s"], (int, float))]
-        attempts = [r["attempts"] for r in arm_rows if isinstance(r["attempts"], int)]
-        model_calls = [gen_by_key[(r["id"], arm)].get("model_calls") for r in arm_rows]
+        latencies = [r["latency_s"] for r in all_rows if isinstance(r["latency_s"], (int, float))]
+        attempts = [r["attempts"] for r in all_rows if isinstance(r["attempts"], int)]
+        model_calls = [gen_by_key[(r["id"], arm)].get("model_calls") for r in all_rows]
         model_calls = [m for m in model_calls if isinstance(m, int)]
-        gen_ci = wilson_ci(len(gen_failed), len(arm_rows))
+        gen_ci = wilson_ci(len(gen_failed), len(all_rows))
         summary["arms"][arm] = {
+            "total": len(all_rows),
             "overall": _rate_block(arm_rows),
             "among_generated": _rate_block(ok_rows),
             "by_type": {t: _rate_block([r for r in arm_rows if r["type"] == t]) for t in TYPES},
             "gen_failed": len(gen_failed),
-            "gen_failed_rate": len(gen_failed) / len(arm_rows) if arm_rows else None,
+            "gen_failed_rate": len(gen_failed) / len(all_rows) if all_rows else None,
             "gen_failed_ci": list(gen_ci) if gen_ci else None,
             "gen_failed_reasons": dict(gen_reasons.most_common()),
             "judge_fail_codes": dict(fail_codes.most_common()),
             "judge_fail_items": sum(r["verdict"] == "fail" for r in arm_rows),
-            "judge_errors": sum(r["verdict"] == JUDGE_ERROR for r in arm_rows),
+            "unjudged": sum(r["verdict"] == UNJUDGED for r in all_rows),
             "warn_numbers_only": sum("NUMBERS_ONLY" in r["warn"] for r in arm_rows),
             "attempts_mean": statistics.fmean(attempts) if attempts else None,
             "model_calls_mean": statistics.fmean(model_calls) if model_calls else None,
@@ -299,7 +377,8 @@ def summarize(rows: list[dict], generations: list[dict]) -> dict:
         }
     before = {r["id"]: r for r in by_arm["before"]}
     after = {r["id"]: r for r in by_arm["after"]}
-    both = sorted(set(before) & set(after))
+    paired_ids = sorted(set(before) & set(after))
+    both = [i for i in paired_ids if UNJUDGED not in (before[i]["verdict"], after[i]["verdict"])]
     table = Counter()
     for i in both:
         table[(before[i]["verdict"] == "pass", after[i]["verdict"] == "pass")] += 1
@@ -308,6 +387,7 @@ def summarize(rows: list[dict], generations: list[dict]) -> dict:
     summary["paired"] = {
         "n": len(both), "both_pass": table[(True, True)], "before_only": b, "after_only": c,
         "neither": table[(False, False)], "mcnemar_p": exact_mcnemar_p(b, c), "identical_variant": same,
+        "excluded_unjudged": len(paired_ids) - len(both),
     }
     return summary
 
@@ -350,13 +430,13 @@ def to_markdown(summary: dict) -> str:
                      f"(CI {_ci(a['by_type'][t]['ci'])}) | {z['by_type'][t]['pass']}/{z['by_type'][t]['n']} = "
                      f"{_pct(z['by_type'][t]['rate'])} (CI {_ci(z['by_type'][t]['ci'])}) |")
     lines += [
-        (f"| 생성 실패 | {a['gen_failed']}/{a['overall']['n']} = {_pct(a['gen_failed_rate'])} (CI {_ci(a['gen_failed_ci'])}) "
-        f"{_codes_cell(a['gen_failed_reasons'])} | {z['gen_failed']}/{z['overall']['n']} = {_pct(z['gen_failed_rate'])} "
+        (f"| 생성 실패 | {a['gen_failed']}/{a['total']} = {_pct(a['gen_failed_rate'])} (CI {_ci(a['gen_failed_ci'])}) "
+        f"{_codes_cell(a['gen_failed_reasons'])} | {z['gen_failed']}/{z['total']} = {_pct(z['gen_failed_rate'])} "
         f"(CI {_ci(z['gen_failed_ci'])}) {_codes_cell(z['gen_failed_reasons'])} |"),
         f"| Codex 실패 판정 문항 수 | {a['judge_fail_items']} | {z['judge_fail_items']} |",
         f"| Codex 실패 사유(문항당 복수) | {_codes_cell(a['judge_fail_codes'])} | {_codes_cell(z['judge_fail_codes'])} |",
         f"| 경고 NUMBERS_ONLY(숫자만 바꿈) | {a['warn_numbers_only']} | {z['warn_numbers_only']} |",
-        f"| 판정 오류(형식 불명) | {a['judge_errors']} | {z['judge_errors']} |",
+        f"| 미판정(판정 없음·형식 오류, 통과율 분모에서 뺌) | {a['unjudged']} | {z['unjudged']} |",
         f"| 평균 생성 시도 | {_num(a['attempts_mean'], '{:.2f}')} | {_num(z['attempts_mean'], '{:.2f}')} |",
         f"| 평균 모델 호출(생성+검증) | {_num(a['model_calls_mean'], '{:.2f}')} | {_num(z['model_calls_mean'], '{:.2f}')} |",
         (f"| 지연 평균 / 중앙값(초) | {_num(a['latency_mean_s'])} / {_num(a['latency_median_s'])} | "
@@ -372,6 +452,7 @@ def to_markdown(summary: dict) -> str:
         f"| 후만 통과 | {p['after_only']} |",
         f"| 둘 다 실패 | {p['neither']} |",
         f"| 전·후 변형 문항이 글자까지 같음 | {p['identical_variant']} |",
+        f"| 미판정이라 짝 비교에서 뺀 원본 | {p['excluded_unjudged']} |",
         f"| 정확 McNemar 양측 p | {_num(p['mcnemar_p'], '{:.3f}')} |",
         "",
     ]
@@ -406,10 +487,83 @@ def _originals_by_id(path: Path) -> tuple[dict[str, dict], dict[str, dict]]:
     return originals, meta
 
 
+def _raw_paths(raw_dir: Path, blind_id: str) -> tuple[Path, Path]:
+    """판정 원문과 그 원문이 어느 내용에 대한 판정인지 적은 해시 파일."""
+    return raw_dir / f"{blind_id}.txt", raw_dir / f"{blind_id}.sha256"
+
+
+def _raw_texts(raw_dir: Path) -> list[Path]:
+    if not raw_dir.is_dir():
+        return []
+    return sorted(p for p in raw_dir.glob("*.txt") if not p.name.endswith(".err.txt"))
+
+
+def binding_mode(raw_dir: Path) -> str:
+    """판정 원문이 있는데 해시 파일이 하나도 없으면 옛 폴더(blind_id 로만 묶을 수 있음)."""
+    has_hash = raw_dir.is_dir() and any(raw_dir.glob("*.sha256"))
+    return BINDING_LEGACY if _raw_texts(raw_dir) and not has_hash else BINDING_HASH
+
+
+def bound_text(item: dict, raw_dir: Path, mode: str = BINDING_HASH) -> str | None:
+    """이 문항에 대한 판정 원문. 해시가 다르거나 없으면 None(다른 문항의 판정일 수 있음)."""
+    txt, sha = _raw_paths(raw_dir, item["blind_id"])
+    if not txt.exists():
+        return None
+    if mode == BINDING_HASH and (not sha.exists() or sha.read_text(encoding="utf-8").strip() != item_hash(item)):
+        return None
+    return txt.read_text(encoding="utf-8")
+
+
+def stale_raw(items: list[dict], raw_dir: Path) -> list[str]:
+    """판정 원문이 있는데 지금 목록의 같은 blind_id 내용과 해시가 맞지 않는 것(해시 파일 없는 옛 원문 포함)."""
+    hashes = {i["blind_id"]: item_hash(i) for i in items}
+    stale = []
+    for txt in _raw_texts(raw_dir):
+        _, sha = _raw_paths(raw_dir, txt.stem)
+        recorded = sha.read_text(encoding="utf-8").strip() if sha.exists() else None
+        if recorded is None or hashes.get(txt.stem) != recorded:
+            stale.append(txt.stem)
+    return stale
+
+
+def list_problems(items: list[dict], key_rows: list[dict], generations: list[dict],
+                  originals: dict[str, dict]) -> list[str]:
+    """판정 목록·정답 키·생성 결과·원본이 서로 맞는지. prep 이후 하나라도 바뀌면 문제를 돌려준다."""
+    problems = []
+    items_by_id = {i["blind_id"]: i for i in items}
+    keys_by_id = {k["blind_id"]: k for k in key_rows}
+    if set(items_by_id) != set(keys_by_id):
+        problems.append(f"{JUDGE_ITEMS} 와 {JUDGE_KEY} 의 blind_id 가 다름")
+    gens = {(g["id"], g["arm"]): g for g in generations}
+    listed = set()
+    for blind_id in sorted(set(items_by_id) & set(keys_by_id)):
+        expected = item_hash(items_by_id[blind_id])
+        for m in keys_by_id[blind_id]["members"]:
+            listed.add((m["id"], m["arm"]))
+            g = gens.get((m["id"], m["arm"]))
+            if g is None or g.get("status") != "ok" or m["id"] not in originals:
+                problems.append(f"{blind_id}: {m['id']}/{m['arm']} 생성 결과·원본이 없음")
+            elif content_key(originals[m["id"]], g["variant"]) != expected:
+                problems.append(f"{blind_id}: {m['id']}/{m['arm']} 내용이 판정 목록과 다름")
+    for key, g in sorted(gens.items()):
+        if g.get("status") == "ok" and key not in listed:
+            problems.append(f"{key[0]}/{key[1]}: 생성 성공인데 판정 목록에 없음")
+    return problems
+
+
 def cmd_prep(args: argparse.Namespace, out: Path) -> int:
     originals, _ = _originals_by_id(Path(args.originals))
     generations = load_jsonl(out / GENERATIONS)
     items, key_rows = build_blind_items(generations, originals, random.Random(args.shuffle_seed))
+    raw_dir = out / CODEX_RAW
+    if raw_dir.is_dir() and any(raw_dir.iterdir()):
+        # 판정이 이미 있는 폴더: blind_id 배정이 바뀌면 옛 판정이 다른 문항에 붙으므로 같은 목록일 때만 다시 쓴다.
+        old_path = out / JUDGE_ITEMS
+        old = {i["blind_id"]: item_hash(i) for i in load_jsonl(old_path)} if old_path.exists() else None
+        if old != {i["blind_id"]: item_hash(i) for i in items}:
+            print(f"{CODEX_RAW}/ 에 판정이 있는데 새 판정 목록이 기존 목록과 다르다. 새 --out-dir 에 "
+                  f"{GENERATIONS} 를 옮겨 prep 부터 다시 하거나 {CODEX_RAW}/ 를 치운다.", file=sys.stderr)
+            return EXIT_INPUT
     write_jsonl(out / JUDGE_ITEMS, items)
     write_jsonl(out / JUDGE_KEY, key_rows)
     print(f"판정 목록 {len(items)}건(생성 성공 {sum(g['status'] == 'ok' for g in generations)}건에서 같은 내용 합침)")
@@ -417,29 +571,49 @@ def cmd_prep(args: argparse.Namespace, out: Path) -> int:
 
 
 def _run_codex(codex: str, item: dict, raw_dir: Path, model: str | None) -> str:
-    out_file = raw_dir / f"{item['blind_id']}.txt"
+    blind_id = item["blind_id"]
+    out_file, hash_file = _raw_paths(raw_dir, blind_id)
+    part = raw_dir / f"{blind_id}.txt.part"
+    err = raw_dir / f"{blind_id}.err.txt"
+    for old in (out_file, hash_file, part, err):
+        old.unlink(missing_ok=True)
     with tempfile.TemporaryDirectory(prefix="variant_judge_") as workdir:
         cmd = [codex, "exec", "-s", "read-only", "--skip-git-repo-check", "--ephemeral", "--color", "never",
-               "-C", workdir, "-o", str(out_file)]
+               "-C", workdir, "-o", str(part)]
         if model:
             cmd += ["-m", model]
         cmd.append("-")
-        proc = subprocess.run(cmd, input=judge_prompt(item), text=True, encoding="utf-8",
-                              capture_output=True, timeout=600, check=False)
-    if proc.returncode != 0 or not out_file.exists():
-        (raw_dir / f"{item['blind_id']}.err.txt").write_text(proc.stderr[-4000:], encoding="utf-8")
+        try:
+            proc = subprocess.run(cmd, input=judge_prompt(item), text=True, encoding="utf-8",
+                                  capture_output=True, timeout=600, check=False)
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            err.write_text(f"{type(exc).__name__}: {exc}", encoding="utf-8")
+            part.unlink(missing_ok=True)
+            return ""
+    if proc.returncode != 0 or not part.exists():
+        err.write_text(proc.stderr[-4000:], encoding="utf-8")
+        part.unlink(missing_ok=True)
         return ""
-    return out_file.read_text(encoding="utf-8")
+    text = part.read_text(encoding="utf-8")
+    # 해시를 먼저 쓰고 원문을 옮긴다. 중간에 끊겨도 해시 없는 원문은 남지 않는다.
+    hash_file.write_text(item_hash(item) + "\n", encoding="utf-8", newline="\n")
+    os.replace(part, out_file)
+    return text
 
 
 def cmd_judge(args: argparse.Namespace, out: Path) -> int:
     items = load_jsonl(out / JUDGE_ITEMS)
     raw_dir = out / CODEX_RAW
     raw_dir.mkdir(exist_ok=True)
+    stale = stale_raw(items, raw_dir)
+    if stale:
+        print(f"{CODEX_RAW}/ 의 판정 {len(stale)}건이 지금 판정 목록과 내용 해시가 맞지 않거나 해시 기록이 없다"
+              f"(옛 형식 포함): {', '.join(stale)}. 새 --out-dir 에서 prep 부터 다시 한다.", file=sys.stderr)
+        return EXIT_INPUT
 
     def needs(item: dict) -> bool:
-        path = raw_dir / f"{item['blind_id']}.txt"
-        return not path.exists() or parse_verdict(path.read_text(encoding="utf-8"))["verdict"] == JUDGE_ERROR
+        text = bound_text(item, raw_dir)
+        return text is None or parse_verdict(text)["verdict"] == JUDGE_ERROR
 
     for round_no in range(1, args.retries + 2):
         todo = [i for i in items if needs(i)]
@@ -450,24 +624,43 @@ def cmd_judge(args: argparse.Namespace, out: Path) -> int:
             for item, text in zip(todo, pool.map(lambda i: _run_codex(args.codex, i, raw_dir, args.model), todo)):
                 print(f"  {item['blind_id']}: {parse_verdict(text)['verdict']}", flush=True)
     left = [i["blind_id"] for i in items if needs(i)]
-    print(f"판정 오류 남음: {left or '없음'}")
+    if left:
+        print(f"미판정(판정 없음·형식 오류) {len(left)}건: {', '.join(left)}", file=sys.stderr)
+        return EXIT_INCOMPLETE
+    print("미판정 없음")
     return 0
 
 
 def cmd_report(args: argparse.Namespace, out: Path) -> int:
     originals_path = Path(args.originals)
-    _, meta = _originals_by_id(originals_path)
+    originals, meta = _originals_by_id(originals_path)
     generations = load_jsonl(out / GENERATIONS)
+    items = load_jsonl(out / JUDGE_ITEMS)
     key_rows = load_jsonl(out / JUDGE_KEY)
+    problems = list_problems(items, key_rows, generations, originals)
+    if problems:
+        print("판정 목록이 생성 결과·원본과 맞지 않는다(prep 다시 필요):\n  " + "\n  ".join(problems), file=sys.stderr)
+        return EXIT_INPUT
     raw_dir = out / CODEX_RAW
-    verdicts = {}
-    for k in key_rows:
-        path = raw_dir / f"{k['blind_id']}.txt"
-        verdicts[k["blind_id"]] = parse_verdict(path.read_text(encoding="utf-8") if path.exists() else "")
+    mode = binding_mode(raw_dir)
+    verdicts: dict[str, dict | None] = {}
+    for item in items:
+        text = bound_text(item, raw_dir, mode)
+        verdicts[item["blind_id"]] = None if text is None else parse_verdict(text)
     rows = outcomes(generations, key_rows, verdicts, meta)
+    unjudged = [f"{r['id']}/{r['arm']}({r['blind_id']})" for r in rows if r["verdict"] == UNJUDGED]
+    if unjudged and not args.allow_missing:
+        print(f"미판정 {len(unjudged)}건이 있어 집계하지 않는다: {', '.join(unjudged)}. judge 를 다시 돌리거나, "
+              "미판정을 분모에서 빼고 따로 적으려면 --allow-missing.", file=sys.stderr)
+        return EXIT_INPUT
+    if mode == BINDING_LEGACY:
+        print(f"주의: {CODEX_RAW}/ 에 해시 기록이 없는 옛 폴더라 판정을 blind_id 로 묶었다(judge_binding={mode}).",
+              file=sys.stderr)
     summary = summarize(rows, generations)
     summary["originals_sha256"] = sha256_file(originals_path)
     summary["judge"] = "Codex CLI automatic judge (read-only, blind). Not a human judgement."
+    summary["judge_binding"] = mode
+    summary["allow_missing"] = bool(args.allow_missing)
     write_csv(out / "results.csv", rows)
     (out / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     md = to_markdown(summary)
@@ -477,8 +670,9 @@ def cmd_report(args: argparse.Namespace, out: Path) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8")
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
     for name in ("prep", "judge", "report"):
@@ -492,6 +686,9 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--model", default=None, help="비우면 Codex 설정 기본 모델")
             p.add_argument("--workers", type=int, default=3)
             p.add_argument("--retries", type=int, default=1, help="판정 형식 오류 재시도 횟수")
+        if name == "report":
+            p.add_argument("--allow-missing", action="store_true",
+                           help="미판정이 있어도 집계(미판정은 따로 적고 통과율 분모에서 뺌)")
     args = parser.parse_args(argv)
     out = _out_dir(parser, args.out_dir)
     return {"prep": cmd_prep, "judge": cmd_judge, "report": cmd_report}[args.command](args, out)
