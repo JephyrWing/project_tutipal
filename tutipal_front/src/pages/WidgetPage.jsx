@@ -60,7 +60,6 @@ export default function WidgetPage() {
     checkTarget: (sourceId) => desktop.getScreenTargetStatus(sourceId),
     onResult: result => {
       setAnalysisResult(result)
-      if (!result) setDetailOpen(false)
     },
     onInvalidate: () => { void desktop?.cancelScreenCapture?.(); chat.current?.reset(); setDetailOpen(false); setFailedQuestion(null); lastQuestion.current = ''; setText(''); setSuggestion(null); setAsking(false); setQuestion(''); setMood('happy') },
     observe: (summary, seconds) => reviewApi.observe(summary, seconds),
@@ -74,6 +73,7 @@ export default function WidgetPage() {
     // 멈춘 동안 다음 주기(창을 다시 고른 뒤 · 질문 답을 보여 준 뒤 포함)마다 안내를 다시 띄운다
     onPaused: showAutoPaused,
     onError: (error, asked) => {
+      setDetailOpen(false)
       if (error instanceof ApiRequestError && error.status === 401) { expireAnalysis(); return }
       if (error instanceof ApiRequestError && [403, 404, 410].includes(error.status)) {
         setAnalysisAccessError(error.message)
