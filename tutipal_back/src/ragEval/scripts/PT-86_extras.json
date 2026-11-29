@@ -193,5 +193,24 @@
       }
     },
     "secondary_new60": "same sign as the main comparison: chunker MRR +0.038 (Hit -1, source -0.066, no-answer worse), rerank on char800 MRR -0.083 (Hit -4, source -0.067); neither passes the rule on the new 60 alone"
+  },
+  "sealed_v3_hybrid": {
+    "status": "measured 2026-11-29 22:33 KST (one run per row) after the pre-registration commit; harness only, Spring unchanged",
+    "report_sections": "docs/PT-86_RAG_EVAL.md sections 14 (pre-registered before measuring), 15 (results) and 16 (judgement)",
+    "decision": "PM 2026-11-29: measure BM25 + cosine RRF hybrid once on sealed-v3",
+    "preregistered_commit": "769f968df3bcbd0759e5ff7428c001f843b1122d",
+    "method": "cosine top 20 (similarity >= 0.5) + char-bigram BM25 top 20 in the same session (k1=1.2, b=0.75), RRF k=60, top 3; empty when no cosine hit >= 0.5 (same empty condition as the cosine row); BM25 side not filtered by cosine",
+    "embedding_cache": "v3 measurement cache copied (embeddings.jsonl sha256 d9335f804aa4fcaccaa04437a32370cc8817b9a8cc35dd157b2890f4c2a37e50); no GPU, Ollama or FastAPI",
+    "empty_set_check": "empty-result query sets equal the v3 cosine row of the same chunker (char800-v1: sealed-02, -07, -55, -60; section-v1: sealed-19, -55)",
+    "latency_note": "in-memory Java BM25 over a prebuilt index; not representative of PostgreSQL full-text search or pg_trgm; reported for reference only",
+    "adoption": {
+      "primary_chunker": "char800-v1",
+      "rule_met": false,
+      "evidence": "cosine -> hybrid: MRR@3 0.8380 -> 0.8426 (+0.005), Hit@3 67 -> 67 (+0, needs +9), no-answer 2/18 -> 2/18 (same), source consistency 0.8639 -> 0.8000 (worse)",
+      "secondary_section_v1": "MRR@3 0.8889 -> 0.9213 (+0.032), Hit@3 67 -> 71 (+4), no-answer 1/18 -> 1/18, source consistency 0.8187 -> 0.7981 (worse); rule not met",
+      "default_changed": false,
+      "decision_needed": null
+    },
+    "subset_new60_signs": "char800-v1: MRR + (same), Hit -1 (main 0), source - (same); section-v1: MRR +, Hit +, source - (all same as main)"
   }
 }
