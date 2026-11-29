@@ -5,6 +5,7 @@ import java.util.function.Supplier;
 
 import org.springframework.http.HttpStatus;
 
+import com.my.tutipal_back.ai.client.AiCallAbandonedException;
 import com.my.tutipal_back.ai.client.AiUnavailableException;
 import com.my.tutipal_back.common.exception.ApiException;
 
@@ -16,14 +17,16 @@ import com.my.tutipal_back.common.exception.ApiException;
  *   <li>성공 → 차감 확정</li>
  *   <li>run 전에 끝남(권한 · 자료 검색 실패 등, releaseIfUnused) → 환불</li>
  *   <li>AiSlots 자리 대기 시간 초과(ApiException 503) → 환불: 모델을 부르지도 못했다</li>
+ *   <li>자리를 얻은 뒤 모델을 부르기 직전에 화면이 떠난 것을 확인함({@link AiCallAbandonedException}, WBS 91) → 환불:
+ *       대기 중에 중지한 요청은 모델을 부르지 않는다</li>
  *   <li>첫 답변 조각 전의 AiUnavailableException (AI 서버 연결 실패 · 오류 응답 · 모델 없음 · 첫 조각 전 시간 초과)
  *       → 환불: AI 서버가 실제로 내려간 경우라 사용자 잘못이 아니다</li>
  *   <li>첫 답변 조각 뒤의 AiUnavailableException ({@link AiUnavailableException#isAfterOutput()}: 스트림 중간 오류 ·
  *       FastAPI 300초 제한 · 조각 사이 멈춤) → 차감 확정. 끝없이 생성하게 만드는 질문으로 5분 동안 GPU 를 쓰고
  *       환불받는 일(AiSlots 2자리 독점)을 막는다. 스트리밍(chatStream)과 한 번에 받기(complete) 모두 같은 규칙.</li>
  *   <li>그 밖의 실패 (화면이 끊음 · 모델 출력 형식 오류 502 · Error 등) → 차감 확정: 모델은 이미 일을 했다.
- *       화면이 끊은 것은 다음 조각을 보낼 때야 알 수 있으므로, AiSlots 대기 중에 끊은 요청도 모델이 첫 조각을 낸 뒤
- *       감지되어 차감된다 ("시작" = run 에 들어감).</li>
+ *       화면이 끊은 것은 SSE 를 써 볼 때(모델 호출 직전 확인 주석 · ping 포함)야 알 수 있으므로, 그 확인에서 아직
+ *       감지되지 않은 끊김(서버가 TCP 종료를 아직 모름)은 모델이 첫 조각을 낸 뒤 감지되어 차감된다 ("시작" = run 에 들어감).</li>
  * </ul>
  *
  * <p>남는 위험 (알고 둠): 첫 조각 전에 오래 걸리다 실패하면(긴 프롬프트 처리 중 180초 멈춤 등) 환불된다.
@@ -82,6 +85,7 @@ public final class AiQuotaTicket {
 
     private static boolean refundable(Throwable failure) {
         return failure instanceof AiUnavailableException down && !down.isAfterOutput()
+                || failure instanceof AiCallAbandonedException
                 || failure instanceof ApiException api && api.getStatus() == HttpStatus.SERVICE_UNAVAILABLE;
     }
 

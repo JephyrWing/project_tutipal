@@ -2,7 +2,6 @@ package com.my.tutipal_back.learning.tutor.controller;
 
 import java.io.IOException;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 import jakarta.validation.Valid;
 
@@ -22,6 +21,7 @@ import com.my.tutipal_back.learning.tutor.service.OpenedChat;
 import com.my.tutipal_back.learning.tutor.service.TutorService;
 import com.my.tutipal_back.ai.client.AiUnavailableException;
 import com.my.tutipal_back.common.exception.ApiException;
+import com.my.tutipal_back.common.support.SseLiveness;
 
 @RestController
 @RequestMapping("/api/tutor")
@@ -54,10 +54,8 @@ public class TutorController {
         // 거절은 SSE 가 아니라 HTTP 403/410/429 로 나간다
         OpenedChat opened = tutor.openChat(userId, request);
         SseEmitter emitter = new SseEmitter(TIMEOUT_MS);
-        AtomicBoolean gone = new AtomicBoolean(false);
-        emitter.onTimeout(() -> gone.set(true));
-        emitter.onError(e -> gone.set(true));
-        emitter.onCompletion(() -> gone.set(true));
+        // 콜백(timeout · error · completion)은 즉시 gone. 모델 호출 직전 · Agent 줄마다는 probe 로 주석 한 줄을 실제로 써 본다
+        SseLiveness liveness = SseLiveness.of(emitter, ClientGone::new);
 
         // 답변이 끝날 때까지 기다리는 일이라 가상 스레드 하나에 맡긴다
         try {
@@ -65,18 +63,13 @@ public class TutorController {
                 try {
                     tutor.chat(userId, request, opened,
                             sources -> send(emitter, "sources", Map.of("items", sources)), delta -> {
-                                if (gone.get()) {
-                                    throw new ClientGone();   // 다음 조각에서 멈춤 → AI 스트림 닫힘 → GPU 자리 반납
-                                }
+                                liveness.check();   // 다음 조각에서 멈춤 → AI 스트림 닫힘 → GPU 자리 반납
                                 send(emitter, "delta", Map.of("t", delta));
                             },
                             event -> send(emitter, "agent", event),
-                            () -> {
-                                // PT-85: 출력 없는 구간(판단 · 변형)의 ping 줄마다 확인. ping 자체는 SSE 로 안 보냄
-                                if (gone.get()) {
-                                    throw new ClientGone();
-                                }
-                            });
+                            // WBS 91: 모델 호출 직전(AiSlots 대기 뒤) · PT-85 출력 없는 구간의 ping 줄마다 능동 확인.
+                            // FastAPI ping 줄 자체는 SSE 이벤트로 보내지 않고, 화면이 무시하는 주석 한 줄만 쓴다
+                            liveness::probe);
                     send(emitter, "done", Map.of());
                     emitter.complete();
                 } catch (ClientGone e) {
@@ -95,17 +88,13 @@ public class TutorController {
         // 모델을 처음 올리는 동안 조각이 한참 안 올 수 있음 → 주기적으로 주석 한 줄(": ping")을 보내
         // Cloudflare Tunnel(100초 무응답 시 끊음) 같은 중간 장치가 연결을 닫지 않게 한다. 화면은 주석을 무시.
         Thread.ofVirtual().name("tutor-ping").start(() -> {
-            while (!gone.get()) {
+            while (!liveness.isGone()) {
                 try {
                     Thread.sleep(PING_MS);
-                    if (!gone.get()) {
-                        emitter.send(SseEmitter.event().comment("ping"));
-                    }
                 } catch (InterruptedException e) {
                     return;
-                } catch (IOException | IllegalStateException e) {
-                    gone.set(true);                    // 보낼 수 없으면 화면이 떠난 것 → 생성도 멈춤
                 }
+                liveness.ping();                       // 보낼 수 없으면 화면이 떠난 것 → 생성도 멈춤
             }
         });
         return emitter;

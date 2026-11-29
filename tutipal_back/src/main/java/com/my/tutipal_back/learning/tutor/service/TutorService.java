@@ -16,6 +16,7 @@ import org.springframework.stereotype.Service;
 
 import com.my.tutipal_back.ai.client.AgentListener;
 import com.my.tutipal_back.ai.client.AgentOutcome;
+import com.my.tutipal_back.ai.client.AiCallAbandonedException;
 import com.my.tutipal_back.ai.client.AiClient;
 import com.my.tutipal_back.ai.client.AiSlots;
 import com.my.tutipal_back.ai.dto.AgentDtos;
@@ -149,7 +150,9 @@ public class TutorService {
      *
      * <p>한도(PT-97): 사용자 질문 하나 = CHAT 1회. 설정 · 자료 검색 · 변형 접근 재확인이 실패하면 finally 에서 환불하고,
      * 출처 보내기부터는 ticket.run 안이라 AiQuotaTicket 규칙을 따른다: 출처를 보내다 화면이 끊긴 것은 차감
-     * (자료 검색 임베딩만 공짜로 반복해 쓰는 일을 막음), AiSlots 대기 중에 끊은 것도 첫 조각에서 감지되어 차감.
+     * (자료 검색 임베딩만 공짜로 반복해 쓰는 일을 막음). AiSlots 자리를 얻은 뒤 모델을 부르기 직전에 heartbeat 로
+     * 한 번 더 확인해(컨트롤러는 주석 한 줄을 써 보는 능동 확인), 대기 중에 중지 · 연결 끊김이 감지된 요청은 모델을
+     * 부르지 않고 환불한다 (WBS 91). 그 확인 뒤의 끊김은 기존대로 첫 조각에서 감지되어 차감.
      * Agent 경로는 재검색으로 FastAPI 를 최대 3번 불러도 ticket.run 하나 · AiSlots 한 자리 안에서 1회로 센다.
      * finally 의 release 가 사용자당 동시 Agent 턴 자리도 돌려준다.
      */
@@ -165,10 +168,13 @@ public class TutorService {
         try {
             recordStudentQuestion(userId, request, opened);
             if (!agentEnabled || opened.role() == SessionRole.TEACHER) {
-                legacyChat(userId, request, opened.ticket(), onSources, onDelta);
+                legacyChat(userId, request, opened.ticket(), onSources, onDelta, heartbeat);
             } else {
                 agentChat(userId, request, opened.ticket(), onSources, onDelta, onAgent, heartbeat, conversation);
             }
+        } catch (AiCallAbandonedException e) {
+            // 정산(환불)은 ticket.run 이 끝냈다. 호출자에게는 heartbeat 가 던진 원래 예외(ClientGone 등)를 돌려준다
+            throw e.reason();
         } finally {
             opened.release();
         }
@@ -197,7 +203,7 @@ public class TutorService {
 
     /** 기존 /v1/chat 경로: 지시문 한 번 + 자료 3개 + 대화 전체. */
     private void legacyChat(Long userId, ChatRequest request, AiQuotaTicket ticket,
-                            Consumer<List<String>> onSources, Consumer<String> onDelta) {
+                            Consumer<List<String>> onSources, Consumer<String> onDelta, Runnable heartbeat) {
         String system;
         List<String> sources = List.of();
         if (request.sessionId() == null) {
@@ -219,6 +225,7 @@ public class TutorService {
                 onSources.accept(found);
             }
             return slots.run(() -> {
+                beforeModelCall(heartbeat);
                 ai.chatStream(system, messages, onDelta);
                 return null;
             });
@@ -284,6 +291,21 @@ public class TutorService {
                 settings.hideAnswers());
     }
 
+    /**
+     * WBS 91: AiSlots 자리를 얻은 직후 · 모델을 처음 부르기 직전에 화면이 아직 기다리는지 확인한다. 자리를 기다리는 동안
+     * (최대 app.ai.wait-for-slot) 중지 버튼을 눌렀거나 창을 닫았으면 heartbeat 가 예외를 던지고, 모델을 부르지 않은 채
+     * {@link AiCallAbandonedException} 으로 감싸 한도를 환불받는다. 컨트롤러의 heartbeat 는 플래그만 읽지 않고 SSE 주석
+     * 한 줄을 실제로 써 보므로(SseLiveness.probe) 다음 15초 ping 을 기다리지 않는다. 서버가 아직 TCP 종료를 모르면 쓰기가
+     * 성공할 수 있고, 그때는 기존대로 첫 조각에서 감지되어 차감된다.
+     */
+    private static void beforeModelCall(Runnable heartbeat) {
+        try {
+            heartbeat.run();
+        } catch (RuntimeException gone) {
+            throw new AiCallAbandonedException(gone);
+        }
+    }
+
     private static long elapsedMs(long startedAt) {
         return (System.nanoTime() - startedAt) / 1_000_000L;
     }
@@ -325,15 +347,18 @@ public class TutorService {
         /** need_search 를 최대 2번 처리하고 meta 로 끝난 응답의 meta 를 돌려준다. */
         AgentDtos.Meta run(AgentDtos.AgentChatRequest first) {
             current = first;
+            // 첫 FastAPI 호출 전 확인만 환불 대상. 재검색 뒤에는 FastAPI 가 이미 판단을 했으므로 기존대로 차감
+            beforeModelCall(heartbeat);
             while (true) {
-                heartbeat.run();
                 AgentOutcome outcome = ai.agentStream(current, this);
                 switch (outcome) {
                     case AgentOutcome.Completed done -> {
                         return done.meta();
                     }
-                    case AgentOutcome.NeedSearch need -> current = AgentRequests.nextRound(current, need.state(),
-                            research(need));
+                    case AgentOutcome.NeedSearch need -> {
+                        current = AgentRequests.nextRound(current, need.state(), research(need));
+                        heartbeat.run();
+                    }
                 }
             }
         }
