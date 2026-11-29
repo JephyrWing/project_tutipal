@@ -15,11 +15,16 @@
 -- 방은 건너뛰고 없는 방만 그 방의 질문·공지·게시글과 함께 만듭니다. 파일 전체가 한 트랜잭션이라 중간에
 -- 실패하면 아무것도 남지 않습니다.
 -- 방 안의 일부 데이터만 지운 경우는 채우지 않으므로 infra/seed/demo-seed-reset.sql 로 시연 방을 지운 뒤
--- 다시 실행하세요(seed-demo.ps1 -Reset 이 둘을 차례로 실행합니다).
+-- 다시 실행하세요(seed-demo.ps1 -Reset 이 둘을 한 트랜잭션으로 실행합니다).
+-- psql 전용 파일입니다. seed-demo.ps1 은 psql -1 -v demo_seed_one_tx=1 로 여러 파일을 한 트랜잭션에 묶으므로
+-- 그때는 이 파일의 BEGIN/COMMIT 을 건너뜁니다. 혼자 실행하면 이 파일이 직접 BEGIN/COMMIT 합니다.
 
 SET client_encoding = 'UTF8';
 
+\if :{?demo_seed_one_tx}
+\else
 BEGIN;
+\endif
 
 -- 0. 운영 DB 방지: 로컬 시드 스크립트가 붙이는 연결 설정이 없으면 멈춘다.
 DO $$
@@ -363,4 +368,7 @@ BEGIN
     RAISE NOTICE '수학 방(DEMMTH)을 만들었습니다.';
 END $$;
 
+\if :{?demo_seed_one_tx}
+\else
 COMMIT;
+\endif

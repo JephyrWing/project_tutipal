@@ -30,7 +30,8 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
  * (docker exec, ON_ERROR_STOP, same PGOPTIONS as seed-demo.ps1), so psql-level behaviour is what is checked.
  * Covers: fresh load, re-run (row counts unchanged), existing dev accounts keep name and role (no ADMIN promotion),
  * reset then reload (only seeded rooms, other data untouched), reset refusing materials, rollback of a failing seed
- * or reset, the local-target guard, and FK drift (a new non-cascading FK to room data must be added to the reset).
+ * or reset, -Reset as one transaction (a failing reload keeps the old rooms), files run on their own (psql -f),
+ * the local-target guard, and FK drift (a new non-cascading FK to room data must be added to the reset).
  */
 class DemoSeedPostgresTest {
 
@@ -204,15 +205,52 @@ class DemoSeedPostgresTest {
     @Test
     void failingSeedLeavesNothingBehind() {
         // the last room fails after accounts and the first two rooms were inserted in the same transaction
-        jdbc.execute("CREATE FUNCTION fail_demmth() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN"
-                + " IF NEW.invite_code = 'DEMMTH' THEN RAISE EXCEPTION 'injected failure'; END IF; RETURN NEW; END $$");
-        jdbc.execute("CREATE TRIGGER fail_demmth BEFORE INSERT ON study_sessions FOR EACH ROW EXECUTE FUNCTION fail_demmth()");
+        failOnDemmthInsert();
 
         Psql result = psql(true, "/tmp/demo-seed.sql");
 
         assertThat(result.exit).isNotZero();
         assertThat(result.output).contains("injected failure");
         counts().forEach((table, count) -> assertThat(count).as(table).isZero());
+    }
+
+    @Test
+    void failingReloadAfterResetKeepsTheOldRooms() {
+        assertThat(psql(true, "/tmp/demo-seed.sql").exit).isZero();
+        Map<String, Long> before = counts();
+        long java = jdbc.queryForObject("SELECT id FROM study_sessions WHERE invite_code = 'DEMJAV'", Long.class);
+        failOnDemmthInsert();
+
+        // seed-demo.ps1 -Reset: the reset succeeds, then the reload fails in the same transaction
+        Psql result = psql(true, "/tmp/demo-seed-reset.sql", "/tmp/demo-seed.sql");
+
+        assertThat(result.exit).isNotZero();
+        assertThat(result.output).contains("injected failure");
+        assertThat(counts()).isEqualTo(before);
+        assertThat(jdbc.queryForObject("SELECT id FROM study_sessions WHERE invite_code = 'DEMJAV'", Long.class))
+                .isEqualTo(java);
+    }
+
+    @Test
+    void standaloneFilesAreTransactionalToo() {
+        failOnDemmthInsert();
+        Psql failed = psqlStandalone("/tmp/demo-seed.sql");
+        assertThat(failed.exit).isNotZero();
+        counts().forEach((table, count) -> assertThat(count).as(table).isZero());
+
+        jdbc.execute("DROP TRIGGER fail_demmth ON study_sessions");
+        assertThat(psqlStandalone("/tmp/demo-seed.sql").exit).isZero();
+        Map<String, Long> loaded = counts();
+        assertThat(psqlStandalone("/tmp/demo-seed.sql").exit).isZero();
+        assertThat(counts()).isEqualTo(loaded);
+        assertThat(psqlStandalone("/tmp/demo-seed-reset.sql").exit).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM study_sessions", Long.class)).isZero();
+    }
+
+    private static void failOnDemmthInsert() {
+        jdbc.execute("CREATE FUNCTION fail_demmth() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN"
+                + " IF NEW.invite_code = 'DEMMTH' THEN RAISE EXCEPTION 'injected failure'; END IF; RETURN NEW; END $$");
+        jdbc.execute("CREATE TRIGGER fail_demmth BEFORE INSERT ON study_sessions FOR EACH ROW EXECUTE FUNCTION fail_demmth()");
     }
 
     @Test
@@ -295,13 +333,26 @@ class DemoSeedPostgresTest {
     private record Psql(int exit, String output) {
     }
 
+    /** Same psql options as seed-demo.ps1: every file in one transaction (-1, demo_seed_one_tx). */
     private static Psql psql(boolean localTarget, String... remoteFiles) {
+        return psql(localTarget, true, remoteFiles);
+    }
+
+    /** A file run on its own (psql -f without -1): the file's own BEGIN/COMMIT applies. */
+    private static Psql psqlStandalone(String remoteFile) {
+        return psql(true, false, remoteFile);
+    }
+
+    private static Psql psql(boolean localTarget, boolean oneTransaction, String... remoteFiles) {
         List<String> command = new ArrayList<>(List.of("docker", "exec"));
         if (localTarget) {
             command.add("-e");
             command.add(LOCAL_TARGET);
         }
         command.addAll(List.of(container, "psql", "-X", "-v", "ON_ERROR_STOP=1", "-U", DB, "-d", DB));
+        if (oneTransaction) {
+            command.addAll(List.of("-1", "-v", "demo_seed_one_tx=1"));
+        }
         for (String file : remoteFiles) {
             command.add("-f");
             command.add(file);

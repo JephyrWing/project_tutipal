@@ -18,6 +18,8 @@ if (-not (Test-Path $envFile)) { throw "infra/.env.local is missing. Run infra/i
 
 # Guard: the Compose project must be the local one. The production stack uses COMPOSE_PROJECT_NAME=tutipal
 # (infra/.env.prod.example), so a changed or missing local name could point docker compose at production containers.
+# The checked name is passed with -p on every call: -p wins over a COMPOSE_PROJECT_NAME environment variable,
+# so the shell environment cannot redirect the commands to another project after the check.
 $projectName = ''
 foreach ($line in [IO.File]::ReadAllLines($envFile)) {
     if ($line -match '^\s*COMPOSE_PROJECT_NAME\s*=\s*(.*?)\s*$') { $projectName = $Matches[1].Trim('"', "'") }
@@ -26,7 +28,7 @@ if ($projectName -notmatch '^[a-z0-9][a-z0-9_-]*-local$') {
     throw "COMPOSE_PROJECT_NAME in infra/.env.local must be a local project name ending in '-local' (got '$projectName'). Refusing to seed."
 }
 
-$compose = @('compose', '--env-file', $envFile, '-f', $composeFile)
+$compose = @('compose', '-p', $projectName, '--env-file', $envFile, '-f', $composeFile)
 
 # Copy the files into the container and run psql -f, so PowerShell pipes cannot re-encode the Korean text.
 $files = @()
@@ -39,14 +41,15 @@ foreach ($f in $files) {
 
 # Use the container's own POSTGRES_USER / POSTGRES_DB, i.e. exactly what Compose resolved.
 # tutipal.seed_target=local is the connection setting both SQL files require; without it they stop before any change.
-# Each file is one transaction: a failure rolls that file back completely, and ON_ERROR_STOP skips the rest.
+# -1 (single transaction) with demo_seed_one_tx=1 runs every file in ONE transaction, so with -Reset a failing
+# reload also undoes the reset and the old demo rooms stay as they were.
 # PGOPTIONS is passed with exec -e and no spaces or quotes, because Windows PowerShell drops embedded quotes
 # when it calls native programs.
 $fileArgs = ($files | ForEach-Object { "-f $($_.Remote)" }) -join ' '
-$psql = 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" ' + $fileArgs
+$psql = 'psql -X -1 -v ON_ERROR_STOP=1 -v demo_seed_one_tx=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" ' + $fileArgs
 & docker @compose exec -T -e 'PGOPTIONS=-ctutipal.seed_target=local' tutipal-db sh -c $psql
 $seedExit = $LASTEXITCODE
 & docker @compose exec -T tutipal-db rm -f /tmp/demo-seed.sql /tmp/demo-seed-reset.sql | Out-Null
-if ($seedExit -ne 0) { throw "Seeding failed (exit $seedExit). The failed file was rolled back; read the psql message above." }
+if ($seedExit -ne 0) { throw "Seeding failed (exit $seedExit). Nothing was changed: the whole run was rolled back. Read the psql message above." }
 
 Write-Host "Done. Log in to the demo accounts with dev login (POST /dev/login?n=1..9)."
