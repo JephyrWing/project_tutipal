@@ -45,7 +45,7 @@
 
 - 생성: 로컬 Ollama 0.40.18, `qwen3.5:4b`(Q4_K_M, 사용자 결정상 채팅 모델). 저장소 예시 설정의 기본값은 `gemma4-ally:latest`·`gemma3:4b`로 다르다.
 - `MODEL_PROVIDER=ollama`, `127.0.0.1:11434`, OpenAI 대체 없음. 다른 Ollama 모델은 올리지 않았고 끝나면 `ollama stop`.
-- 고정 옵션: `temperature=1.0`(이 모델 Modelfile 기본값을 명시), `seed=0`. 제품 코드는 바꾸지 않고 평가 프로세스에서만 Ollama 요청 본문에 덧붙였다(`patch_chat_body`).
+- 고정 옵션: `temperature=1.0`(이 모델 Modelfile 기본값을 명시), `seed=0`. 제품 코드는 바꾸지 않고 평가 프로세스에서만 Ollama 요청 본문에 덧붙였다(`eval/variant_request.py`의 `patch_chat_body`).
 - 본 측정은 `think=false`(평가 프로세스에서만 지정). 측정 당시 운영 경로(think 미지정)는 3절 참고 측정.
 - **현재 운영 경로(2026-11-30 기준)**: PR #110 병합 뒤 `ollama_client`는 채점이 아닌 호출(변형 생성 포함)에 `think=settings.think`(`MODEL_THINK`, 기본 false)를 항상 명시해 보낸다. 그래서 지금 운영 기본값은 본 측정과 같은 think=false이고, 아래 "think 미지정" 참고 측정은 측정 당시(develop `aa797fd`) 운영 경로의 기록이다.
 - 판정: Codex CLI 0.167.0-alpha.3.2, 기본 모델 설정, `exec -s read-only --ephemeral`, 빈 임시 폴더에서 문항마다 1회.
@@ -128,8 +128,8 @@ ollama stop qwen3.5:4b
 
 종료 코드는 0 정상, 1 판정이 덜 끝남(`judge`), 2 입력·상태 오류다.
 
-- **생성 실행 지문**: `variant_generate`는 첫 실행 때 출력 폴더에 `run.json`(모델, Ollama 주소 `--base-url`, `temperature`·`seed`, `--think` 값과 요청에 실제로 실리는 think (`default`면 서비스 설정 `MODEL_THINK`), 원본 파일 sha256, 생성·검증 프롬프트 해시, 생성 경로 코드 해시)을 남긴다. 같은 폴더로 다시 실행할 때 하나라도 다르면 모델을 부르지 않고 종료 2다. 다른 조건은 새 `--out-dir`에 돌린다. `--ids`·`--limit`는 지문에 넣지 않아 부분 실행을 이어 붙일 수 있다.
-- **단일 실행 잠금**: `variant_generate`는 지문 확인·기록과 결과 추가를 출력 폴더의 잠금 파일 `variant_generate.lock`(원자적 생성, PID·시작 시각 기록) 안에서 한다. 이미 잠금이 있으면 종료 2다. 정상 종료와 예외 모두 잠금을 지운다. 프로세스가 강제 종료돼 잠금이 남았으면, 적힌 PID가 더 이상 없는지 확인하고 파일을 지운 뒤 다시 실행한다. 결과를 쓸 때 같은 `(id, arm)`이 이미 있으면 덧붙이지 않는다.
+- **생성 실행 지문**: `variant_generate`는 첫 실행 때 출력 폴더에 `run.json`(모델, Ollama 주소 `--base-url`, `temperature`·`seed`, `--think` 값과 요청에 실제로 실리는 think (`default`면 서비스 설정 `MODEL_THINK`), 원본 파일 sha256, 생성·검증 프롬프트 해시, 생성 경로 코드 해시)을 남긴다. 코드 해시에는 요청 본문을 바꾸는 `eval/variant_request.py`가 들어가고, 집계·판정 코드 `eval/variant_eval.py`는 빠진다. 그래서 집계 코드만 고쳐서는 생성 재개가 막히지 않는다. 같은 폴더로 다시 실행할 때 하나라도 다르면 모델을 부르지 않고 종료 2다. 다른 조건은 새 `--out-dir`에 돌린다. `--ids`·`--limit`는 지문에 넣지 않아 부분 실행을 이어 붙일 수 있다.
+- **단일 실행 잠금**: 같은 출력 폴더를 쓰는 모든 단계(`variant_generate`, `prep`, `judge`, `report`)는 잠금 파일 `variant_eval.lock`(원자적 생성, 명령·PID·시작 시각 기록) 안에서 실행한다. `variant_generate`는 지문 확인·기록과 결과 추가를 모두 잠금 안에서 한다. 이미 잠금이 있으면 종료 2다. 정상 종료와 예외 모두 잠금을 지운다. 프로세스가 강제 종료돼 잠금이 남았으면, 적힌 PID가 더 이상 없는지 확인하고 파일을 지운 뒤 다시 실행한다. 결과를 쓸 때 같은 `(id, arm)`이 이미 있으면 덧붙이지 않는다.
 - **판정 묶음**: `judge`는 `codex_raw/<blind_id>.txt` 옆에 그 문항(원본+변형) 내용의 sha256을 `<blind_id>.sha256`으로 쓴다. 다시 실행하면 해시가 지금 목록과 같은 판정만 재사용하고, 해시가 맞지 않거나 해시 기록이 없는 원문이 있으면 종료 2다. `prep`·`judge`는 새 형식 표지 `judge_format.json`을 남긴다. 새 형식 흔적(`run.json`, `judge_format.json`, `.sha256`)이 있는 폴더에서 해시 없는(또는 다른) 원문은 해시 유실로 보고 `report`도 `--allow-missing`과 상관없이 종료 2다. `prep`은 판정이 이미 있는 폴더에서 목록(`blind_id`→내용 해시)이 바뀌면(생성 결과 변경, `--shuffle-seed` 변경 등) 덮어쓰지 않고 종료 2다.
 - **판정 누락**: `judge`는 판정이 없거나 형식이 맞지 않는 문항이 재시도 뒤에도 남으면 그 목록을 출력하고 종료 1이다. `report`는 미판정이 하나라도 있으면 집계하지 않고 종료 2다. `--allow-missing`을 주면 미판정을 `unjudged`로 따로 적고 통과율 분모(전체·생성된 문항 중·유형별·짝 비교)에서 뺀다. 생성 실패율의 분모는 판정과 무관해 그대로 전체다. `report`는 판정 목록이 생성 결과·원본과 맞지 않으면(`prep` 뒤에 바뀜) `--allow-missing`과 상관없이 종료 2다.
 

@@ -45,6 +45,7 @@ from pathlib import Path
 
 from data_tools.common import output_dir_problem
 from eval.report import wilson_ci
+from eval.variant_request import patch_chat_body  # noqa: F401 - 예전 import 경로 유지(생성 지문은 variant_request.py)
 
 EVAL_DIR = Path(__file__).resolve().parent
 ORIGINALS = EVAL_DIR / "variant_originals.jsonl"
@@ -72,7 +73,7 @@ JUDGE_ERROR = "judge_error"
 UNJUDGED = "unjudged"  # 판정 원문이 없거나 형식 오류. --allow-missing 일 때만 집계하며 분모에서 뺀다
 RUN_FILE = "run.json"
 JUDGE_FORMAT = "judge_format.json"  # prep/judge 가 남기는 새 형식(해시 묶음) 표지
-LOCK_FILE = "variant_generate.lock"
+LOCK_FILE = "variant_eval.lock"  # 같은 출력 폴더를 쓰는 모든 단계가 함께 쓰는 잠금
 BINDING_HASH = "content_sha256"
 BINDING_LEGACY = "legacy_blind_id"
 EXIT_INCOMPLETE = 1
@@ -144,19 +145,6 @@ def load_originals(path: Path = ORIGINALS) -> list[dict]:
     return rows
 
 
-# ---------------------------------------------------------------- 생성 요청 보정(평가 프로세스 전용)
-
-def patch_chat_body(body: dict, options: dict, think: bool | None) -> dict:
-    """Ollama /api/chat 요청 본문에 고정 options 를 합치고, think 가 None 이 아니면 지정한 새 본문을 돌려준다.
-
-    운영 코드는 think 를 보내지 않는다(None 이 운영 경로와 같음). 원래 본문은 바꾸지 않는다.
-    """
-    patched = {**body, "options": {**(body.get("options") or {}), **options}}
-    if think is not None:
-        patched["think"] = think
-    return patched
-
-
 # ---------------------------------------------------------------- 생성 run 지문(이어서 실행할 때 섞임 방지)
 
 def sha256_text_file(path: Path) -> str:
@@ -209,10 +197,12 @@ def write_run_fingerprint(out: Path, fingerprint: dict) -> None:
 
 
 @contextmanager
-def run_lock(out: Path, *, pid: int | None = None, now: str | None = None) -> Iterator[None]:
-    """출력 폴더 하나에 생성 프로세스 하나. 잠금 파일을 원자적으로 만들고(O_CREAT|O_EXCL) 끝나면 지운다.
+def run_lock(out: Path, *, command: str = "", pid: int | None = None, now: str | None = None) -> Iterator[None]:
+    """출력 폴더 하나에 쓰는 프로세스 하나(generate·prep·judge·report 공통). 잠금 파일을 원자적으로
+    만들고(O_CREAT|O_EXCL) 끝나면(예외 포함) 지운다.
 
-    이미 있으면 EvalStateError. 잠금에는 PID·시작 시각을 적어, 죽은 프로세스가 남긴 잠금을 사람이 판단해 지울 수 있게 한다.
+    이미 있으면 EvalStateError. 잠금에는 명령·PID·시작 시각을 적어, 죽은 프로세스가 남긴 잠금을 사람이 판단해
+    지울 수 있게 한다.
     """
     path = out / LOCK_FILE
     try:
@@ -223,11 +213,11 @@ def run_lock(out: Path, *, pid: int | None = None, now: str | None = None) -> It
         except OSError:
             held = "(읽을 수 없음)"
         raise EvalStateError(
-            f"다른 생성 프로세스가 이 폴더를 쓰고 있다(잠금 {path}: {held}). 그 프로세스가 이미 끝났다면 "
+            f"다른 프로세스가 이 출력 폴더를 쓰고 있다(잠금 {path}: {held}). 그 프로세스가 이미 끝났다면 "
             "잠금 파일을 지우고 다시 실행한다.") from None
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump({"pid": os.getpid() if pid is None else pid,
+            json.dump({"command": command, "pid": os.getpid() if pid is None else pid,
                        "started": now or datetime.now(UTC).isoformat(timespec="seconds")}, f)
         yield
     finally:
@@ -759,7 +749,17 @@ def main(argv: list[str] | None = None) -> int:
                            help="미판정이 있어도 집계(미판정은 따로 적고 통과율 분모에서 뺌)")
     args = parser.parse_args(argv)
     out = _out_dir(parser, args.out_dir)
-    return {"prep": cmd_prep, "judge": cmd_judge, "report": cmd_report}[args.command](args, out)
+    if not out.is_dir():
+        print(f"--out-dir 폴더가 없다: {out}", file=sys.stderr)
+        return EXIT_INPUT
+    command = {"prep": cmd_prep, "judge": cmd_judge, "report": cmd_report}[args.command]
+    try:
+        # 생성·prep·judge·report 가 같은 폴더를 동시에 쓰지 않게 한 잠금을 함께 쓴다.
+        with run_lock(out, command=args.command):
+            return command(args, out)
+    except EvalStateError as exc:
+        print(exc, file=sys.stderr)
+        return EXIT_INPUT
 
 
 if __name__ == "__main__":

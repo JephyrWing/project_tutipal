@@ -9,14 +9,15 @@
 - 제품 코드는 바꾸지 않는다. 재현을 위해 이 프로세스에서만 Ollama /api/chat 요청에 options
   (temperature, seed)를 덧붙인다. --think default 면 서비스가 보내는 값(PR #110 이후 ollama_client 가
   비채점 호출에 think=MODEL_THINK, 기본 false 를 명시)을 그대로 두어 운영 경로와 같고, false/true 면 이 평가
-  프로세스에서만 think 를 덮어쓴다(eval.variant_eval.patch_chat_body).
+  프로세스에서만 think 를 덮어쓴다(eval.variant_request.patch_chat_body).
 - 중단돼도 같은 --out-dir 로 다시 실행하면 끝난 (id, arm)은 건너뛴다. 단, 처음 실행할 때 run.json 에
   실행 지문(모델, Ollama 주소, temperature·seed, --think 값과 실제로 실리는 think, 원본 파일 sha256,
-  생성·검증 프롬프트 해시, 생성 경로 코드 해시)을 남기고, 다시 실행할 때 하나라도 다르면 아무 모델도
+  생성·검증 프롬프트 해시, 생성 경로 코드 해시(요청 보정 eval/variant_request.py 포함))을 남기고, 다시 실행할 때 하나라도 다르면 아무 모델도
   부르지 않고 종료 코드 2로 끝난다(결과 섞임 방지). run.json 이 없는 옛 폴더(2026-11-29 측정분)는 이어 쓰지
   않는다(종료 2). --ids/--limit 는 지문에 넣지 않는다.
-- 한 폴더에 생성 프로세스는 하나만: 출력 폴더에 잠금 파일(variant_generate.lock, PID·시작 시각)을 원자적으로
-  만들고 끝나면(예외 포함) 지운다. 이미 있으면 종료 2. 같은 (id, arm)은 결과 파일에 두 번 쓰지 않는다.
+- 한 폴더에 쓰는 프로세스는 하나만: 출력 폴더에 잠금 파일(variant_eval.lock, 명령·PID·시작 시각)을 원자적으로
+  만들고 끝나면(예외 포함) 지운다. prep·judge·report 와 같은 잠금이다. 이미 있으면 종료 2.
+  같은 (id, arm)은 결과 파일에 두 번 쓰지 않는다.
 """
 
 from __future__ import annotations
@@ -45,11 +46,11 @@ from eval.variant_eval import (
     fingerprint_problem,
     load_jsonl,
     load_originals,
-    patch_chat_body,
     run_fingerprint,
     run_lock,
     write_run_fingerprint,
 )
+from eval.variant_request import patch_chat_body
 
 _model_calls = 0
 
@@ -59,6 +60,7 @@ GENERATION_CODE = (
     TUTIPAL_AI / "app" / "services" / "inference_service.py",
     TUTIPAL_AI / "app" / "models" / "question_variant.py",
     TUTIPAL_AI / "app" / "clients" / "ollama_client.py",
+    Path(__file__).resolve().with_name("variant_request.py"),  # 요청 본문 보정(options·think)
     Path(__file__).resolve(),
 )
 
@@ -184,7 +186,7 @@ def main(argv: list[str] | None = None) -> int:
     think = None if args.think == "default" else args.think == "true"
     fingerprint = current_fingerprint(args.model, args.base_url, options, args.think, think, Path(args.originals))
     try:
-        with run_lock(out):
+        with run_lock(out, command="generate"):
             # 지문 확인·기록과 결과 추가를 모두 잠금 안에서 한다(동시에 두 프로세스가 같은 폴더를 쓰지 않게).
             problem = fingerprint_problem(out, fingerprint)
             if problem:

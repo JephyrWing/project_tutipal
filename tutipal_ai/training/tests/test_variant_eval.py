@@ -503,8 +503,6 @@ def generate_main(tmp_path, monkeypatch, variant_generate):
     vg = variant_generate
     originals = _write_originals(tmp_path)
     out = tmp_path / "out"
-    code = tmp_path / "svc.py"
-    code.write_text("PROMPT = 1\n", encoding="utf-8")
     calls = []
     for name in ("MODEL_PROVIDER", "MODEL_BASE_URL", "MODEL_NAME", "MODEL_THINK"):
         monkeypatch.setenv(name, "x")  # main 이 바꾸는 환경변수를 테스트 뒤에 되돌리게 등록
@@ -515,7 +513,7 @@ def generate_main(tmp_path, monkeypatch, variant_generate):
     def fingerprint(model, base_url, options, think_label, think, path):
         return ve.run_fingerprint(model=model, base_url=base_url, options=options, think=think_label,
                                   think_effective=vg.effective_think(think), originals_path=path,
-                                  code_paths=[code], prompts=["gen", "verify"])
+                                  code_paths=list(vg.GENERATION_CODE), prompts=["gen", "verify"])
 
     monkeypatch.setattr(vg, "current_fingerprint", fingerprint)
     monkeypatch.setattr(vg, "install_ollama_options", lambda *a: calls.append("install"))
@@ -580,7 +578,7 @@ def test_generate_main_refuses_second_concurrent_run(generate_main, capsys):
 def test_run_lock_is_exclusive_records_pid_and_releases_on_error(tmp_path):
     with ve.run_lock(tmp_path, pid=111, now="T0"):
         held = json.loads((tmp_path / ve.LOCK_FILE).read_text(encoding="utf-8"))
-        assert held == {"pid": 111, "started": "T0"}
+        assert held == {"command": "", "pid": 111, "started": "T0"}
         with pytest.raises(ve.EvalStateError, match="111"), ve.run_lock(tmp_path, pid=222):
             pass
         assert (tmp_path / ve.LOCK_FILE).exists()  # 두 번째 시도가 첫 잠금을 지우지 않음
@@ -602,3 +600,60 @@ def test_append_generation_skips_duplicate_id_arm(tmp_path):
 
 def test_generation_code_paths_exist(variant_generate):
     assert all(p.is_file() for p in variant_generate.GENERATION_CODE)
+
+
+def test_generation_code_includes_request_patch_module(variant_generate):
+    names = {p.name for p in variant_generate.GENERATION_CODE}
+    assert "variant_request.py" in names  # 요청 본문(options·think)을 바꾸는 코드
+    assert "variant_eval.py" not in names  # 집계 코드만 바뀌면 생성 재개를 막지 않는다
+    assert variant_generate.patch_chat_body is ve.patch_chat_body
+
+
+def test_generate_resume_refused_when_request_patch_code_changes(generate_main, monkeypatch, tmp_path):
+    vg, _out, calls, main = generate_main
+    copy = tmp_path / "variant_request.py"
+    real = next(p for p in vg.GENERATION_CODE if p.name == "variant_request.py")
+    copy.write_bytes(real.read_bytes())
+    monkeypatch.setattr(vg, "GENERATION_CODE", tuple(copy if p == real else p for p in vg.GENERATION_CODE))
+    assert main("--think", "false") == 0
+    assert main("--think", "false") == 0  # 같은 코드 → 이어 쓰기
+    copy.write_text(copy.read_text(encoding="utf-8") + "\n# options 보정 변경\n", encoding="utf-8")
+    calls.clear()
+    assert main("--think", "false") == 2
+    assert calls == []
+
+
+# ---------------------------------------------------------------- prep·judge·report 잠금 (Codex 3회차 지적)
+
+def test_judge_prep_report_refuse_when_folder_locked(judged_dir, capsys):
+    out, fake, run = judged_dir
+    lock = out / ve.LOCK_FILE
+    lock.write_text('{"command": "judge", "pid": 5151, "started": "T0"}', encoding="utf-8")
+    capsys.readouterr()
+    assert run("judge") == ve.EXIT_INPUT
+    assert "5151" in capsys.readouterr().err
+    assert fake["calls"] == [] and not (out / ve.CODEX_RAW).exists()
+    assert run("prep") == ve.EXIT_INPUT
+    assert run("report", "--allow-missing") == ve.EXIT_INPUT
+    assert lock.exists()  # 남의 잠금은 지우지 않는다
+    lock.unlink()
+    assert run("judge") == 0
+    assert not lock.exists()  # 정상 종료하면 해제
+
+
+def test_judge_releases_lock_on_exception(judged_dir, monkeypatch):
+    out, _fake, run = judged_dir
+
+    def explode(*args, **kwargs):
+        raise RuntimeError("judge 도중 예외")
+
+    monkeypatch.setattr(ve.subprocess, "run", explode)
+    with pytest.raises(RuntimeError):
+        run("judge")
+    assert not (out / ve.LOCK_FILE).exists()
+
+
+def test_lock_records_command(tmp_path):
+    with ve.run_lock(tmp_path, command="judge", pid=7, now="T1"):
+        held = json.loads((tmp_path / ve.LOCK_FILE).read_text(encoding="utf-8"))
+    assert held == {"command": "judge", "pid": 7, "started": "T1"}
