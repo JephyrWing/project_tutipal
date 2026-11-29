@@ -430,6 +430,20 @@ class RagEvalGuardsTest {
     // ---- sealed-v3 graph / three-way hybrid rows (pre-registered in 18절) ----
 
     @Test
+    void committedGraphPinsAreThePreRegisteredHashes() throws IOException {
+        // 18절 2항: the hashes written in the pre-registration, independent of whatever cache is on disk
+        List<String> pins = Files.readAllLines(RagEvalMain.ROOT.resolve(RagEvalSearch.GRAPH_PIN_FILE)).stream()
+                .filter(l -> !l.isBlank()).map(String::trim).toList();
+
+        assertThat(pins).containsExactly(
+                "26c5bda75241c429bf7e8f101721588a392f954fa7713860cbdc6cc2a87bb73f  char800-v1.jsonl",
+                "011b8f54d23bf3fcf847db0bfdcd05448c2455a3d6ab088e235a7dda736c6142  section-v1.jsonl");
+        String report = Files.readString(Path.of("../docs/PT-86_RAG_EVAL.md"));
+        assertThat(report).contains("26c5bda75241c429bf7e8f101721588a392f954fa7713860cbdc6cc2a87bb73f",
+                "011b8f54d23bf3fcf847db0bfdcd05448c2455a3d6ab088e235a7dda736c6142");
+    }
+
+    @Test
     void threeWayRowsHaveTheirOwnNamesMarkersLabelsAndPreRegistration() throws IOException {
         String split = RagEvalMain.SealedSet.V3.split();
         String h3 = RagEvalMain.rowId(split, "char800-v1", RagEvalSearch.label(Map.of(), RagEvalHybrid3.MODE,
@@ -439,6 +453,11 @@ class RagEvalGuardsTest {
         assertThat(h3).isEqualTo("sealed-v3_char800-v1_hybrid3-rrf");
         assertThat(h3r).isEqualTo("sealed-v3_section-v1_hybrid3-rrf-rerank-a");
         assertThatThrownBy(() -> RagEvalSearch.label(Map.of("label", "x"), RagEvalHybrid3.MODE_RERANK,
+                RagEvalMain.SealedSet.V3)).isInstanceOf(IllegalArgumentException.class);
+        // any --label is refused on a sealed harness-only row, even one equal to the mode (18절 "--label을 따로 주거나")
+        assertThatThrownBy(() -> RagEvalSearch.label(Map.of("label", RagEvalHybrid3.MODE), RagEvalHybrid3.MODE,
+                RagEvalMain.SealedSet.V3)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> RagEvalSearch.label(Map.of("label", RagEvalHybrid.MODE), RagEvalHybrid.MODE,
                 RagEvalMain.SealedSet.V3)).isInstanceOf(IllegalArgumentException.class);
 
         String hybridRow = "sealed-v3_char800-v1_hybrid-rrf";   // finished two-list row

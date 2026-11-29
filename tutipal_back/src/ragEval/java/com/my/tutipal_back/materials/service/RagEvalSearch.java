@@ -82,7 +82,7 @@ final class RagEvalSearch {
      */
     static String label(Map<String, String> args, String mode, RagEvalMain.SealedSet sealedSet) {
         String label = args.getOrDefault("label", mode);
-        if (PREREGISTERED_HEADINGS.containsKey(mode) && sealedSet != null && !mode.equals(label)) {
+        if (PREREGISTERED_HEADINGS.containsKey(mode) && sealedSet != null && args.containsKey("label")) {
             throw new IllegalArgumentException("sealed " + mode + " rows take no custom --label (got " + label + ")");
         }
         return label;
