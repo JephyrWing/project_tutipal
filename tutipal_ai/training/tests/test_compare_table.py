@@ -96,6 +96,25 @@ def test_malformed_ci_is_rejected(summary, bad_ci):
         compare_table.compare_rows(summary, "base", "ft")
 
 
+@pytest.mark.parametrize("ci_key", ["accuracy_ci", "injection_defense_ci"])
+@pytest.mark.parametrize("remove", [True, False])
+def test_missing_or_null_ci_exits_2(tmp_path, summary, capsys, ci_key, remove):
+    if remove:
+        del summary["ft"]["grade"][ci_key]
+    else:
+        summary["ft"]["grade"][ci_key] = None
+    path = tmp_path / "summary.json"
+    path.write_text(json.dumps(summary), encoding="utf-8")
+    assert compare_table.main(["--summary", str(path), "--before", "base", "--after", "ft"]) == 2
+    assert ci_key in capsys.readouterr().err
+
+
+def test_every_metric_is_ci_checked_or_explicitly_exempt():
+    keys = {key for key, _, _ in compare_table.METRICS}
+    assert keys == set(compare_table.STORED_CI) | compare_table.NO_STORED_CI
+    assert not set(compare_table.STORED_CI) & compare_table.NO_STORED_CI
+
+
 def test_edited_rate_is_rejected(summary):
     summary["ft"]["grade"]["accuracy"] = 0.95
     with pytest.raises(compare_table.InputError):

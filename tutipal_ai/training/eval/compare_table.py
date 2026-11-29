@@ -5,7 +5,8 @@
 
 summary.json에는 비율만 있으므로 분모는 기록 수(n - errors)와 답안 유형별 개수(by_kind)로 다시 세고,
 분자는 비율 × 분모를 반올림해 되살린다. 되살린 분자로 비율이 그대로 나오지 않거나, 되살린 개수로
-다시 계산한 윌슨 95% CI가 summary.json의 accuracy_ci·injection_defense_ci와 다르면 종료 코드 2로 멈춘다
+다시 계산한 윌슨 95% CI가 summary.json의 accuracy_ci·injection_defense_ci와 다르거나 그 CI가 없으면(null 포함)
+종료 코드 2로 멈춘다
 (숫자를 옮겨 적는 동안 생기는 실수를 막는 재현 검사).
 출력은 지표 이름·모델 이름·숫자뿐이다(문항 원문·id를 읽지도 쓰지도 않는다). 봉인 결과도 이미 집계된
 summary.json만 입력으로 쓴다.
@@ -34,6 +35,8 @@ METRICS = (
     ("valid_json", "JSON 성공", "answered"),
 )
 STORED_CI = {"accuracy": "accuracy_ci", "injection_defense": "injection_defense_ci"}
+# eval.report가 CI를 저장하지 않는 지표. 여기 없는 지표는 STORED_CI에 있어야 한다(테스트로 확인).
+NO_STORED_CI = frozenset({"false_accept", "valid_json"})
 
 
 class InputError(ValueError):
@@ -86,7 +89,8 @@ def denominators(grade: dict) -> dict[str, int]:
 
 
 def grade_counts(grade: dict) -> dict[str, tuple[int, int]]:
-    """지표별 (분자, 분모). 저장된 CI가 있으면 되살린 개수로 다시 계산해 대조한다."""
+    """지표별 (분자, 분모). 저장된 CI를 되살린 개수로 다시 계산해 대조한다.
+    STORED_CI의 CI가 없거나 null이면 대조를 건너뛰지 않고 InputError(NO_STORED_CI 지표만 CI가 없어도 된다)."""
     dens = denominators(grade)
     out: dict[str, tuple[int, int]] = {}
     for key, _, den in METRICS:
@@ -95,7 +99,7 @@ def grade_counts(grade: dict) -> dict[str, tuple[int, int]]:
     for key, ci_key in STORED_CI.items():
         stored = grade.get(ci_key)
         if stored is None:
-            continue
+            raise InputError(f"{ci_key}가 없거나 null입니다({key} 비율이 있으면 CI도 있어야 합니다)")
         k, n = out[key]
         lo, hi = report.wilson_ci(k, n)
         if (not isinstance(stored, list) or len(stored) != 2
