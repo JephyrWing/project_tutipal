@@ -214,12 +214,11 @@ class ConversationRound1Test {
         ConversationStore.Memory memory = store.seedMemory(2L, null, kept.id(), "남는 기억", NOW);
         store.seedMessage(gone.id(), "user", "지운 대화 원문", NOW);
         store.deleteConversation(gone.id());
-        ConversationBinding binding = new ConversationBinding();
-        StoredConversationMemory port = new StoredConversationMemory(store, binding);
+        StoredConversationMemory port = new StoredConversationMemory(store);
 
         ConversationMemory.Recall[] recall = new ConversationMemory.Recall[1];
-        binding.run(new ConversationBinding.Bound(2L, AgentDtos.Scope.personal(), gone.id(), summary.id(), 0L),
-                () -> recall[0] = port.recall(2L, AgentDtos.Scope.personal(), "질문", List.of()));
+        recall[0] = port.recall(2L, AgentDtos.Scope.personal(), "질문", List.of(),
+                new ConversationMemory.StoredConversation(2L, AgentDtos.Scope.personal(), gone.id(), summary.id(), 0L));
 
         assertThat(recall[0].messages()).isEmpty();
         assertThat(recall[0].summary()).isNull();

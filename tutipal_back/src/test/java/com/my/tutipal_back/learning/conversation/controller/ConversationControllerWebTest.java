@@ -39,7 +39,6 @@ import com.my.tutipal_back.common.exception.ApiException;
 import com.my.tutipal_back.learning.conversation.ConversationTestSupport;
 import com.my.tutipal_back.learning.conversation.repository.ConversationStore;
 import com.my.tutipal_back.learning.conversation.repository.FakeConversationStore;
-import com.my.tutipal_back.learning.conversation.service.ConversationBinding;
 import com.my.tutipal_back.learning.conversation.service.ConversationService;
 import com.my.tutipal_back.learning.conversation.service.StoredConversationMemory;
 import com.my.tutipal_back.learning.tutor.service.ConversationMemory;
@@ -337,11 +336,10 @@ class ConversationControllerWebTest {
 
         mvc.perform(delete("/api/conversations/{id}", c.id())).andExpect(status().isNoContent());
 
-        ConversationBinding binding = new ConversationBinding();
-        StoredConversationMemory memory = new StoredConversationMemory(store, binding);
+        StoredConversationMemory memory = new StoredConversationMemory(store);
         ConversationMemory.Recall[] recall = new ConversationMemory.Recall[1];
-        binding.run(new ConversationBinding.Bound(ME, AgentDtos.Scope.personal(), c.id(), summary.id(), 0L),
-                () -> recall[0] = memory.recall(ME, AgentDtos.Scope.personal(), "질문", List.of()));
+        recall[0] = memory.recall(ME, AgentDtos.Scope.personal(), "질문", List.of(),
+                new ConversationMemory.StoredConversation(ME, AgentDtos.Scope.personal(), c.id(), summary.id(), 0L));
 
         assertThat(recall[0].summary()).isNull();
         assertThat(recall[0].memories()).extracting(ConversationMemory.StoredMemory::id)
@@ -423,11 +421,10 @@ class ConversationControllerWebTest {
         mvc.perform(delete("/api/conversations/{id}/memories/{memoryId}", c.id(), gone.id()))
                 .andExpect(status().isNotFound());
 
-        ConversationBinding binding = new ConversationBinding();
-        StoredConversationMemory memory = new StoredConversationMemory(store, binding);
+        StoredConversationMemory memory = new StoredConversationMemory(store);
         ConversationMemory.Recall[] recall = new ConversationMemory.Recall[1];
-        binding.run(new ConversationBinding.Bound(ME, AgentDtos.Scope.personal(), c.id(), null, 0L),
-                () -> recall[0] = memory.recall(ME, AgentDtos.Scope.personal(), "질문", List.of()));
+        recall[0] = memory.recall(ME, AgentDtos.Scope.personal(), "질문", List.of(),
+                new ConversationMemory.StoredConversation(ME, AgentDtos.Scope.personal(), c.id(), null, 0L));
         assertThat(recall[0].memories()).extracting(ConversationMemory.StoredMemory::id)
                 .containsExactly("m_" + kept.id());
     }

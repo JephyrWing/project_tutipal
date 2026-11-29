@@ -33,6 +33,8 @@ class ChatRequest(BaseModel):
     system: str = Field(max_length=12000)
     messages: list[Message] = Field(min_length=1, max_length=40)
     json_mode: bool = False
+    # PT-88: "grade" routes to GRADE_MODEL_NAME (subjective-answer grading). Only a fixed label, never a model name.
+    purpose: Literal["chat", "grade"] = "chat"
 
     @model_validator(mode="after")
     def validate_total_size(self) -> "ChatRequest":

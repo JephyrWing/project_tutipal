@@ -3,6 +3,7 @@
 - Jira: PT-83 [AI-001] LangGraph 도입 경계(A안) · 요구사항 NFR-SEC-11
 - 결정: 2026-11-22, PL 전설민 (A안 확정)
 - 2026-11-25 PT-85 §6·§7 추가 (Agent 컨텍스트 계약, `/v1/agent/chat` 요청·응답)
+- 2026-11-29 PT-88 §9 추가 (주관식 채점 전용 모델, `/v1/chat` `purpose`)
 - 이 결정을 따르는 카드: PT-84 기존 문항 변형·자동 검증(맹동영), PT-53 오답 복습 진입(김동현), PT-85 수업 학생·개인 학습 Agent와 학생 변형 도구 연동(전설민), PT-86 기능별 RAG·자료 청킹(전설민), PT-16 대화 저장(전설민), PT-45 화면 텍스트 추출(김동현), PT-29 임베딩 입력(김동현)
 - 계약을 바꿀 때는 이 문서를 먼저 고치고, 관련 카드에 댓글로 알린 뒤 구현한다.
 
@@ -526,3 +527,33 @@ POST /v1/focus/predict      헤더 X-Internal-Key (internal_only만 적용, 모�
 **데스크톱 수집 경계**: `docs/DESKTOP_SECURITY_CHECKS.md`의 "집중도 수집" 행.
 
 **알려진 한계**: 카테고리 표는 서버 한 곳(`FocusCategories`, devdesk 학습 표 + 수업 도구)이며 규칙 일치도 정량 평가·보정은 후속이다. 제출 간격 제한은 서버 메모리라 서버가 여러 대면 대마다 따로 센다. 동의 철회와 제출이 겹치면 동의 행 잠금으로 직렬화된다: 저장이 먼저면 철회가 기다렸다가 그 행까지 지우고, 철회가 먼저면 저장이 403 또는 상태 저장 생략이 된다(실제 PostgreSQL 검사: `./gradlew focusDbTest` = `FocusStorePostgresTest`, CI `review-checks.yml`의 review-db job이 일회용 DB로 실행하고 실행 수 0이면 실패). 학습 표의 공백 있는 이름("league of legends", "winamax poker")과 `+`가 들어간 "notepad++"는 실행 파일 규칙에 맞지 않아 표에서 뺐다(그런 프로그램은 null → other).
+
+## 9. 주관식 채점 전용 모델 `/v1/chat` `purpose` (PT-88, 2026-11-29)
+
+주관식 AI 채점만 파인튜닝한 채점 모델(Ollama `tutipal-grader-v4lt129`)로 보내고, 채팅·문제 만들기·화면 요약·Agent는 지금처럼 `MODEL_NAME`을 쓴다. 새 경로를 만들지 않고 기존 `/v1/chat` 요청에 용도 표지 하나를 더한다.
+
+| 항목 | 내용 |
+| --- | --- |
+| 요청 필드 | `purpose`: `"chat"`(기본) 또는 `"grade"`. 그 밖의 값은 422. 모델 이름은 요청으로 고를 수 없다(서버 설정만) |
+| 보내는 쪽 | Spring `QuizAi.grade` → `AiClient.completeGrade` 만 `"purpose":"grade"`를 보낸다. 다른 호출은 이 필드를 보내지 않아 본문이 이전과 같다 |
+| FastAPI 설정 | `GRADE_MODEL_NAME`(기본 빈 값). 비어 있으면 `MODEL_NAME`으로 채점한다 |
+| 모델 호출 조건 | `purpose=grade`이면 Ollama에 `format=json`, `think=false`, `options={"temperature":0,"seed":0,"num_predict":512}`을 보낸다(학습·평가 조건과 같음, 512는 평가 `--grade-num-predict` 기본값, `json_mode`가 false로 와도 JSON). `num_ctx`는 보내지 않는다(채점 모델은 Modelfile에 `num_ctx 4096`·`temperature 0`이 있어 조건이 같고, `GRADE_MODEL_NAME`이 비어 채팅 모델로 채점할 때 `num_ctx`가 다르면 Ollama가 모델을 다시 올린다) |
+| 채점 모델이 없을 때 | 기존 제공자 규칙과 같다. `MODEL_PROVIDER=auto`: Ollama `/api/tags`에 없으면 `OPENAI_API_KEY`가 있을 때만 OpenAI(`OPENAI_MODEL`), 없으면 `llm_unavailable` 오류 줄. `ollama`: 다른 모델로 바꾸지 않고 Ollama 오류 → `llm_unavailable`. `MODEL_NAME`으로 몰래 대신 채점하지 않는다. Spring은 실패한 채점을 선생님 채점으로 돌린다(기존 동작) |
+| 드러내기 | OpenAI가 채점하면 `grade served by openai ...` 경고 로그(모델 이름만, 입력·답안 없음). `/health`에 `grade_model_dedicated`(GRADE_MODEL_NAME 설정 여부)와 `local_grade_ready`(채점에 쓸 모델이 Ollama에 있는지)를 더했다. `model_ready`의 뜻(채팅+임베딩)은 바꾸지 않았다 |
+| 하위 호환 | PT-88 이전 FastAPI는 `extra="forbid"`라 `purpose`에 422를 낸다. Spring `completeGrade`는 422를 받으면 `purpose` 없이(기존 `complete`와 같은 본문) **한 번만** 다시 보내고 WARN `grade purpose rejected by AI server; retried without purpose`를 남긴다(입력·모델 없음). 그 채점은 이전처럼 `MODEL_NAME`이 한다. 422는 모델 실행 전 거절이라 두 번 채점되지 않으며, 채점 경로에는 사용자 한도 차감이 없다(GPU 자리 `AiSlots`도 재시도까지 한 번만 잡는다). 422 외의 실패(5xx·시간 초과·스트림 중단)는 재시도하지 않고, 재시도도 실패하면 기존과 같은 `AiUnavailableException` → 선생님 채점 |
+| 배포 순서 | 1) FastAPI를 먼저 배포하는 것을 권장한다(Spring이 먼저 가도 위 하위 호환으로 채점은 기본 모델로 계속된다). 2) AI 노드 Ollama에 채점 모델을 만들고 `GRADE_MODEL_NAME`을 넣어 다시 띄운 뒤 `/health`의 `local_grade_ready=true`를 확인한다. 3) Spring을 배포한다 |
+| 프롬프트 고정 | 채점 모델은 `QuizAi.GRADE_SYSTEM` 글자 그대로와 `<question>…</question>\n<model_answer>…</model_answer>\n<student_answer>…</student_answer>` 사용자 메시지로 학습했다. 둘 중 하나를 바꾸면 채점 모델을 다시 평가해야 한다(`tutipal_ai/training`의 `test_grade_prompt_matches_backend`가 글자 일치를 검사) |
+
+## 10. Ollama 생각(thinking) 모드 `MODEL_THINK` (2026-11-29)
+
+Ollama는 요청에 `think`가 없으면 생각 기능이 있는 모델(`qwen3.5:4b` 등, `/api/show`의 `capabilities`에 `thinking`)의 생각을 켠다. 운영 채팅 모델 `qwen3.5:4b`에서 생각이 켜지면 생각이 `num_ctx` 4096을 다 써서(`done_reason=length`) 본문이 비고 응답이 수 분 걸린다(PT-89 변형 평가에서 발견). 측정은 `docs/OLLAMA_THINK_MODE.md`.
+
+| 항목 | 내용 |
+| --- | --- |
+| 설정 | FastAPI `MODEL_THINK`: `"true"` 또는 `"false"`(대소문자·앞뒤 공백 무시), 기본·빈 값 `false`. 그 밖의 값(`1`, `yes`, `on` 등)은 설정 오류이고 앱이 시작하지 않는다. 시작 단계에서는 `MODEL_THINK`만 검사한다(다른 모델 설정은 기존처럼 요청마다) |
+| 적용 범위 | `ollama_client.chat_stream`의 채점이 아닌 모든 호출에 `think`를 명시한다. 모든 생성 경로가 이 함수를 거친다: `/v1/chat`(Spring 튜터 채팅, 화면 요약·질문, 문제 만들기 `QuizAi`), `/v1/agent/chat` 답변, PT-84 문항 변형 생성·검증, `/v1/agent/summarize`(PT-106) |
+| 채점 | `purpose=grade`는 설정과 관계없이 `think=false`와 9절 조건 그대로다 |
+| 생각 미지원 모델 | Ollama 0.40.18은 생각 기능이 없는 모델에 `think=true`를 보내면 모델을 올리기 전에 400 `"<model>" does not support thinking`을 돌려준다(`gemma3:4b`로 확인). `think=true`를 보냈다가 오류 본문에 `think`가 있는 400을 받았을 때만 `think`를 빼고 **한 번만** 다시 보낸다. `think=false`(기본, 채점 포함)가 거절되면 다시 보내지 않고 `llm_unavailable`이다: `think`를 빼면 Ollama가 생각을 다시 켜기 때문이다(0.40.18이 미지원 모델의 `false`를 거절하지 않는다는 실측은 없다). 다른 400·재시도 실패도 `llm_unavailable` |
+| 생각 조각 | `think=true`일 때 Ollama는 생각을 `message.thinking`으로 따로 보낸다. 답변 조각은 `message.content`만이며 생각은 내보내지 않는다(수정 전에도 같았다). 생각만 하고 본문 없이 끝나면 기존 빈 답변 처리(Agent `llm_unavailable`, 요약 502 `empty_summary`, 변형 `invalid_format`)를 따른다 |
+| 바꾸지 않은 것 | `options`·`num_ctx`·온도는 채점 외 경로에 보내지 않는다(서버·Modelfile 값). OpenAI 경로 본문은 바뀌지 않는다 |
+| 운영 반영 | AI 노드 `.env.ai-node`에 값을 넣을 필요가 없다(기본 `false`). 생각을 켜 보려면 `MODEL_THINK=true` 후 컨테이너를 다시 만든다 |

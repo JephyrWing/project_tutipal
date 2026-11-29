@@ -23,6 +23,7 @@ import com.my.tutipal_back.learning.conversation.ConversationProperties;
 import com.my.tutipal_back.learning.conversation.dto.ConversationDtos;
 import com.my.tutipal_back.learning.conversation.repository.ConversationStore;
 import com.my.tutipal_back.learning.tutor.dto.ChatRequest;
+import com.my.tutipal_back.learning.tutor.service.ConversationMemory;
 import com.my.tutipal_back.sessions.entity.SessionRole;
 import com.my.tutipal_back.sessions.service.StudySessionService;
 
@@ -214,8 +215,8 @@ public class ConversationService {
 
     // ------------------------------------------------------------------ turn
 
-    /** Request for TutorService plus the binding for StoredConversationMemory. */
-    public record PreparedTurn(ChatRequest request, ConversationBinding.Bound bound) {
+    /** Request for TutorService plus the stored conversation it passes on to StoredConversationMemory. */
+    public record PreparedTurn(ChatRequest request, ConversationMemory.StoredConversation conversation) {
     }
 
     /**
@@ -237,9 +238,9 @@ public class ConversationService {
         ChatRequest request = new ChatRequest(c.topic(), List.copyOf(messages), c.sessionId(), null, null);
         AgentDtos.Scope scope = c.sessionId() == null ? AgentDtos.Scope.personal()
                 : AgentDtos.Scope.session(c.sessionId());
-        ConversationBinding.Bound bound = new ConversationBinding.Bound(userId, scope, c.id(),
-                active.map(ConversationStore.Summary::id).orElse(null), after);
-        return new PreparedTurn(request, bound);
+        ConversationMemory.StoredConversation conversation = new ConversationMemory.StoredConversation(userId, scope,
+                c.id(), active.map(ConversationStore.Summary::id).orElse(null), after);
+        return new PreparedTurn(request, conversation);
     }
 
     /**

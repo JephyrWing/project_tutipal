@@ -7,3 +7,5 @@ class HealthView(BaseModel):
     local_chat_ready: bool = False
     local_embedding_ready: bool = False
     fallback_configured: bool = False
+    grade_model_dedicated: bool = False
+    local_grade_ready: bool = False

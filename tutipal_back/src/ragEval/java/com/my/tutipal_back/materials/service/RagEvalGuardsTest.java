@@ -7,8 +7,14 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -133,6 +139,244 @@ class RagEvalGuardsTest {
 
             assertThat(concurrentBegins(row)).as("round %d", i).isEqualTo(1);
         }
+    }
+
+    // ---- sealed-v2 (2026-11-29 re-freeze) ----
+
+    private void sealedV2Files(String queries) throws IOException {
+        Files.writeString(dir.resolve("queries-sealed-v2.jsonl"), queries, StandardCharsets.UTF_8);
+        Files.writeString(dir.resolve("sealed-v2.sha256"),
+                RagEvalMain.sha256(queries.getBytes(StandardCharsets.UTF_8)) + "  queries-sealed-v2.jsonl\n");
+    }
+
+    @Test
+    void committedSealedSetsMatchTheirHashes() throws IOException {
+        assertThat(RagEvalMain.requireSealedUnchanged(RagEvalMain.ROOT, RagEvalMain.SealedSet.V1))
+                .containsEntry("match", true)
+                .containsEntry("actual", "a5a65b9fea3ef8965553e722a9ebc003ff0c61d554f3076aee9a014d98fc984b");
+        assertThat(RagEvalMain.requireSealedUnchanged(RagEvalMain.ROOT, RagEvalMain.SealedSet.V2))
+                .containsEntry("match", true);
+    }
+
+    @Test
+    void sealedV2DiffersFromV1OnlyInTheTwoRewrittenQueries() throws IOException {
+        List<RagEvalMain.Query> v1 = RagEvalMain.queries("sealed");
+        List<RagEvalMain.Query> v2 = RagEvalMain.queries("sealed-v2");
+        List<String> v1Lines = Files.readAllLines(RagEvalMain.ROOT.resolve("queries-sealed.jsonl"));
+        List<String> v2Lines = Files.readAllLines(RagEvalMain.ROOT.resolve("queries-sealed-v2.jsonl"));
+
+        assertThat(v2).hasSameSizeAs(v1);
+        assertThat(v2Lines).hasSameSizeAs(v1Lines);
+        for (int i = 0; i < v1.size(); i++) {
+            RagEvalMain.Query a = v1.get(i);
+            RagEvalMain.Query b = v2.get(i);
+            assertThat(b.id()).isEqualTo(a.id());
+            assertThat(b.gold()).isEqualTo(a.gold());
+            assertThat(b.note()).isEqualTo(a.note());
+            if (a.id().equals("sealed-02") || a.id().equals("sealed-24")) {
+                assertThat(b.text()).isNotEqualTo(a.text());
+            } else {
+                assertThat(v2Lines.get(i)).as(a.id()).isEqualTo(v1Lines.get(i));
+            }
+        }
+        assertThat(v2.get(1).text()).isEqualTo("쿠쿠 해싱에서 충돌로 자리를 내준 항목은 어디로 옮겨?");
+        assertThat(v2.get(23).text()).isEqualTo("두 의사가 동시에 당직을 그만두려고 각자 자기 행만 수정하면 결과가 어떻게 돼?");
+    }
+
+    @Test
+    void changedSealedV2FileAborts() throws IOException {
+        sealedFiles("{\"id\":\"s-01\"}\n");
+        sealedV2Files("{\"id\":\"s-01\"}\n");
+        Files.writeString(dir.resolve("queries-sealed-v2.jsonl"), "{\"id\":\"s-01\"}\n{\"id\":\"tamper\"}\n");
+
+        assertThatThrownBy(() -> RagEvalMain.requireSealedUnchanged(dir, RagEvalMain.SealedSet.V2))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("queries-sealed-v2.jsonl")
+                .hasMessageContaining("sealed run aborted");
+        assertThat(RagEvalMain.requireSealedUnchanged(dir, RagEvalMain.SealedSet.V1)).containsEntry("match", true);
+    }
+
+    @Test
+    void sealedV2NeedsItsOwnFrozenDecisionSection() throws IOException {
+        Path report = dir.resolve("PT-86_RAG_EVAL.md");
+        Files.writeString(report, "## 3. 동결 결정 (dev만 보고 sealed 전에 기록)\n", StandardCharsets.UTF_8);
+
+        RagEvalMain.requireFrozenDecisions(report, RagEvalMain.SealedSet.V1);
+        assertThatThrownBy(() -> RagEvalMain.requireFrozenDecisions(report, RagEvalMain.SealedSet.V2))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("sealed-v2 동결 결정");
+
+        Files.writeString(report, "## 8. sealed-v2 동결 결정 (측정 전 기록)\n", StandardCharsets.UTF_8,
+                StandardOpenOption.APPEND);
+        RagEvalMain.requireFrozenDecisions(report, RagEvalMain.SealedSet.V2);
+    }
+
+    @Test
+    void sealedSetArgumentSelectsV2RowsWithoutTouchingV1Names() {
+        String v1 = RagEvalMain.split(RagEvalMain.options(new String[] {"search", "--split", "sealed"}));
+        String v2 = RagEvalMain.split(RagEvalMain.options(new String[] {"search", "--split", "sealed", "--set", "v2"}));
+
+        assertThat(v1).isEqualTo("sealed");
+        assertThat(v2).isEqualTo("sealed-v2");
+        assertThat(RagEvalMain.rowId(v1, "char800-v1", "cosine", false, 10)).isEqualTo(ROW);
+        assertThat(RagEvalMain.rowId(v2, "section-v1", "rerank-a-len256", true, 10))
+                .isEqualTo("sealed-v2_section-v1_rerank-a-len256_n10");
+        assertThatThrownBy(() -> RagEvalMain.split(
+                RagEvalMain.options(new String[] {"search", "--split", "dev", "--set", "v2"})))
+                .isInstanceOf(IllegalArgumentException.class);
+        // was "v3" before sealed-v3 existed; still: an unknown set id is rejected
+        assertThatThrownBy(() -> RagEvalMain.SealedSet.of("v4")).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void sealedV2MarkerIsIndependentOfV1AndV1RowsStayBlocked() throws IOException {
+        String v2Row = RagEvalMain.rowId(RagEvalMain.SealedSet.V2.split(), "char800-v1", "cosine", false, 10);
+        SealedRunGuard.begin(dir, ROW);   // v1 row already scored
+        Files.writeString(SealedRunGuard.results(dir, ROW), "{}\n");
+
+        SealedRunGuard.begin(dir, v2Row);   // v2 row starts despite the finished v1 row
+
+        assertThat(SealedRunGuard.marker(dir, v2Row)).exists();
+        assertThatThrownBy(() -> SealedRunGuard.begin(dir, ROW)).isInstanceOf(IllegalStateException.class);
+        Files.writeString(SealedRunGuard.results(dir, v2Row), "{}\n");
+        assertThatThrownBy(() -> SealedRunGuard.begin(dir, v2Row)).isInstanceOf(IllegalStateException.class);
+    }
+
+    // ---- sealed-v3 (2026-11-29: v2's 30 lines + 60 new queries, frozen before any v3 row) ----
+
+    private static final String V3_SHA256 = "5784db49bab53f92c781bc7631fe77408c6339bc49a046f11699698ba96f9d73";
+
+    @Test
+    void committedSealedV3MatchesItsHash() throws IOException {
+        assertThat(RagEvalMain.requireSealedUnchanged(RagEvalMain.ROOT, RagEvalMain.SealedSet.V3))
+                .containsEntry("match", true)
+                .containsEntry("actual", V3_SHA256);
+    }
+
+    @Test
+    void sealedV3StartsWithSealedV2ByteForByteThenSixtyNewQueries() throws IOException {
+        byte[] v2 = Files.readAllBytes(RagEvalMain.ROOT.resolve("queries-sealed-v2.jsonl"));
+        byte[] v3 = Files.readAllBytes(RagEvalMain.ROOT.resolve("queries-sealed-v3.jsonl"));
+        assertThat(Arrays.copyOf(v3, v2.length)).isEqualTo(v2);
+
+        List<RagEvalMain.Query> fresh = RagEvalMain.queries("sealed-v3").subList(30, 90);
+        assertThat(RagEvalMain.queries("sealed-v3")).hasSize(90);
+        for (int i = 0; i < fresh.size(); i++) {
+            assertThat(fresh.get(i).id()).isEqualTo(String.format("sealed-%02d", 31 + i));
+        }
+        for (String session : List.of("session-a", "session-b")) {
+            List<RagEvalMain.Query> mine = fresh.stream().filter(q -> q.session().equals(session)).toList();
+            assertThat(mine).as(session).hasSize(30);
+            assertThat(mine.stream().filter(RagEvalMain.Query::answerable)).as(session).hasSize(24);
+            assertThat(mine.stream().filter(q -> q.note().startsWith("type=multi"))).as(session).hasSize(3);
+        }
+    }
+
+    @Test
+    void changedSealedV3FileAbortsWithoutTouchingV1OrV2() throws IOException {
+        sealedFiles("{\"id\":\"s-01\"}\n");
+        sealedV2Files("{\"id\":\"s-01\"}\n");
+        String v3 = "{\"id\":\"s-01\"}\n{\"id\":\"s-31\"}\n";
+        Files.writeString(dir.resolve("queries-sealed-v3.jsonl"), v3, StandardCharsets.UTF_8);
+        Files.writeString(dir.resolve("sealed-v3.sha256"),
+                RagEvalMain.sha256(v3.getBytes(StandardCharsets.UTF_8)) + "  queries-sealed-v3.jsonl\n");
+
+        assertThat(RagEvalMain.requireSealedUnchanged(dir, RagEvalMain.SealedSet.V3)).containsEntry("match", true);
+        Files.writeString(dir.resolve("queries-sealed-v3.jsonl"), v3 + "{\"id\":\"tamper\"}\n");
+
+        assertThatThrownBy(() -> RagEvalMain.requireSealedUnchanged(dir, RagEvalMain.SealedSet.V3))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("queries-sealed-v3.jsonl")
+                .hasMessageContaining("sealed run aborted");
+        assertThat(RagEvalMain.requireSealedUnchanged(dir, RagEvalMain.SealedSet.V1)).containsEntry("match", true);
+        assertThat(RagEvalMain.requireSealedUnchanged(dir, RagEvalMain.SealedSet.V2)).containsEntry("match", true);
+    }
+
+    @Test
+    void sealedV3NeedsItsOwnFrozenDecisionSectionAndTheReportHasIt() throws IOException {
+        Path report = dir.resolve("PT-86_RAG_EVAL.md");
+        Files.writeString(report, "## 3. 동결 결정\n## 8. sealed-v2 동결 결정 (측정 전 기록)\n", StandardCharsets.UTF_8);
+
+        assertThatThrownBy(() -> RagEvalMain.requireFrozenDecisions(report, RagEvalMain.SealedSet.V3))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("sealed-v3 동결 결정");
+        RagEvalMain.requireFrozenDecisions(Path.of("../docs/PT-86_RAG_EVAL.md"), RagEvalMain.SealedSet.V3);
+    }
+
+    @Test
+    void sealedSetArgumentSelectsV3RowsAndKeepsV1V2Names() {
+        String v3 = RagEvalMain.split(RagEvalMain.options(new String[] {"search", "--split", "sealed", "--set", "v3"}));
+
+        assertThat(v3).isEqualTo("sealed-v3");
+        assertThat(RagEvalMain.SealedSet.ofSplit("sealed-v3")).isSameAs(RagEvalMain.SealedSet.V3);
+        assertThat(RagEvalMain.SealedSet.ofSplit("sealed-v2")).isSameAs(RagEvalMain.SealedSet.V2);
+        assertThat(RagEvalMain.SealedSet.ofSplit("sealed")).isSameAs(RagEvalMain.SealedSet.V1);
+        assertThat(RagEvalMain.SealedSet.ofSplit("dev")).isNull();
+        assertThat(RagEvalMain.rowId(v3, "section-v1", "rerank-a-len256", true, 10))
+                .isEqualTo("sealed-v3_section-v1_rerank-a-len256_n10");
+        assertThat(RagEvalMain.rowId(v3, "char800-v1", "cosine", false, 10)).isEqualTo("sealed-v3_char800-v1_cosine");
+    }
+
+    private static Map<String, Object> row(String id, boolean hit, double rr3, String... topFiles) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("id", id);
+        row.put("hit3", hit);
+        row.put("rr3", rr3);
+        List<Map<String, Object>> top = new ArrayList<>();
+        for (String f : topFiles) {
+            Map<String, Object> t = new HashMap<>();
+            t.put("file", f.contains("#") ? f.substring(0, f.indexOf('#')) : f);
+            t.put("page", f.contains("#") ? Integer.valueOf(f.substring(f.indexOf('#') + 1)) : null);
+            top.add(t);
+        }
+        row.put("top3", top);
+        return row;
+    }
+
+    @Test
+    void newSixtySubsetUsesOnlyTheGivenIdsAndTheRowMetricDefinitions() {
+        var gold = List.of(new RagEvalMain.Gold("session-b/b4.pdf", 4, "x"));
+        List<RagEvalMain.Query> queries = List.of(
+                new RagEvalMain.Query("sealed-01", "session-b", "old", gold, "type=fact"),
+                new RagEvalMain.Query("sealed-31", "session-b", "new hit", gold, "type=fact"),
+                new RagEvalMain.Query("sealed-32", "session-b", "new miss", gold, "type=fact"),
+                new RagEvalMain.Query("sealed-33", "session-b", "new none", List.of(), "type=noanswer"));
+        List<Map<String, Object>> rows = List.of(
+                row("sealed-01", true, 1.0, "b4.pdf#4"),
+                row("sealed-31", true, 0.5, "b5.txt", "b4.pdf#4", "b4.pdf#5"),
+                row("sealed-32", false, 0.0, "b4.pdf#4"),
+                row("sealed-33", false, 0.0, "b1.md"));
+
+        var subset = RagEvalSearch.subset(rows, queries, Set.of("sealed-31", "sealed-32", "sealed-33"));
+
+        assertThat(subset).containsEntry("queries", 3).containsEntry("answerable", 2).containsEntry("hit3", 1)
+                .containsEntry("mrr3", 0.25).containsEntry("source_consistency", 0.5)
+                .containsEntry("no_answer", 1).containsEntry("no_answer_accuracy", 0.0);
+    }
+
+    @Test
+    void newInV3IsExactlyTheSixtyQueriesNotCarriedOverFromV2() throws IOException {
+        var ids = RagEvalSearch.newInV3(RagEvalMain.queries("sealed-v3"));
+
+        assertThat(ids).hasSize(60).contains("sealed-31", "sealed-90").doesNotContain("sealed-30", "sealed-02");
+    }
+
+    @Test
+    void sealedV3MarkerIsIndependentOfFinishedV1AndV2Rows() throws IOException {
+        String v2Row = RagEvalMain.rowId(RagEvalMain.SealedSet.V2.split(), "char800-v1", "cosine", false, 10);
+        String v3Row = RagEvalMain.rowId(RagEvalMain.SealedSet.V3.split(), "char800-v1", "cosine", false, 10);
+        for (String done : List.of(ROW, v2Row)) {
+            SealedRunGuard.begin(dir, done);
+            Files.writeString(SealedRunGuard.results(dir, done), "{}\n");
+        }
+
+        SealedRunGuard.begin(dir, v3Row);
+
+        assertThat(SealedRunGuard.marker(dir, v3Row)).exists();
+        assertThatThrownBy(() -> SealedRunGuard.begin(dir, ROW)).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> SealedRunGuard.begin(dir, v2Row)).isInstanceOf(IllegalStateException.class);
+        Files.writeString(SealedRunGuard.results(dir, v3Row), "{}\n");
+        assertThatThrownBy(() -> SealedRunGuard.begin(dir, v3Row)).isInstanceOf(IllegalStateException.class);
     }
 
     @Test
