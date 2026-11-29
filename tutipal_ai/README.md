@@ -46,7 +46,7 @@ python -m venv .venv
 
 Spring과 Python에 같은 `AI_INTERNAL_KEY`를 지정한다. 빈 키나 다른 키는 401이다. `MODEL_PROVIDER`·`MODEL_NAME`·`MODEL_BASE_URL`이 비어 있지 않으면 원본 별칭 `LLM_PROVIDER`·`OLLAMA_MODEL`·`OLLAMA_BASE_URL`보다 우선한다. 기본값은 각각 `auto`, `gemma4-ally:latest`, `http://host.docker.internal:11434`이며 `EMBEDDING_MODEL` 기본값은 `bge-m3`다. 모델 이름은 PC마다 `.env.local`에서 설정한다. venv 직접 실행에서는 Ollama 주소를 `http://127.0.0.1:11434`로 바꾼다. 모델 다운로드는 자동으로 수행하지 않는다.
 
-`GRADE_MODEL_NAME`(기본 빈 값)은 주관식 채점 요청(`/v1/chat`의 `purpose="grade"`)에만 쓰는 Ollama 모델이다(PT-88 파인튜닝 채점 모델, 예: `tutipal-grader-v4lt129`). 비우면 `MODEL_NAME`으로 채점한다. 채점 요청은 `format=json`·`think=false`·온도 0·seed 0으로 호출한다. 설정한 채점 모델이 Ollama에 없으면 `auto`는 OpenAI 키가 있을 때만 OpenAI로 전환하고(경고 로그), 그 밖에는 오류로 끝나 Spring이 선생님 채점으로 돌린다. `/health`의 `grade_model_dedicated`·`local_grade_ready`로 확인한다. 계약은 `docs/AI_WORKFLOW_CONTRACT.md` 9절.
+`GRADE_MODEL_NAME`(기본 빈 값)은 주관식 채점 요청(`/v1/chat`의 `purpose="grade"`)에만 쓰는 Ollama 모델이다(PT-88 파인튜닝 채점 모델, 예: `tutipal-grader-v4lt129`). 비우면 `MODEL_NAME`으로 채점한다. 채점 요청은 `format=json`·`think=false`·온도 0·seed 0·`num_predict` 512로 호출한다. 설정한 채점 모델이 Ollama에 없으면 `auto`는 OpenAI 키가 있을 때만 OpenAI로 전환하고(경고 로그), 그 밖에는 오류로 끝나 Spring이 선생님 채점으로 돌린다. `/health`의 `grade_model_dedicated`·`local_grade_ready`로 확인한다. 계약은 `docs/AI_WORKFLOW_CONTRACT.md` 9절.
 
 `MODEL_PROVIDER=auto`는 요청 종류별로 Ollama `/api/tags`의 설치 상태를 확인한다. 해당 모델이 없거나 Ollama 호출이 실패하면 `OPENAI_API_KEY`가 있을 때 OpenAI로 전환한다. 이미 채팅 조각을 전송한 뒤의 실패에는 다른 모델 출력을 덧붙이지 않고 오류로 끝낸다. `ollama`는 로컬 전용, `openai`는 OpenAI 전용이다. 키가 없거나 모든 제공자가 실패하면 채팅은 기존 NDJSON 오류, 임베딩은 503을 반환한다.
 

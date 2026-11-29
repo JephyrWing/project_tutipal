@@ -47,9 +47,10 @@ def _base_url(settings: ModelSettings) -> str:
     return settings.base_url
 
 
-# PT-88: the grading model was trained and measured with thinking off and greedy decoding (eval seed 0).
+# PT-88: the grading model was trained and measured with thinking off, greedy decoding (eval seed 0) and the
+# eval --grade-num-predict 512 output cap.
 # num_ctx is left to the server/Modelfile: a different num_ctx would make Ollama reload a shared model.
-GRADE_OPTIONS = {"temperature": 0, "seed": 0}
+GRADE_OPTIONS = {"temperature": 0, "seed": 0, "num_predict": 512}
 
 
 async def chat_stream(settings: ModelSettings, messages: list[dict], json_mode: bool, *,

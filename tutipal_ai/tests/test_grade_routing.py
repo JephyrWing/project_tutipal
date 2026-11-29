@@ -75,7 +75,7 @@ async def test_grade_uses_grade_model_with_training_conditions(monkeypatch, olla
     assert sent[0]["model"] == GRADER
     assert sent[0]["format"] == "json"
     assert sent[0]["think"] is False
-    assert sent[0]["options"] == {"temperature": 0, "seed": 0}
+    assert sent[0]["options"] == {"temperature": 0, "seed": 0, "num_predict": 512}
 
 
 async def test_grade_without_grade_model_uses_model_name(monkeypatch, ollama_wire):

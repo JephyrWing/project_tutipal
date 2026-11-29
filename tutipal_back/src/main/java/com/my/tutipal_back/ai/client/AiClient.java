@@ -11,6 +11,8 @@ import java.util.Map;
 import java.util.function.Consumer;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
@@ -33,6 +35,8 @@ import tools.jackson.databind.json.JsonMapper;
  */
 @Component
 public class AiClient {
+
+    private static final Logger log = LoggerFactory.getLogger(AiClient.class);
 
     /** LLM 에 넘기는 대화 한 줄 (role = user | assistant). images = base64 이미지 한 장 (화면 요약용, 없으면 null). */
     public record Message(String role, String content, @JsonInclude(JsonInclude.Include.NON_NULL) List<String> images) {
@@ -89,11 +93,25 @@ public class AiClient {
      * PT-88 subjective-answer grading: same /v1/chat stream with purpose "grade", so FastAPI answers with the
      * fine-tuned grading model (GRADE_MODEL_NAME, JSON, thinking off, temperature 0). Which model is used stays a
      * FastAPI server setting; Spring only labels the request.
+     * <p>
+     * Mixed versions: a FastAPI from before PT-88 rejects the unknown field with 422 (extra="forbid"). Then this
+     * retries exactly once with the plain {@link #complete} body, so grading keeps working on the general model
+     * during a rollout or rollback. A 422 means the request was rejected before any model ran, so nothing is
+     * graded twice. Other failures (5xx, timeout, broken stream) are not retried.
      */
     public String completeGrade(String system, List<Message> messages) {
         StringBuilder sb = new StringBuilder();
-        exchangeChat(system, messages, true, "grade", sb::append);
+        try {
+            exchangeChat(system, messages, true, "grade", sb::append);
+        } catch (GradePurposeRejected e) {
+            log.warn("grade purpose rejected by AI server; retried without purpose");
+            return complete(system, messages, true);
+        }
         return sb.toString();
+    }
+
+    /** 422 for a request carrying purpose: only completeGrade catches it (and then retries once without it). */
+    private static final class GradePurposeRejected extends AiUnavailableException {
     }
 
     /** pgvector 리터럴 "[0.1,0.2,…]" (JDBC 에서 ?::vector 로 씀). 자료 RAG · 복습이 같이 씀 */
@@ -161,6 +179,9 @@ public class AiClient {
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(body)
                     .exchange((request, response) -> {
+                        if (purpose != null && response.getStatusCode().value() == 422) {
+                            throw new GradePurposeRejected();
+                        }
                         if (!response.getStatusCode().is2xxSuccessful()) {
                             throw new AiUnavailableException();
                         }
