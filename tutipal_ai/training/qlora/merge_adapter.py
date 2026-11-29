@@ -8,6 +8,9 @@ llama.cpp convert_hf_to_gguf.py 가 그대로 읽는다.
   python -m qlora.merge_adapter --adapter <run>/adapter --out <저장소 밖 폴더> [--base <스냅샷 폴더>]
 --base 를 안 주면 환경 변수 TUTIPAL_QLORA_BASE, 그것도 없으면 HF 캐시(HF_HUB_CACHE·HF_HOME 반영)의
 --model/--revision 스냅샷을 쓴다.
+어댑터를 학습한 베이스(어댑터 폴더의 base_model.json → <run>/run_meta.json → adapter_config.json 순서로 읽음)와
+--base 의 모델 이름·리비전이 다르면 아무것도 쓰기 전에 종료 코드 2로 끝난다. --base 는 HF 캐시 스냅샷 폴더
+(.../models--<org>--<name>/snapshots/<리비전>)여야 이름·리비전을 확인할 수 있다.
 
 주의: 어댑터는 nf4 로 양자화한 베이스에서 학습했다. bf16 에 병합하는 것은 QLoRA 의 일반적인 방법이지만
 "4bit 베이스 + 어댑터" 와 비트 단위로 같지 않다. 평가는 병합·양자화한 모델(Ollama GGUF)로 한다.
@@ -23,10 +26,25 @@ import shutil
 import sys
 from pathlib import Path
 
-from data_tools.common import require_outside_repo, utf8_stdout
+from data_tools.common import exit_error, require_outside_repo, utf8_stdout
 from qlora import core
 
 BASE_ENV = "TUTIPAL_QLORA_BASE"
+
+
+def load_base_record(adapter: Path) -> dict | None:
+    """학습이 남긴 베이스 식별(model·revision). 어댑터 폴더의 base_model.json, 없으면 표준 run 구조
+    (<run>/adapter)일 때 <run>/run_meta.json. 둘 다 없으면 None(adapter_config.json 만으로 확인한다)."""
+    candidates = [adapter / core.BASE_RECORD]
+    if adapter.name == "adapter":
+        candidates.append(adapter.parent / core.RUN_META)
+    for path in candidates:
+        if path.is_file():
+            obj = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(obj, dict) or not obj.get("model"):
+                raise ValueError(f"{path.name} 에 model 이 없다")
+            return {"model": obj["model"], "revision": obj.get("revision")}
+    return None
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -59,13 +77,22 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
     utf8_stdout()
+    try:
+        cfg = json.loads((args.adapter / "adapter_config.json").read_text(encoding="utf-8"))
+        expected = core.expected_base(cfg, load_base_record(args.adapter))
+    except (OSError, ValueError) as e:
+        exit_error(f"어댑터의 베이스 기록을 읽을 수 없다: {e}")
+    problems = core.base_problems(expected, args.base)
+    if problems:  # 출력 폴더를 만들기 전에 멈춘다
+        exit_error("어댑터를 학습한 베이스와 --base 가 다르다:\n  " + "\n  ".join(problems))
+    if expected[1] is None:
+        print(f"주의: 어댑터에 베이스 리비전 기록이 없어 모델 이름({expected[0]})만 확인했다", file=sys.stderr)
     if not (args.base / "model.safetensors.index.json").is_file():
-        sys.exit(f"오류: 베이스 스냅샷에 model.safetensors.index.json 이 없다: {args.base}")
+        exit_error(f"베이스 스냅샷에 model.safetensors.index.json 이 없다: {args.base}")
 
     from safetensors import safe_open
     from safetensors.torch import load_file, save_file
 
-    cfg = json.loads((args.adapter / "adapter_config.json").read_text(encoding="utf-8"))
     scale = core.lora_scale(cfg)
     ad = load_file(str(args.adapter / "adapter_model.safetensors"))
     pairs: dict[str, dict] = {}

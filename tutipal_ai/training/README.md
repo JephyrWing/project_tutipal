@@ -282,7 +282,9 @@ $RUN = "$T\runs\v4lt129_e2_seed42"
 
 - 실제 사용 인자: `--epochs 2 --lr 2e-4 --lora-r 16 --seed 42`, 나머지 기본값 — 마이크로 배치 1 × 누적 16(유효 16), LoRA alpha 32·dropout 0.05, cosine, warmup 5%, `paged_adamw_8bit`, bf16, 체크포인트 46 step마다 최근 3개.
 - `--seq-len 0`(기본)이면 데이터 분포로 정한다: 최댓값이 p99의 1.3배 이하면 전부 담고, 64 단위로 올린다. v3 데이터는 1152, v4·lt129는 1088이 나왔다(긴 행 0개 탈락). 1152로 고정하려면 `--seq-len 1152`. seq-len을 넘는 행은 잘라 내지 않고 버리고 `run_meta.json`의 `rows_dropped_too_long`에 센다.
-- 결과: `$RUN\adapter\`(어댑터·토크나이저), `checkpoint-*`, `train_log.jsonl`(step별 loss·메모리), `run_meta.json`(인자·버전·데이터 sha256·소요 시간). 같은 폴더로 다시 돌리면 이전 `run_meta.json`은 시각을 붙여 남긴다.
+- 결과: `$RUN\adapter\`(어댑터·토크나이저), `checkpoint-*`, `train_log.jsonl`(step별 loss·메모리), `run_meta.json`(인자·버전·데이터 sha256·소요 시간). 같은 폴더로 다시 돌리면 이전 `run_meta.json`은 시각을 붙여 남긴다. 학습이 끝나면 `adapter\base_model.json`에 베이스 모델 이름·리비전을 남긴다(병합 때 대조).
+- `run_meta.json`의 `fingerprint`에 데이터 sha256, 베이스 모델·리비전, epochs·lr·LoRA r·alpha·dropout·대상 모듈·seq-len·batch·grad-accum·warmup·max-steps·seed를 기록한다. `--resume`은 이 값이 지금 인자와 하나라도 다르면(또는 `run_meta.json`·fingerprint·체크포인트가 없으면) 무엇이 다른지 보여 주고 아무것도 쓰지 않은 채 종료 코드 2로 끝난다. 이 기능 전에 만든 run은 fingerprint가 없어 이어서 할 수 없다.
+- `--resume` 없이 시작할 때 `--out`에 `checkpoint-*`가 이미 있으면 종료 코드 2로 거부한다(나중에 이어서 할 때 다른 run의 체크포인트를 집어 들지 않도록). 새 폴더를 쓴다.
 - 참고 수치(lt129 860행): 108 step, 28.1초/step, 약 51분, GPU 최대 5.8GB(nvidia-smi), 프로세스 RAM 3.4GB, loss 1.17 → 0.38(앞·뒤 5 step 평균). v4 전체 1,351행은 같은 설정으로 약 1시간 25분.
 - 형식 점검(선택, GPU): `& $T\.venv\Scripts\python.exe -m qlora.infer_samples --adapter $RUN\adapter` → `json_valid 3/3`.
 
@@ -291,17 +293,18 @@ $RUN = "$T\runs\v4lt129_e2_seed42"
 Ollama는 이 모델의 LoRA 어댑터를 직접 못 읽으므로 병합한 뒤 llama.cpp로 GGUF를 만든다. llama.cpp는 **b12752**를 썼다(소스 tarball의 `convert_hf_to_gguf.py`·`gguf-py`, Windows CPU 바이너리 zip의 `llama-quantize.exe`). `$T\ext\` 아래에 받아 둔다.
 
 ```powershell
-# 1) 병합(bf16, 베이스는 HF 캐시 스냅샷. 다른 곳이면 --base 또는 TUTIPAL_QLORA_BASE)
+# 1) 병합(bf16, 베이스는 HF 캐시 스냅샷. 캐시 위치가 다르면 HF_HUB_CACHE, 또는 --base / TUTIPAL_QLORA_BASE 로 스냅샷 폴더)
 & $T\.venv\Scripts\python.exe -m qlora.merge_adapter --adapter $RUN\adapter --out $RUN\merged
 # 2) bf16 GGUF
 & $T\.venv\Scripts\python.exe $T\ext\llama.cpp-src\convert_hf_to_gguf.py $RUN\merged --outtype bf16 --outfile $RUN\gguf\v4lt129-bf16.gguf
-# 3) Q4_K_M 양자화(약 2.6GB)
+# 3) Q4_K_M 양자화(약 2.8GB)
 & $T\ext\llama-bin\llama-quantize.exe $RUN\gguf\v4lt129-bf16.gguf $RUN\gguf\v4lt129-Q4_K_M.gguf Q4_K_M
 # 4) Modelfile(같은 폴더) → 등록
 .\.venv\Scripts\python.exe -m qlora.modelfile --gguf $RUN\gguf\v4lt129-Q4_K_M.gguf
 ollama create tutipal-grader-v4lt129 -f $RUN\gguf\Modelfile
 ```
 
+- 병합은 어댑터를 학습한 베이스(`adapter\base_model.json` → `<run>\run_meta.json` → `adapter_config.json` 순서로 읽음)와 `--base`의 모델 이름·리비전을 먼저 대조하고, 다르면 출력 폴더를 만들기 전에 종료 코드 2로 끝난다. `--base`는 HF 캐시 스냅샷 폴더(`...\models--<org>--<name>\snapshots\<리비전>`) 모양이어야 이름·리비전을 확인할 수 있다(다른 곳에 복사한 폴더는 거부). 리비전 기록이 없는 어댑터는 모델 이름만 확인하고 경고를 낸다.
 - 병합 결과는 nf4로 학습한 "4bit 베이스 + 어댑터"와 비트 단위로 같지 않고, 배포는 Q4_K_M이다. 그래서 **정확도는 반드시 Ollama에 올린 GGUF로** `run_eval`로 잰다.
 - 등록이 끝나면 `$RUN\merged`와 `*-bf16.gguf`는 지워도 된다(어댑터와 Q4 GGUF만 보관).
 
@@ -322,7 +325,7 @@ ollama create tutipal-grader-v4lt129 -f $RUN\gguf\Modelfile
 ### 메모리·디스크 주의
 
 - **학습과 병합·GGUF 변환을 동시에 돌리지 않는다.** 2026-11-29 lt129 학습(12:51 시작) 중 v4 전체 모델의 병합·GGUF 변환을 같이 돌렸다가 RAM이 모자라 두 작업과 이를 띄운 에이전트 세션이 함께 종료됐다(학습은 22 step에서 끊겨 13:59에 처음부터 다시 했다). 한 번에 하나씩 돌린다.
-- 변환할 때 디스크가 **일시적으로 약 18GB** 필요하다: 병합 폴더 약 9GB + bf16 GGUF 약 8.7GB + Q4_K_M 약 2.6GB. 학습 체크포인트(어댑터+옵티마이저 상태)도 run마다 남는다.
+- 변환할 때 디스크가 **일시적으로 약 20GB** 필요하다: 병합 폴더 약 8.8GB + bf16 GGUF 약 8.7GB + Q4_K_M 약 2.8GB(세 개가 동시에 있을 때 약 20.3GB). bf16 GGUF를 만든 뒤 병합 폴더를 먼저 지우고 양자화하면 최대 약 17.5GB다. 학습 체크포인트(어댑터+옵티마이저 상태, 하나에 약 180MB)도 run마다 남는다.
 - 6GB GPU 기준 설정이다(`--batch 2`는 약 20% 빠르지만 VRAM을 넘어 공유 메모리로 샌다). 학습 중에는 Ollama 모델을 내려 둔다(`ollama stop <모델>`).
 
 ## 주의

@@ -12,6 +12,8 @@ loss 는 assistant 응답(+ <|im_end|>)에만 건다. 프롬프트 부분은 추
 베이스 모델을 HF 캐시에 받은 뒤에는 HF_HUB_OFFLINE=1 을 켠다(고정 리비전을 쓴다).
 
 --out 은 git 작업 트리 밖이어야 한다(data_tools 와 같은 검사, 어기면 종료 코드 2).
+--resume 은 run_meta.json 의 fingerprint(데이터 sha256·베이스·주요 설정)가 지금과 같을 때만 이어 간다(다르면 종료 2).
+--resume 없이 체크포인트가 이미 있는 --out 으로 시작하면 종료 2.
 학습 전 검수 시트 check·봉인 누수 검사는 README 절차로 따로 확인한다(여기서 강제하지 않는다).
 """
 
@@ -28,7 +30,7 @@ import threading
 import time
 from pathlib import Path
 
-from data_tools.common import load_jsonl, require_outside_repo, utf8_stdout
+from data_tools.common import exit_error, load_jsonl, require_outside_repo, utf8_stdout
 from qlora import core
 
 DATA_ENV = "TUTIPAL_GRADING_TRAIN"
@@ -61,6 +63,56 @@ class GpuSampler(threading.Thread):
 
     def stop(self) -> None:
         self._halt.set()
+
+
+def checkpoints(out: Path) -> list[Path]:
+    """--out 의 checkpoint-<step> 폴더(step 오름차순)."""
+    found = [p for p in out.glob("checkpoint-*") if p.is_dir() and p.name.split("-", 1)[1].isdigit()]
+    return sorted(found, key=lambda p: int(p.name.split("-", 1)[1]))
+
+
+def check_out_state(out: Path, fingerprint: dict, *, resume: bool) -> list[str]:
+    """학습을 시작하기 전 --out 상태 확인(읽기만 한다). 막을 이유 목록, 없으면 빈 목록.
+
+    - --resume: run_meta.json 의 fingerprint 가 지금 데이터·베이스·설정과 같아야 하고 체크포인트가 있어야 한다.
+    - 새로 시작: 체크포인트가 이미 있으면 거부한다. 나중에 --resume 하면 Trainer 가 step 이 가장 큰
+      체크포인트를 고르므로, 남아 있던 다른 run 의 체크포인트를 새 run 의 것으로 이어 쓰게 된다.
+    """
+    found = checkpoints(out) if out.is_dir() else []
+    if not resume:
+        if found:
+            return [f"체크포인트가 이미 있다({found[-1].name} 등 {len(found)}개). 다른 --out 을 쓰거나 --resume 으로 이어서 한다"]
+        return []
+    meta_path = out / core.RUN_META
+    saved = None
+    if meta_path.is_file():
+        try:
+            saved = json.loads(meta_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return [f"{core.RUN_META} 를 읽을 수 없다(JSON 형식 아님)"]
+        if not isinstance(saved, dict):
+            return [f"{core.RUN_META} 가 JSON 객체가 아니다"]
+    problems = core.resume_problems(saved, fingerprint)
+    if not problems and not found:
+        problems.append("이어서 할 체크포인트(checkpoint-*)가 없다")
+    return problems
+
+
+def response_only_loss(hidden, labels, lm_head, num_items_in_batch=None):
+    """응답 토큰 위치에서만 lm_head 를 돌려 다음 토큰 cross entropy 를 구한다(torch 텐서).
+
+    hidden[:, t] 가 labels[:, t+1] 을 예측한다. 라벨이 IGNORE_INDEX 인 위치는 logits 를 만들지 않는다
+    (248k 어휘 x 전체 길이 logits 는 6GB 에 안 들어간다). 합을 num_items_in_batch(누적 배치 전체의 라벨 수,
+    Trainer 가 넘김) 또는 이 배치의 라벨 수로 나눈다.
+    """
+    import torch
+    h = hidden[:, :-1, :]
+    tgt = labels[:, 1:]
+    keep = tgt != core.IGNORE_INDEX
+    logits = lm_head(h[keep]).float()
+    loss = torch.nn.functional.cross_entropy(logits, tgt[keep], reduction="sum")
+    n = num_items_in_batch if num_items_in_batch is not None else keep.sum()
+    return loss / n
 
 
 def peak_rss_mb() -> float:
@@ -142,6 +194,14 @@ def main(argv: list[str] | None = None) -> None:
     print(json.dumps({"token_stats": stats, "seq_len": args.seq_len, "dropped_rows": n_trunc}, ensure_ascii=False))
     if args.stats_only:
         return
+    fingerprint = core.run_fingerprint(
+        data_sha256=data_sha, model=args.model, revision=revision, epochs=args.epochs, lr=args.lr,
+        lora_r=args.lora_r, lora_alpha=args.lora_alpha or 2 * args.lora_r, lora_dropout=args.lora_dropout,
+        seq_len=args.seq_len, batch=args.batch, grad_accum=args.grad_accum, warmup_ratio=args.warmup_ratio,
+        max_steps=args.max_steps, seed=args.seed)
+    problems = check_out_state(args.out, fingerprint, resume=args.resume)
+    if problems:  # 아무것도 쓰기 전(체크포인트·run_meta 그대로)에 멈춘다
+        exit_error("이 --out 으로 학습할 수 없다:\n  " + "\n  ".join(problems))
     args.out.mkdir(parents=True, exist_ok=True)
 
     examples = [ex for p, r in enc if (ex := core.build_example(p, r, args.seq_len)) is not None]
@@ -217,19 +277,13 @@ def main(argv: list[str] | None = None) -> None:
             labels = inputs.pop("labels")
             inner = model.get_base_model()
             out = inner.model(input_ids=inputs["input_ids"], attention_mask=inputs["attention_mask"], use_cache=False)
-            h = out.last_hidden_state[:, :-1, :]
-            tgt = labels[:, 1:]
-            keep = tgt != core.IGNORE_INDEX
-            logits = inner.lm_head(h[keep]).float()
-            loss = torch.nn.functional.cross_entropy(logits, tgt[keep], reduction="sum")
-            n = num_items_in_batch if num_items_in_batch is not None else keep.sum()
-            loss = loss / n
+            loss = response_only_loss(out.last_hidden_state, labels, inner.lm_head, num_items_in_batch)
             return (loss, None) if return_outputs else loss
 
     trainer = SliceLossTrainer(model=model, args=targs, train_dataset=examples, data_collator=collate,
                                callbacks=[JsonlLog()])
 
-    meta_path = args.out / "run_meta.json"
+    meta_path = args.out / core.RUN_META
     if meta_path.exists():  # 같은 폴더로 이어서·다시 돌릴 때 이전 기록을 남긴다
         meta_path.rename(args.out / f"run_meta.{time.strftime('%Y%m%d-%H%M%S')}.json")
     import accelerate
@@ -250,13 +304,13 @@ def main(argv: list[str] | None = None) -> None:
                      "peft": peft.__version__, "accelerate": accelerate.__version__,
                      "bitsandbytes": bitsandbytes.__version__, "datasets": datasets.__version__},
         "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,
-        "load_sec": load_sec,
+        "load_sec": load_sec, "fingerprint": fingerprint,
     }
     meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
 
     resume = None
     if args.resume:
-        ckpts = sorted(args.out.glob("checkpoint-*"), key=lambda p: int(p.name.split("-")[1]))
+        ckpts = checkpoints(args.out)
         resume = str(ckpts[-1]) if ckpts else None
         print("resume from", resume)
     torch.cuda.reset_peak_memory_stats()
@@ -265,6 +319,9 @@ def main(argv: list[str] | None = None) -> None:
     train_sec = time.time() - t_train
     trainer.save_model(str(args.out / "adapter"))
     tok.save_pretrained(str(args.out / "adapter"))
+    # adapter_config.json 의 revision 은 비어 있으므로 병합(merge_adapter)이 대조할 베이스 식별을 따로 남긴다
+    (args.out / "adapter" / core.BASE_RECORD).write_text(
+        json.dumps({"model": args.model, "revision": revision}, ensure_ascii=False, indent=2), encoding="utf-8")
     gpu.stop()
 
     hist = [h for h in trainer.state.log_history if "loss" in h]

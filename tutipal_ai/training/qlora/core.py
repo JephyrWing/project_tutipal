@@ -133,7 +133,41 @@ def parse_grade_reply(text: str) -> tuple[dict | None, bool]:
     return obj, set(obj) == set(GRADE_REPLY_KEYS) and isinstance(obj["correct"], bool)
 
 
+# ---------------------------------------------------------------- 이어서 학습(--resume) 대조
+
+RUN_META = "run_meta.json"
+
+
+def run_fingerprint(*, data_sha256: str, model: str, revision: str | None, epochs: float, lr: float,
+                    lora_r: int, lora_alpha: int, lora_dropout: float, seq_len: int, batch: int, grad_accum: int,
+                    warmup_ratio: float, max_steps: int, seed: int) -> dict[str, Any]:
+    """체크포인트를 이어 쓸 수 있는지 가르는 값. 처음 시작할 때 run_meta.json 의 fingerprint 로 남긴다.
+
+    JSON 으로 저장했다 읽어도 같게 비교되도록 숫자 타입을 맞춘다(epochs·lr 등은 float).
+    LoRA 대상 모듈도 넣어 코드가 바뀐 뒤 옛 체크포인트를 잇지 않게 한다.
+    """
+    return {"data_sha256": data_sha256, "model": model, "revision": revision,
+            "epochs": float(epochs), "lr": float(lr), "lora_r": int(lora_r), "lora_alpha": int(lora_alpha),
+            "lora_dropout": float(lora_dropout), "lora_target_modules": LORA_TARGET_MODULES,
+            "seq_len": int(seq_len), "batch": int(batch), "grad_accum": int(grad_accum),
+            "warmup_ratio": float(warmup_ratio), "max_steps": int(max_steps), "seed": int(seed)}
+
+
+def resume_problems(saved_meta: Mapping[str, Any] | None, current: Mapping[str, Any]) -> list[str]:
+    """--resume 를 막을 이유 목록(없으면 빈 목록). saved_meta 는 --out 의 run_meta.json(없으면 None)."""
+    if saved_meta is None:
+        return [f"--out 에 {RUN_META} 가 없어 체크포인트가 어떤 데이터·설정으로 만들어졌는지 확인할 수 없다"]
+    saved = saved_meta.get("fingerprint")
+    if not isinstance(saved, Mapping):
+        return [f"{RUN_META} 에 fingerprint 가 없다(이 스크립트 이전에 만든 run 은 이어서 할 수 없다)"]
+    keys = list(current) + [k for k in saved if k not in current]
+    return [f"{k}: 체크포인트 {saved.get(k)!r} / 지금 {current.get(k)!r}"
+            for k in keys if saved.get(k) != current.get(k)]
+
+
 # ---------------------------------------------------------------- 병합·변환
+
+BASE_RECORD = "base_model.json"  # 학습이 어댑터 폴더에 남기는 베이스 식별(모델 이름·리비전)
 
 
 def hf_hub_cache(env: Mapping[str, str] | None = None) -> Path:
@@ -151,6 +185,61 @@ def hf_snapshot_dir(model: str, revision: str, env: Mapping[str, str] | None = N
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise ValueError("revision 은 40자 커밋 해시여야 한다(브랜치 이름은 캐시 폴더와 맞지 않을 수 있다)")
     return hf_hub_cache(env) / ("models--" + model.replace("/", "--")) / "snapshots" / revision
+
+
+_REVISION = re.compile(r"[0-9a-f]{40}")
+
+
+def snapshot_identity(path: str | os.PathLike) -> tuple[str, str] | None:
+    """HF 캐시 스냅샷 경로(.../models--<org>--<name>/snapshots/<리비전>)면 (모델 이름, 리비전), 아니면 None."""
+    parts = Path(os.path.abspath(os.fspath(path))).parts
+    if len(parts) < 3 or parts[-2] != "snapshots" or not parts[-3].startswith("models--"):
+        return None
+    if not _REVISION.fullmatch(parts[-1]):
+        return None
+    return parts[-3][len("models--"):].replace("--", "/", 1), parts[-1]
+
+
+def expected_base(adapter_config: Mapping[str, Any],
+                  base_record: Mapping[str, Any] | None = None) -> tuple[str, str | None]:
+    """어댑터가 학습된 베이스 (모델 이름 또는 로컬 경로, 리비전 또는 None).
+
+    우선순위: 학습이 남긴 base_model.json(또는 run_meta.json)의 model·revision → adapter_config 의
+    base_model_name_or_path·revision. 학습 때 로컬 스냅샷 경로를 썼으면 그 경로에서 이름·리비전을 읽는다.
+    """
+    if base_record and base_record.get("model"):
+        name, rev = str(base_record["model"]), base_record.get("revision")
+    else:
+        name, rev = adapter_config.get("base_model_name_or_path"), adapter_config.get("revision")
+        if not name:
+            raise ValueError("adapter_config.json 에 base_model_name_or_path 가 없다")
+    ident = snapshot_identity(name) if rev is None else None
+    if ident is not None:
+        return ident
+    return str(name), (str(rev) if rev is not None else None)
+
+
+def base_problems(expected: tuple[str, str | None], base_dir: str | os.PathLike) -> list[str]:
+    """--base 가 어댑터의 베이스와 다른 이유 목록(없으면 빈 목록). 판정할 수 없으면 거부한다(fail closed).
+
+    - 기대 리비전이 None(기록 없음)이면 모델 이름만 비교한다.
+    - --base 가 HF 캐시 스냅샷 경로가 아니면 이름·리비전을 알 수 없으므로, 어댑터가 같은 로컬 경로로
+      학습된 경우에만 통과한다.
+    """
+    model, rev = expected
+    actual = snapshot_identity(base_dir)
+    if actual is None:
+        same = os.path.normcase(os.path.abspath(model)) == os.path.normcase(os.path.abspath(os.fspath(base_dir)))
+        if same and os.path.isabs(model):
+            return []
+        return [(f"--base {os.fspath(base_dir)} 에서 모델 이름·리비전을 알 수 없다. "
+                 "HF 캐시 스냅샷 폴더(.../models--<org>--<name>/snapshots/<리비전>)를 지정한다")]
+    out = []
+    if actual[0].casefold() != model.casefold():
+        out.append(f"모델: 어댑터 {model} / --base {actual[0]}")
+    if rev is not None and actual[1] != rev:
+        out.append(f"리비전: 어댑터 {rev} / --base {actual[1]}")
+    return out
 
 
 _ADAPTER_KEY = re.compile(r"base_model\.model\.model\.(layers\..+)\.lora_([AB])\.weight")

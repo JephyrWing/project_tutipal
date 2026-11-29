@@ -317,6 +317,202 @@ def test_adapter_key_to_base():
     assert core.lora_scale({"r": 16, "lora_alpha": 32}) == 2.0
 
 
+# ---------- --resume: 체크포인트와 지금 인자 대조 ----------
+
+
+def _fp(**over):
+    kw = {"data_sha256": "a" * 64, "model": core.DEFAULT_MODEL, "revision": core.DEFAULT_REVISION, "epochs": 2,
+          "lr": 2e-4, "lora_r": 16, "lora_alpha": 32, "lora_dropout": 0.05, "seq_len": 1088, "batch": 1,
+          "grad_accum": 16, "warmup_ratio": 0.05, "max_steps": -1, "seed": 42} | over
+    return core.run_fingerprint(**kw)
+
+
+def _saved(fp):
+    return json.loads(json.dumps({"task": "PT-88 grading QLoRA", "fingerprint": fp}))  # 파일에 쓴 뒤 읽은 모양
+
+
+def test_resume_fingerprint_matches_after_json_roundtrip():
+    assert core.resume_problems(_saved(_fp()), _fp()) == []
+    assert core.resume_problems(_saved(_fp(epochs=2.0)), _fp(epochs=2)) == []
+
+
+def test_resume_refuses_different_data():
+    problems = core.resume_problems(_saved(_fp()), _fp(data_sha256="b" * 64))
+    assert len(problems) == 1 and problems[0].startswith("data_sha256:")
+
+
+@pytest.mark.parametrize(("key", "value"), [("lr", 1e-4), ("lora_r", 8), ("lora_alpha", 16), ("seq_len", 1152),
+                                            ("grad_accum", 8), ("seed", 7), ("epochs", 3), ("revision", "c" * 40)])
+def test_resume_refuses_different_setting(key, value):
+    problems = core.resume_problems(_saved(_fp()), _fp(**{key: value}))
+    assert [p.split(":")[0] for p in problems] == [key]
+
+
+def test_resume_refuses_missing_meta_or_fingerprint():
+    assert "run_meta.json" in core.resume_problems(None, _fp())[0]
+    assert "fingerprint" in core.resume_problems({"task": "old run"}, _fp())[0]
+    saved = _saved(_fp())
+    saved["fingerprint"]["extra"] = 1  # 저장 쪽에만 있는 키도 차이로 본다
+    assert core.resume_problems(saved, _fp()) == ["extra: 체크포인트 1 / 지금 None"]
+
+
+def _run_dir(tmp_path, fp=None, ckpts=("checkpoint-46", "checkpoint-92")):
+    out = tmp_path / "run"
+    out.mkdir()
+    for name in ckpts:
+        (out / name).mkdir()
+        (out / name / "adapter_model.safetensors").write_bytes(b"ckpt")
+    if fp is not None:
+        (out / core.RUN_META).write_text(json.dumps({"fingerprint": fp}), encoding="utf-8")
+    return out
+
+
+def _snapshot(path):
+    return sorted((str(p.relative_to(path)), p.read_bytes() if p.is_file() else None) for p in path.rglob("*"))
+
+
+def test_check_out_state_resume_ok_and_mismatch_leaves_files(tmp_path):
+    out = _run_dir(tmp_path, _fp())
+    assert qlora_train.check_out_state(out, _fp(), resume=True) == []
+    assert [p.name for p in qlora_train.checkpoints(out)] == ["checkpoint-46", "checkpoint-92"]
+    before = _snapshot(out)
+    problems = qlora_train.check_out_state(out, _fp(data_sha256="b" * 64, lr=1e-4), resume=True)
+    assert [p.split(":")[0] for p in problems] == ["data_sha256", "lr"]
+    assert _snapshot(out) == before
+
+
+def test_check_out_state_resume_needs_meta_and_checkpoint(tmp_path):
+    assert "run_meta.json" in qlora_train.check_out_state(_run_dir(tmp_path), _fp(), resume=True)[0]
+    out = tmp_path / "run"
+    (out / core.RUN_META).write_text("{not json", encoding="utf-8")
+    assert "JSON" in qlora_train.check_out_state(out, _fp(), resume=True)[0]
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    (empty / core.RUN_META).write_text(json.dumps({"fingerprint": _fp()}), encoding="utf-8")
+    assert "체크포인트" in qlora_train.check_out_state(empty, _fp(), resume=True)[0]
+
+
+def test_check_out_state_fresh_start_refuses_leftover_checkpoints(tmp_path):
+    assert qlora_train.check_out_state(tmp_path / "new", _fp(), resume=False) == []
+    out = _run_dir(tmp_path, _fp())
+    assert "checkpoint-92" in qlora_train.check_out_state(out, _fp(), resume=False)[0]
+
+
+# ---------- 병합: 어댑터의 베이스와 --base 대조 ----------
+
+REV_A, REV_B = "a" * 40, "b" * 40
+
+
+def _snap(root, model=core.DEFAULT_MODEL, rev=REV_A):
+    return Path(root) / "hub" / ("models--" + model.replace("/", "--")) / "snapshots" / rev
+
+
+def test_snapshot_identity(tmp_path):
+    assert core.snapshot_identity(_snap(tmp_path)) == (core.DEFAULT_MODEL, REV_A)
+    assert core.snapshot_identity(str(_snap(tmp_path)) + "/") == (core.DEFAULT_MODEL, REV_A)
+    assert core.snapshot_identity(tmp_path / "merged") is None
+    assert core.snapshot_identity(_snap(tmp_path, rev="main")) is None
+
+
+def test_expected_base_prefers_training_record():
+    cfg = {"base_model_name_or_path": core.DEFAULT_MODEL, "revision": None}
+    assert core.expected_base(cfg, {"model": core.DEFAULT_MODEL, "revision": REV_A}) == (core.DEFAULT_MODEL, REV_A)
+    assert core.expected_base(cfg) == (core.DEFAULT_MODEL, None)
+    with pytest.raises(ValueError):
+        core.expected_base({})
+
+
+def test_expected_base_reads_local_snapshot_used_in_training(tmp_path):
+    cfg = {"base_model_name_or_path": str(_snap(tmp_path, rev=REV_B)), "revision": None}
+    assert core.expected_base(cfg) == (core.DEFAULT_MODEL, REV_B)
+
+
+def test_base_problems(tmp_path):
+    assert core.base_problems((core.DEFAULT_MODEL, REV_A), _snap(tmp_path)) == []
+    assert core.base_problems((core.DEFAULT_MODEL.lower(), None), _snap(tmp_path)) == []  # 리비전 기록 없음: 이름만
+    assert [p.split(":")[0] for p in core.base_problems((core.DEFAULT_MODEL, REV_B), _snap(tmp_path))] == ["리비전"]
+    assert [p.split(":")[0] for p in core.base_problems(("Qwen/Qwen3.5-9B", REV_A), _snap(tmp_path))] == ["모델"]
+    assert "알 수 없다" in core.base_problems((core.DEFAULT_MODEL, REV_A), tmp_path / "copied")[0]
+    local = tmp_path / "my-base"
+    assert core.base_problems((str(local), None), local) == []
+
+
+def _adapter(tmp_path, record=None, run_meta=None, cfg_base=core.DEFAULT_MODEL):
+    adapter = tmp_path / "run" / "adapter"
+    adapter.mkdir(parents=True)
+    (adapter / "adapter_config.json").write_text(
+        json.dumps({"base_model_name_or_path": cfg_base, "revision": None, "r": 16, "lora_alpha": 32}),
+        encoding="utf-8")
+    if record is not None:
+        (adapter / core.BASE_RECORD).write_text(json.dumps(record), encoding="utf-8")
+    if run_meta is not None:
+        (adapter.parent / core.RUN_META).write_text(json.dumps(run_meta), encoding="utf-8")
+    return adapter
+
+
+def test_load_base_record_order(tmp_path):
+    rec = {"model": core.DEFAULT_MODEL, "revision": REV_A}
+    a = _adapter(tmp_path / "1", record=rec, run_meta={"model": "other/model", "revision": REV_B})
+    assert merge_adapter.load_base_record(a) == rec
+    b = _adapter(tmp_path / "2", run_meta={"model": core.DEFAULT_MODEL, "revision": REV_B, "seed": 42})
+    assert merge_adapter.load_base_record(b) == {"model": core.DEFAULT_MODEL, "revision": REV_B}
+    assert merge_adapter.load_base_record(_adapter(tmp_path / "3")) is None
+    bad = _adapter(tmp_path / "4", record={"revision": REV_A})
+    with pytest.raises(ValueError):
+        merge_adapter.load_base_record(bad)
+
+
+def test_merge_refuses_base_mismatch_before_writing(tmp_path, capsys):
+    adapter = _adapter(tmp_path, record={"model": core.DEFAULT_MODEL, "revision": REV_A})
+    base = _snap(tmp_path, rev=REV_B)
+    base.mkdir(parents=True)
+    (base / "model.safetensors.index.json").write_text('{"weight_map": {}}', encoding="utf-8")
+    out = tmp_path / "merged"
+    with pytest.raises(SystemExit) as exc:
+        merge_adapter.main(["--adapter", str(adapter), "--out", str(out), "--base", str(base)])
+    assert exc.value.code == 2
+    assert "리비전" in capsys.readouterr().err
+    assert not out.exists()
+
+
+def test_merge_refuses_unidentifiable_base(tmp_path):
+    adapter = _adapter(tmp_path, record={"model": core.DEFAULT_MODEL, "revision": REV_A})
+    base = tmp_path / "copied-base"
+    base.mkdir()
+    with pytest.raises(SystemExit) as exc:
+        merge_adapter.main(["--adapter", str(adapter), "--out", str(tmp_path / "merged"), "--base", str(base)])
+    assert exc.value.code == 2
+    assert not (tmp_path / "merged").exists()
+
+
+# ---------- 응답 부분만 loss (torch 가 있을 때만) ----------
+
+
+def test_response_only_loss_counts_only_response_tokens():
+    torch = pytest.importorskip("torch")
+    torch.manual_seed(0)
+    vocab, dim = 11, 4
+    head = torch.nn.Linear(dim, vocab, bias=False)
+    hidden = torch.randn(2, 5, dim)
+    labels = torch.tensor([[-100, -100, 3, 4, -100], [-100, -100, -100, 7, 8]])
+    loss = qlora_train.response_only_loss(hidden, labels, head)
+    full = head(hidden[:, :-1, :]).reshape(-1, vocab)
+    want = torch.nn.functional.cross_entropy(full, labels[:, 1:].reshape(-1), ignore_index=-100)
+    assert torch.allclose(loss, want)
+    # 다음 라벨이 -100 인 위치(프롬프트·패딩)의 hidden 을 바꿔도 loss 는 같다
+    changed = hidden.clone()
+    changed[0, 0] += 100.0   # 다음 라벨 labels[0,1] = -100
+    changed[1, 1] -= 50.0    # 다음 라벨 labels[1,2] = -100
+    changed[:, -1] += 9.0    # 마지막 위치는 예측할 다음 토큰이 없다
+    assert torch.allclose(qlora_train.response_only_loss(changed, labels, head), loss)
+    # 응답 위치를 바꾸면 달라진다
+    moved = hidden.clone()
+    moved[0, 1] += 1.0       # labels[0,2] = 3 을 예측하는 위치
+    assert not torch.allclose(qlora_train.response_only_loss(moved, labels, head), loss)
+    # 누적 배치 라벨 수를 받으면 그 수로 나눈다(합 / n)
+    assert torch.allclose(qlora_train.response_only_loss(hidden, labels, head, 8), want * 4 / 8)
+
+
 def test_lora_targets_cover_attention_deltanet_and_mlp():
     pat = re.compile(core.LORA_TARGET_MODULES)
     for name in ("model.layers.3.self_attn.q_proj", "model.layers.0.linear_attn.in_proj_qkv",
