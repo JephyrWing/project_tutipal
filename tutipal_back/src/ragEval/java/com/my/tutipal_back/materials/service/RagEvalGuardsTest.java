@@ -411,6 +411,23 @@ class RagEvalGuardsTest {
     }
 
     @Test
+    void sealedHybridRejectsACustomLabelSoTheChunkerCannotGetASecondMarker() {
+        Map<String, String> custom = RagEvalMain.options(new String[] {"search", "--split", "sealed", "--set", "v3",
+                "--mode", RagEvalHybrid.MODE, "--label", "hybrid-rrf-again"});
+        Map<String, String> plain = RagEvalMain.options(new String[] {"search", "--split", "sealed", "--set", "v3",
+                "--mode", RagEvalHybrid.MODE});
+
+        assertThatThrownBy(() -> RagEvalSearch.label(custom, RagEvalHybrid.MODE, RagEvalMain.SealedSet.V3))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("--label");
+        assertThat(RagEvalSearch.label(plain, RagEvalHybrid.MODE, RagEvalMain.SealedSet.V3)).isEqualTo("hybrid-rrf");
+        // dev hybrid and the other modes keep accepting --label as before
+        assertThat(RagEvalSearch.label(custom, RagEvalHybrid.MODE, null)).isEqualTo("hybrid-rrf-again");
+        assertThat(RagEvalSearch.label(Map.of("label", "rerank-a-len256"), "rerank", RagEvalMain.SealedSet.V3))
+                .isEqualTo("rerank-a-len256");
+    }
+
+    @Test
     void hybridRowFailureWithoutResultAllowsOneRetryLikeAnyOtherSealedRow() throws IOException {
         String hybridRow = "sealed-v3_section-v1_hybrid-rrf";
         SealedRunGuard.begin(dir, hybridRow);

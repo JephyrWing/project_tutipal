@@ -65,6 +65,18 @@ final class RagEvalSearch {
         }
     }
 
+    /**
+     * Row label (part of the run-once marker name). A sealed hybrid row is always labelled "hybrid-rrf": a free
+     * --label would give the same chunker and method a second marker and bypass the once-per-chunker rule (14절).
+     */
+    static String label(Map<String, String> args, String mode, RagEvalMain.SealedSet sealedSet) {
+        String label = args.getOrDefault("label", mode);
+        if (RagEvalHybrid.MODE.equals(mode) && sealedSet != null && !RagEvalHybrid.MODE.equals(label)) {
+            throw new IllegalArgumentException("sealed hybrid-rrf rows take no custom --label (got " + label + ")");
+        }
+        return label;
+    }
+
     /** Records the latency and outcome of each rerank call. */
     static final class TimedRerankClient extends RerankClient {
         Double lastMs;
@@ -106,7 +118,7 @@ final class RagEvalSearch {
         boolean rerank = "rerank".equals(mode);
         boolean hybrid = RagEvalHybrid.MODE.equals(mode);
         int candidates = Integer.parseInt(args.getOrDefault("candidates", "20"));
-        String label = args.getOrDefault("label", mode);
+        String label = label(args, mode, RagEvalMain.SealedSet.ofSplit(split));
         Duration timeout = RagEvalMain.duration(args.getOrDefault("timeout", "10s"));
         Path resultDir = RagEvalMain.OUT.resolve("results");
         Files.createDirectories(resultDir);
