@@ -414,10 +414,42 @@ def test_snapshot_identity(tmp_path):
     assert core.snapshot_identity(_snap(tmp_path, rev="main")) is None
 
 
-def test_expected_base_prefers_training_record():
-    cfg = {"base_model_name_or_path": core.DEFAULT_MODEL, "revision": None}
-    assert core.expected_base(cfg, {"model": core.DEFAULT_MODEL, "revision": REV_A}) == (core.DEFAULT_MODEL, REV_A)
-    assert core.expected_base(cfg) == (core.DEFAULT_MODEL, None)
+CFG = {"base_model_name_or_path": core.DEFAULT_MODEL, "revision": None}
+BASE_JSON = ("base_model.json", {"model": core.DEFAULT_MODEL, "revision": REV_A})
+RUN_META_REC = ("run_meta.json", {"model": core.DEFAULT_MODEL, "revision": REV_A})
+
+
+def test_expected_base_all_three_records_agree():
+    assert core.expected_base(CFG, BASE_JSON, RUN_META_REC) == (core.DEFAULT_MODEL, REV_A)
+    assert core.expected_base(CFG) == (core.DEFAULT_MODEL, None)
+
+
+def test_expected_base_refuses_base_model_json_that_disagrees():
+    other_name = ("base_model.json", {"model": "Qwen/Qwen3.5-9B", "revision": REV_A})
+    with pytest.raises(ValueError, match="이름.*base_model.json=Qwen/Qwen3.5-9B"):
+        core.expected_base(CFG, other_name, RUN_META_REC)
+    other_rev = ("base_model.json", {"model": core.DEFAULT_MODEL, "revision": REV_B})
+    with pytest.raises(ValueError, match="리비전"):
+        core.expected_base(CFG, other_rev, RUN_META_REC)
+
+
+def test_expected_base_refuses_adapter_config_that_disagrees(tmp_path):
+    with pytest.raises(ValueError, match="adapter_config.json=Qwen/Other"):
+        core.expected_base({"base_model_name_or_path": "Qwen/Other"}, BASE_JSON, RUN_META_REC)
+    cfg_rev = {"base_model_name_or_path": core.DEFAULT_MODEL, "revision": REV_B}
+    with pytest.raises(ValueError, match="리비전"):
+        core.expected_base(cfg_rev, BASE_JSON)
+    cfg_snap = {"base_model_name_or_path": str(_snap(tmp_path, rev=REV_B)), "revision": None}
+    with pytest.raises(ValueError, match="리비전"):
+        core.expected_base(cfg_snap, BASE_JSON)
+
+
+def test_expected_base_ignores_missing_fields():
+    no_rev = ("run_meta.json", {"model": core.DEFAULT_MODEL.lower(), "revision": None})
+    assert core.expected_base(CFG, no_rev) == (core.DEFAULT_MODEL, None)  # 리비전 기록 없음, 이름은 대소문자 무시
+    assert core.expected_base(CFG, no_rev, BASE_JSON) == (core.DEFAULT_MODEL, REV_A)  # 일부만 리비전 있음
+    no_name = ("base_model.json", {"model": None, "revision": REV_A})
+    assert core.expected_base(CFG, no_name) == (core.DEFAULT_MODEL, REV_A)
     with pytest.raises(ValueError):
         core.expected_base({})
 
@@ -450,16 +482,32 @@ def _adapter(tmp_path, record=None, run_meta=None, cfg_base=core.DEFAULT_MODEL):
     return adapter
 
 
-def test_load_base_record_order(tmp_path):
+def test_load_base_records_collects_all(tmp_path):
     rec = {"model": core.DEFAULT_MODEL, "revision": REV_A}
-    a = _adapter(tmp_path / "1", record=rec, run_meta={"model": "other/model", "revision": REV_B})
-    assert merge_adapter.load_base_record(a) == rec
-    b = _adapter(tmp_path / "2", run_meta={"model": core.DEFAULT_MODEL, "revision": REV_B, "seed": 42})
-    assert merge_adapter.load_base_record(b) == {"model": core.DEFAULT_MODEL, "revision": REV_B}
-    assert merge_adapter.load_base_record(_adapter(tmp_path / "3")) is None
-    bad = _adapter(tmp_path / "4", record={"revision": REV_A})
+    a = _adapter(tmp_path / "1", record=rec, run_meta={"model": "other/model", "revision": REV_B, "seed": 42})
+    assert merge_adapter.load_base_records(a) == [
+        ("base_model.json", rec), ("run_meta.json", {"model": "other/model", "revision": REV_B})]
+    b = _adapter(tmp_path / "2", run_meta={"model": core.DEFAULT_MODEL, "revision": REV_B})
+    assert merge_adapter.load_base_records(b) == [("run_meta.json", {"model": core.DEFAULT_MODEL, "revision": REV_B})]
+    assert merge_adapter.load_base_records(_adapter(tmp_path / "3")) == []
+    bad = _adapter(tmp_path / "4")
+    (bad / core.BASE_RECORD).write_text("[1]", encoding="utf-8")
     with pytest.raises(ValueError):
-        merge_adapter.load_base_record(bad)
+        merge_adapter.load_base_records(bad)
+
+
+def test_merge_refuses_contradicting_records_before_writing(tmp_path, capsys):
+    adapter = _adapter(tmp_path, record={"model": core.DEFAULT_MODEL, "revision": REV_A},
+                       run_meta={"model": core.DEFAULT_MODEL, "revision": REV_B})
+    base = _snap(tmp_path, rev=REV_A)
+    base.mkdir(parents=True)
+    (base / "model.safetensors.index.json").write_text('{"weight_map": {}}', encoding="utf-8")
+    out = tmp_path / "merged"
+    with pytest.raises(SystemExit) as exc:
+        merge_adapter.main(["--adapter", str(adapter), "--out", str(out), "--base", str(base)])
+    assert exc.value.code == 2
+    assert "모순" in capsys.readouterr().err
+    assert not out.exists()
 
 
 def test_merge_refuses_base_mismatch_before_writing(tmp_path, capsys):

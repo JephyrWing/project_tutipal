@@ -200,23 +200,38 @@ def snapshot_identity(path: str | os.PathLike) -> tuple[str, str] | None:
     return parts[-3][len("models--"):].replace("--", "/", 1), parts[-1]
 
 
+def _base_entry(source: str, name: Any, rev: Any) -> tuple[str, str | None, str | None]:
+    """(출처, 모델 이름 또는 None, 리비전 또는 None). 로컬 스냅샷 경로면 경로에서 이름·리비전을 읽는다."""
+    name = str(name) if name else None
+    rev = str(rev) if rev else None
+    ident = snapshot_identity(name) if name else None
+    if ident is not None:
+        if rev is not None and rev != ident[1]:
+            raise ValueError(f"{source}: 경로의 리비전 {ident[1]} 와 revision {rev} 가 다르다")
+        return source, ident[0], ident[1]
+    return source, name, rev
+
+
 def expected_base(adapter_config: Mapping[str, Any],
-                  base_record: Mapping[str, Any] | None = None) -> tuple[str, str | None]:
+                  *records: tuple[str, Mapping[str, Any]]) -> tuple[str, str | None]:
     """어댑터가 학습된 베이스 (모델 이름 또는 로컬 경로, 리비전 또는 None).
 
-    우선순위: 학습이 남긴 base_model.json(또는 run_meta.json)의 model·revision → adapter_config 의
-    base_model_name_or_path·revision. 학습 때 로컬 스냅샷 경로를 썼으면 그 경로에서 이름·리비전을 읽는다.
+    adapter_config 의 base_model_name_or_path·revision 과, 학습이 남긴 기록들((출처, {"model", "revision"}) —
+    base_model.json, run_meta.json)을 모두 모아 서로 맞는지 본다. 이름이나 리비전이 하나라도 다르면
+    ValueError(어느 기록이 다른지 포함). 기록이 없는 칸(None)은 비교에서 뺀다. 이름은 대소문자를 무시한다.
     """
-    if base_record and base_record.get("model"):
-        name, rev = str(base_record["model"]), base_record.get("revision")
-    else:
-        name, rev = adapter_config.get("base_model_name_or_path"), adapter_config.get("revision")
-        if not name:
-            raise ValueError("adapter_config.json 에 base_model_name_or_path 가 없다")
-    ident = snapshot_identity(name) if rev is None else None
-    if ident is not None:
-        return ident
-    return str(name), (str(rev) if rev is not None else None)
+    entries = [_base_entry("adapter_config.json", adapter_config.get("base_model_name_or_path"),
+                           adapter_config.get("revision"))]
+    entries += [_base_entry(src, rec.get("model"), rec.get("revision")) for src, rec in records]
+    names = [(src, n) for src, n, _ in entries if n is not None]
+    revs = [(src, r) for src, _, r in entries if r is not None]
+    if not names:
+        raise ValueError("어댑터 기록 어디에도 베이스 모델 이름이 없다")
+    if len({n.casefold() for _, n in names}) > 1:
+        raise ValueError("베이스 모델 이름이 기록마다 다르다: " + ", ".join(f"{s}={n}" for s, n in names))
+    if len({r for _, r in revs}) > 1:
+        raise ValueError("베이스 리비전이 기록마다 다르다: " + ", ".join(f"{s}={r}" for s, r in revs))
+    return names[0][1], (revs[0][1] if revs else None)
 
 
 def base_problems(expected: tuple[str, str | None], base_dir: str | os.PathLike) -> list[str]:

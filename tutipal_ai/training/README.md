@@ -248,14 +248,28 @@ docker build -t tutipal-eval-sandbox:1 -f eval/sandbox.Dockerfile eval
 학습 venv는 평가 도구 venv와 따로, **저장소 밖**에 만든다(torch CUDA 빌드만 약 3GB).
 
 ```powershell
+cd tutipal_ai\training                            # 이 절의 명령은 모두 여기서 실행한다
 $T = "$env:USERPROFILE\tutipal_train"            # 학습 작업 폴더(저장소 밖). run·llama.cpp도 여기에 둔다
+New-Item -ItemType Directory -Force $T\runs, $T\ext | Out-Null
 py -3.12 -m venv $T\.venv
 & $T\.venv\Scripts\python.exe -m pip install -r requirements-train.txt
 & $T\.venv\Scripts\python.exe -c "import torch; print(torch.cuda.is_available())"   # True 여야 한다
+
+# 베이스 모델(Qwen/Qwen3.5-4B, 고정 리비전, Apache-2.0, 약 9GB)을 HF 캐시에 받는다. 학습·병합 모두 이 스냅샷을 쓴다
+& $T\.venv\Scripts\python.exe -c "from huggingface_hub import snapshot_download as d; print(d('Qwen/Qwen3.5-4B', revision='851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a'))"
+
+# llama.cpp b12752: 변환 스크립트(소스)와 llama-quantize(Windows CPU 바이너리)
+Invoke-WebRequest https://github.com/ggml-org/llama.cpp/archive/refs/tags/b12752.tar.gz -OutFile $T\ext\llama.cpp-b12752.tar.gz
+tar -xzf $T\ext\llama.cpp-b12752.tar.gz -C $T\ext                 # → $T\ext\llama.cpp-b12752\
+Rename-Item $T\ext\llama.cpp-b12752 llama.cpp-src
+Invoke-WebRequest https://github.com/ggml-org/llama.cpp/releases/download/b12752/llama-b12752-bin-win-cpu-x64.zip -OutFile $T\ext\llama-b12752-bin-win-cpu-x64.zip
+Expand-Archive $T\ext\llama-b12752-bin-win-cpu-x64.zip -DestinationPath $T\ext\llama-bin  # zip 안이 평평하다(llama-quantize.exe 등)
 ```
 
-- 처음 학습할 때 베이스 모델(`Qwen/Qwen3.5-4B`, 고정 리비전 `851bf6e8…`, Apache-2.0)을 Hugging Face 캐시에 받는다. 그 뒤에는 `$env:HF_HUB_OFFLINE = "1"`을 켜서 같은 리비전만 쓴다.
-- 아래 명령은 모두 `tutipal_ai\training`에서 실행한다(`python -m qlora.…`). `python -I`로는 현재 폴더가 import 경로에 안 들어가므로 `-I`를 붙이지 않는다.
+- 베이스를 받은 뒤에는 `$env:HF_HUB_OFFLINE = "1"`을 켜서 같은 리비전만 쓴다(학습 절 첫 줄).
+- `python -m qlora.…`는 현재 폴더(`tutipal_ai\training`)를 import 경로로 쓴다. `python -I`로는 현재 폴더가 import 경로에 안 들어가므로 `-I`를 붙이지 않는다.
+- 학습 전 확인·Modelfile·평가의 `.\.venv\Scripts\python.exe`는 [준비](#준비)에서 만든 평가 도구 venv다(표준 라이브러리만 쓰는 명령). 학습·병합·변환은 `$T\.venv`(학습 venv)로 돌린다.
+- `convert_hf_to_gguf.py`는 같은 폴더의 `gguf-py`를 import 경로에 넣으므로 `gguf` 패키지를 따로 설치하지 않는다.
 - 2026-11-29 환경: Windows 11, RTX 3060 Laptop 6GB, Python 3.12.7, torch 2.9.1+cu126, transformers 5.24.1, peft 0.22.0, accelerate 1.16.0, bitsandbytes 0.50.2.
 
 ### 학습 전 확인 (권장, 스크립트가 강제하지 않음)
@@ -290,12 +304,14 @@ $RUN = "$T\runs\v4lt129_e2_seed42"
 
 ### 병합 → GGUF → Ollama 등록
 
-Ollama는 이 모델의 LoRA 어댑터를 직접 못 읽으므로 병합한 뒤 llama.cpp로 GGUF를 만든다. llama.cpp는 **b12752**를 썼다(소스 tarball의 `convert_hf_to_gguf.py`·`gguf-py`, Windows CPU 바이너리 zip의 `llama-quantize.exe`). `$T\ext\` 아래에 받아 둔다.
+Ollama는 이 모델의 LoRA 어댑터를 직접 못 읽으므로 병합한 뒤 llama.cpp로 GGUF를 만든다. llama.cpp는 **b12752**를 썼다(소스 tarball의 `convert_hf_to_gguf.py`·`gguf-py`, Windows CPU 바이너리 zip의 `llama-quantize.exe`. 받는 명령은 [환경 만들기](#환경-만들기)). 학습이 끝난 뒤, 학습과 따로 돌린다.
 
 ```powershell
 # 1) 병합(bf16, 베이스는 HF 캐시 스냅샷. 캐시 위치가 다르면 HF_HUB_CACHE, 또는 --base / TUTIPAL_QLORA_BASE 로 스냅샷 폴더)
+#    --out 폴더는 merge_adapter 가 만든다
 & $T\.venv\Scripts\python.exe -m qlora.merge_adapter --adapter $RUN\adapter --out $RUN\merged
-# 2) bf16 GGUF
+# 2) bf16 GGUF. convert_hf_to_gguf.py 는 출력 폴더를 만들지 않으므로 먼저 만든다
+New-Item -ItemType Directory -Force $RUN\gguf | Out-Null
 & $T\.venv\Scripts\python.exe $T\ext\llama.cpp-src\convert_hf_to_gguf.py $RUN\merged --outtype bf16 --outfile $RUN\gguf\v4lt129-bf16.gguf
 # 3) Q4_K_M 양자화(약 2.8GB)
 & $T\ext\llama-bin\llama-quantize.exe $RUN\gguf\v4lt129-bf16.gguf $RUN\gguf\v4lt129-Q4_K_M.gguf Q4_K_M
@@ -304,7 +320,8 @@ Ollama는 이 모델의 LoRA 어댑터를 직접 못 읽으므로 병합한 뒤 
 ollama create tutipal-grader-v4lt129 -f $RUN\gguf\Modelfile
 ```
 
-- 병합은 어댑터를 학습한 베이스(`adapter\base_model.json` → `<run>\run_meta.json` → `adapter_config.json` 순서로 읽음)와 `--base`의 모델 이름·리비전을 먼저 대조하고, 다르면 출력 폴더를 만들기 전에 종료 코드 2로 끝난다. `--base`는 HF 캐시 스냅샷 폴더(`...\models--<org>--<name>\snapshots\<리비전>`) 모양이어야 이름·리비전을 확인할 수 있다(다른 곳에 복사한 폴더는 거부). 리비전 기록이 없는 어댑터는 모델 이름만 확인하고 경고를 낸다.
+- Git Bash라면 폴더 만들기는 `mkdir -p "$RUN/gguf"`다. `ollama create`는 Ollama가 실행 중이어야 한다.
+- 병합은 어댑터의 베이스 기록(`adapter\base_model.json`, `<run>\run_meta.json`, `adapter_config.json`의 `base_model_name_or_path`·`revision`)을 모두 모아 서로 맞는지 보고(기록이 없는 칸은 빼고 비교), 맞으면 `--base`의 모델 이름·리비전과 대조한다. 기록끼리 모순이거나 `--base`와 다르면 출력 폴더를 만들기 전에 종료 코드 2로 끝난다. `--base`는 HF 캐시 스냅샷 폴더(`...\models--<org>--<name>\snapshots\<리비전>`) 모양이어야 이름·리비전을 확인할 수 있다(다른 곳에 복사한 폴더는 거부). 리비전 기록이 없는 어댑터는 모델 이름만 확인하고 경고를 낸다.
 - 병합 결과는 nf4로 학습한 "4bit 베이스 + 어댑터"와 비트 단위로 같지 않고, 배포는 Q4_K_M이다. 그래서 **정확도는 반드시 Ollama에 올린 GGUF로** `run_eval`로 잰다.
 - 등록이 끝나면 `$RUN\merged`와 `*-bf16.gguf`는 지워도 된다(어댑터와 Q4 GGUF만 보관).
 
