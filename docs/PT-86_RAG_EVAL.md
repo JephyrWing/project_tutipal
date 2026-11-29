@@ -591,7 +591,7 @@ sealed hybrid3 행을 하나도 돌리기 전에 이 절, 하네스 코드, 그�
 
 - 사전 등록 커밋: `da419a6cb645c4ed72a8d63ef9fa215a9edf8f9b`(18절 + 하네스 + `graph-cache.sha256`, 2026-11-29 23:07:28 KST, 측정 전 push). 해시: `sealed-v3.sha256` = 실제 질의 파일(`5784db49…6f9d73`, 네 행 모두 일치), 그래프 캐시 = 고정값(두 청커, 하네스 사전 점검 통과).
 - 실행 시각: 23:07:52(char800-v1 hybrid3), 23:08:07(section-v1 hybrid3), 23:10:48(char800-v1 hybrid3+a), 23:12:31(section-v1 hybrid3+a) KST. 시작 전 여유 메모리 5.8GB, `ollama ps` 비어 있음(그래프 추출 뒤 `qwen3.5:4b` 내림), GPU 사용 없음. FastAPI는 꺼짐 상태로 띄워 작업 집합 기준값을 잰 뒤 내리고, 재순위화를 켜서 다시 띄워 두 행을 돌렸다(동시 실행 없음). 모델 a 파일 sha256 `6c251376…2d4b`, tokenizer `62c24cdc…5626` 확인.
-- **점검(18절 4항)**: 네 행 모두 빈 목록을 돌려준 질의 집합이 같은 청커 v3 코사인 행과 같았다.
+- **점검(18절 4항)**: 네 행 모두 빈 목록을 돌려준 질의 집합이 같은 청커 v3 코사인 행과 같았다. 질의별 원자료(`build/rag-eval/results/*.jsonl`)는 1절대로 커밋하지 않으므로, 빈 목록 질의 id·코사인 대비 순위가 오르고 내린 질의 id·미적중 id와 원자료 파일 sha256을 요약 JSON `sealed_v3_hybrid3.per_query_evidence`에 남겼다(15절 hybrid-rrf 행은 `sealed_v3_hybrid.per_query_evidence`).
 - 그래프 개체가 하나 이상 일치한 질의: 두 청커 모두 90개 중 83개.
 
 | 청커 | 방식 | Hit@3 | MRR@3 | MRR@N | 출처 정합성 | 답 없음 | 누출 | search p50/p95 ms | 재순위화 p50/p95 ms | >2s | 0.5 미만 조각(상위 3) |

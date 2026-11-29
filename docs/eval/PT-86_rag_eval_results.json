@@ -1055,6 +1055,77 @@
       "decision_needed": null
     },
     "subset_new60_signs": "char800-v1: MRR + (same), Hit -1 (main 0), source - (same); section-v1: MRR +, Hit +, source - (all same as main)",
+    "per_query_evidence": {
+      "sealed-v3_char800-v1_cosine": {
+        "raw_sha256": "2a805e475ca7a63fc94c9c09eba0de22e0dcafb69514b83d061a58d4cc62f92f",
+        "empty_ids": [
+          "sealed-02",
+          "sealed-07",
+          "sealed-55",
+          "sealed-60"
+        ]
+      },
+      "sealed-v3_char800-v1_hybrid-rrf": {
+        "raw_sha256": "a61dd0b976198303fb51b5ab8e5f8f8730899d43a336fb0d5b68dab69736d2a9",
+        "empty_ids": [
+          "sealed-02",
+          "sealed-07",
+          "sealed-55",
+          "sealed-60"
+        ],
+        "rr3_up_vs_cosine": [
+          "sealed-04",
+          "sealed-09",
+          "sealed-18",
+          "sealed-33",
+          "sealed-42",
+          "sealed-69",
+          "sealed-75"
+        ],
+        "rr3_down_vs_cosine": [
+          "sealed-10",
+          "sealed-25",
+          "sealed-46",
+          "sealed-50"
+        ],
+        "missed_ids": [
+          "sealed-02",
+          "sealed-05",
+          "sealed-07",
+          "sealed-46",
+          "sealed-50"
+        ]
+      },
+      "sealed-v3_section-v1_cosine": {
+        "raw_sha256": "b8367ec0d40bde0b7138d64bd197a3f687b8ad9d3d4db461044f6a8cdc9fb1c1",
+        "empty_ids": [
+          "sealed-19",
+          "sealed-55"
+        ]
+      },
+      "sealed-v3_section-v1_hybrid-rrf": {
+        "raw_sha256": "ccd97d5de9d79106f735b00151697c0bc080f833b6a203f394289302c6175797",
+        "empty_ids": [
+          "sealed-19",
+          "sealed-55"
+        ],
+        "rr3_up_vs_cosine": [
+          "sealed-03",
+          "sealed-05",
+          "sealed-09",
+          "sealed-33",
+          "sealed-35",
+          "sealed-36",
+          "sealed-49"
+        ],
+        "rr3_down_vs_cosine": [
+          "sealed-46"
+        ],
+        "missed_ids": [
+          "sealed-19"
+        ]
+      }
+    },
     "rows": [
       {
         "row": "sealed-v3_char800-v1_hybrid-rrf",
@@ -1248,6 +1319,180 @@
       "decision_needed": null
     },
     "subset_new60_signs": "same sign as the main comparison except char800 hybrid3 Hit (main 0, new60 -1) and section hybrid3+a Hit (main -1, new60 0)",
+    "per_query_evidence": {
+      "sealed-v3_char800-v1_cosine": {
+        "raw_sha256": "2a805e475ca7a63fc94c9c09eba0de22e0dcafb69514b83d061a58d4cc62f92f",
+        "empty_ids": [
+          "sealed-02",
+          "sealed-07",
+          "sealed-55",
+          "sealed-60"
+        ]
+      },
+      "sealed-v3_char800-v1_hybrid3-rrf": {
+        "raw_sha256": "5ba868103de4521855a5c9c38cfd60b35648b6ca7eb2bf57f921cbf4271ba5e0",
+        "empty_ids": [
+          "sealed-02",
+          "sealed-07",
+          "sealed-55",
+          "sealed-60"
+        ],
+        "rr3_up_vs_cosine": [
+          "sealed-04",
+          "sealed-05",
+          "sealed-09",
+          "sealed-27",
+          "sealed-37",
+          "sealed-53",
+          "sealed-65",
+          "sealed-67",
+          "sealed-69",
+          "sealed-75"
+        ],
+        "rr3_down_vs_cosine": [
+          "sealed-01",
+          "sealed-08",
+          "sealed-10",
+          "sealed-11",
+          "sealed-17",
+          "sealed-18",
+          "sealed-33",
+          "sealed-34",
+          "sealed-46",
+          "sealed-49",
+          "sealed-63",
+          "sealed-73",
+          "sealed-80"
+        ],
+        "missed_ids": [
+          "sealed-02",
+          "sealed-07",
+          "sealed-18",
+          "sealed-42",
+          "sealed-46"
+        ]
+      },
+      "sealed-v3_char800-v1_hybrid3-rrf-rerank-a": {
+        "raw_sha256": "261f9e88261746b709a3db9f437386972ad3a085f98df66417745fbf393e0e6d",
+        "empty_ids": [
+          "sealed-02",
+          "sealed-07",
+          "sealed-55",
+          "sealed-60"
+        ],
+        "rr3_up_vs_cosine": [
+          "sealed-09",
+          "sealed-16",
+          "sealed-18",
+          "sealed-37",
+          "sealed-53",
+          "sealed-69",
+          "sealed-75"
+        ],
+        "rr3_down_vs_cosine": [
+          "sealed-03",
+          "sealed-11",
+          "sealed-17",
+          "sealed-27",
+          "sealed-31",
+          "sealed-33",
+          "sealed-41",
+          "sealed-46",
+          "sealed-50",
+          "sealed-66",
+          "sealed-74",
+          "sealed-79",
+          "sealed-81",
+          "sealed-82"
+        ],
+        "missed_ids": [
+          "sealed-02",
+          "sealed-05",
+          "sealed-07",
+          "sealed-33",
+          "sealed-41",
+          "sealed-42",
+          "sealed-46",
+          "sealed-50"
+        ]
+      },
+      "sealed-v3_section-v1_cosine": {
+        "raw_sha256": "b8367ec0d40bde0b7138d64bd197a3f687b8ad9d3d4db461044f6a8cdc9fb1c1",
+        "empty_ids": [
+          "sealed-19",
+          "sealed-55"
+        ]
+      },
+      "sealed-v3_section-v1_hybrid3-rrf": {
+        "raw_sha256": "4cf9c6a0adf63f1077e787d0258c0bd270bd828263aa88eed1edba069ffd00c4",
+        "empty_ids": [
+          "sealed-19",
+          "sealed-55"
+        ],
+        "rr3_up_vs_cosine": [
+          "sealed-03",
+          "sealed-09",
+          "sealed-25",
+          "sealed-37",
+          "sealed-49"
+        ],
+        "rr3_down_vs_cosine": [
+          "sealed-12",
+          "sealed-17",
+          "sealed-18",
+          "sealed-33",
+          "sealed-34",
+          "sealed-44",
+          "sealed-46",
+          "sealed-73"
+        ],
+        "missed_ids": [
+          "sealed-05",
+          "sealed-17",
+          "sealed-18",
+          "sealed-19",
+          "sealed-34",
+          "sealed-36",
+          "sealed-46"
+        ]
+      },
+      "sealed-v3_section-v1_hybrid3-rrf-rerank-a": {
+        "raw_sha256": "e6ea2b3ac4470f7d01e49d39281197acbaebd4bf4809304de68e52b33e88e0be",
+        "empty_ids": [
+          "sealed-19",
+          "sealed-55"
+        ],
+        "rr3_up_vs_cosine": [
+          "sealed-09",
+          "sealed-16",
+          "sealed-35",
+          "sealed-36",
+          "sealed-37",
+          "sealed-49"
+        ],
+        "rr3_down_vs_cosine": [
+          "sealed-03",
+          "sealed-04",
+          "sealed-11",
+          "sealed-20",
+          "sealed-25",
+          "sealed-31",
+          "sealed-33",
+          "sealed-41",
+          "sealed-46",
+          "sealed-53"
+        ],
+        "missed_ids": [
+          "sealed-05",
+          "sealed-19",
+          "sealed-20",
+          "sealed-25",
+          "sealed-33",
+          "sealed-41"
+        ]
+      }
+    },
+    "per_query_evidence_note": "raw per-query jsonl stay uncommitted (report line 4); these ids and sha256 let the report claims be checked",
     "dev_rows": [
       {
         "row": "dev_char800-v1_hybrid3-rrf",
