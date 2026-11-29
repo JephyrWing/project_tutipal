@@ -13,7 +13,7 @@
 | 임베딩 | 로컬 FastAPI(이 브랜치) → Ollama `bge-m3`, 모델 문자열 `ollama:bge-m3:1024`. 조각·질의 임베딩을 한 번 계산해 `build/rag-eval/cache`에 (청커, 모델, sha256(text)) 키로 저장, 검색 단계는 네트워크 없이 캐시만 쓴다. 임베딩 뒤 `bge-m3`를 내린 다음 재순위화를 돌렸다 |
 | 재순위화 | 로컬 FastAPI `/v1/rerank`, ONNX Runtime 1.32.0 CPU, `RERANK_THREADS=2`. Python 3.12.10 venv |
 | 코퍼스 | `src/ragEval/resources/rag-eval/corpus/session-a`, `session-b`의 10개 문서(MD 6 · TXT 2 · PDF 2, 위키백과 5 · 팀 작성 5). `MANIFEST.md`·`SOURCES.md`는 넣지 않음 |
-| 질의 | `queries-dev.jsonl` 20개(답 없음 4), `queries-sealed.jsonl` 30개(답 없음 6). dev만 보고 결정을 고정한 뒤 sealed를 한 번 돌린다 |
+| 질의 | `queries-dev.jsonl` 20개(답 없음 4), `queries-sealed.jsonl` 30개(답 없음 6). dev만 보고 결정을 고정한 뒤 sealed를 한 번 돌린다. 2026-11-29 재동결본 `queries-sealed-v2.jsonl`(2개 질의만 다름, 8~9절)은 `--split sealed --set v2`로 돌리고 행 이름은 `sealed-v2_*`이다 |
 | 검색 설정 | 튜터와 같은 `limit=3`, 유사도 0.5 미만 제외, `min-candidates=2`. 측정용 재순위화 timeout 10s(모델 자체 품질을 보려고). 운영 timeout 2s였다면 전환됐을 질의 수는 `>2s` 열에 따로 적는다 |
 
 **지표**
@@ -64,7 +64,7 @@ python src/ragEval/scripts/aggregate_results.py .. src/ragEval/scripts/PT-86_ext
 3. 표지가 있는 행은 결과 파일 `<행>.jsonl`이 없고 마지막 실패 기록이 `results_persisted=false`일 때만 다시 실행할 수 있다. 결과는 실행 끝에 한 번만 저장하고, 중간 점수는 화면에도 내지 않는다. 다시 실행하면 이전 실패 기록을 `<행>.failed-<시각>`으로 남긴다. 표지는 있는데 실패 기록이 없으면(강제 종료 등) 다시 실행하지 않는다.
 4. 이미 끝난 sealed 4행은 결과 파일이 있으므로 다시 실행할 수 없다.
 
-같은 해시 검사만 따로 돌리는 명령은 `ragEval -PevalArgs="sealed-check [--root DIR]"`이다. 해시 중단과 위 규칙은 `./gradlew ragEvalTest`(`RagEvalGuardsTest`, CI에서 실행)가 임시 폴더로 확인한다. Codex 1차 뒤 수동으로도 확인했다: 실제 파일은 `match=true`·종료 0이었고, 질의 한 줄을 덧붙인 사본은 `IllegalStateException`·종료 1이었다.
+같은 해시 검사만 따로 돌리는 명령은 `ragEval -PevalArgs="sealed-check [--set v1|v2] [--root DIR]"`이다(v2는 `sealed-v2.sha256`과 8절 제목을 따로 확인한다). 해시 중단과 위 규칙은 `./gradlew ragEvalTest`(`RagEvalGuardsTest`, CI에서 실행)가 임시 폴더로 확인한다. Codex 1차 뒤 수동으로도 확인했다: 실제 파일은 `match=true`·종료 0이었고, 질의 한 줄을 덧붙인 사본은 `IllegalStateException`·종료 1이었다.
 
 **인덱싱(임베딩) 시간과 조각 수**
 
@@ -189,9 +189,32 @@ python src/ragEval/scripts/aggregate_results.py .. src/ragEval/scripts/PT-86_ext
 
 - **메모리 대역 저장소**: 검색 순서는 정확 코사인 메모리 대역(`src/test/.../rag/repository/InMemoryRagSearchRepository`, 하네스와 테스트가 같은 클래스를 씀)에서 쟀다. 실제 SQL(세션·모델·인덱싱 필터, 코사인 순서, V20 기본값)은 `RagSearchRepositoryPostgresTest`(Gradle `ragDbTest`, CI 일회용 pgvector)가 테스트 자체의 참조 구현과 이 대역 클래스 둘 다와 순서가 같은지 확인한다. 이 PC에는 Postgres가 없어 CI에서 처음 돌게 된다.
 - **코퍼스**: 위키백과 5 + 팀 작성 5, 약 5.6만 자의 작은 합성 코퍼스다. 실제 수업 자료(PT-29 표본)가 아직 없다. 질의와 정답도 같은 팀이 만들어 편향이 있을 수 있다.
-- **sealed 해시는 잠정**: 11/28 사용자 검토에서 질의가 바뀌면 sealed를 다시 고정하고 다시 돌려야 한다. 이번 sealed 결과는 그 전까지의 잠정값이다.
+- **sealed v1은 잠정, v2로 재동결**: 11/28로 잡았던 질의 검토는 2026-11-29 Codex 자동 검수(사람 검수 아님)로 진행됐고, 30개 중 28개 승인·2개(sealed-02, sealed-24) 수정 필요였다. 사용자 결정으로 두 질의를 고친 `queries-sealed-v2.jsonl`을 다시 동결하고 4행을 다시 잰다(8절). 4절 v1 결과는 대체 전 기록으로 보존한다. v2는 v1 결과를 본 뒤의 변경이라 완전히 독립된 봉인이 아니다(8절 8항).
 - **표본 크기**: 답 있는 질의 dev 16, sealed 24. Hit 1~2개 차이는 잡음이다(규칙상 ≤2).
 - **답 없음 0%**: bge-m3와 0.5 임계값으로는 답 없는 질문을 하나도 걸러내지 못했다(dev 0/4, sealed 0/6). 재순위화·청킹으로는 고칠 수 없다. 임계값 재조정(PT-29) 또는 재순위화 점수 임계값은 별도 과제다.
 - **지연**: 공유 노트북(다른 세션 실행 중)에서 쟀다. t3.large 값은 추정이다. 512 행과 256 행 사이에 ORT 스핀 끄기가 들어가 CPU-s 비교에 섞였다.
 - **측정하지 못한 것**: c(RAM), b의 N=20(지연), 임베딩 모델 적재 시간(이미 올라와 있던 상태에서 쟀음).
 - **BM25**: dev 20개 탐색만 했고 Spring에는 넣지 않았다(spec 11). 후속 카드 제안.
+
+## 8. sealed-v2 동결 결정 (측정 전 기록, 2026-11-29 KST)
+
+sealed-v2 행을 하나도 돌리기 전에 이 절을 커밋한다. 하네스는 이 제목이 문서에 없으면 v2 행을 실행하지 않는다(`RagEvalMain.requireFrozenDecisions`).
+
+1. **결정**: 사용자(PM 전설민) 2026-11-29. sealed 질의 2개를 고쳐 `queries-sealed-v2.jsonl`로 다시 동결하고 2×2 4행을 다시 잰다. v1(`queries-sealed.jsonl`, `a5a65b9f…98fc984b`)과 그 결과·표지(4절)는 지우거나 덮지 않는다.
+2. **변경 이유**: 2026-11-29 Codex 자동 검수(사람 검수 아님). 30개 중 28개 승인, 2개 수정 필요 — 질문이 묻는 이름(쿠쿠 해싱, 쓰기 왜곡)이 있는 문장이 아니라 그 바로 다음 문장이 gold anchor라서, 질문이 anchor 문장의 내용을 묻도록 고쳤다. gold(파일·쪽·anchor)·id·session·note는 그대로다.
+
+   | id | v1 질의 | v2 질의 | gold (변경 없음) |
+   | --- | --- | --- | --- |
+   | sealed-02 | 표 두 개를 두고 자리 뺏긴 원소를 다른 표로 쫓아내는 충돌 처리법이 뭐야? | 쿠쿠 해싱에서 충돌로 자리를 내준 항목은 어디로 옮겨? | `a1-hash-table-wiki.md`, "충돌은 각각 자체 해싱 함수를 가진 두 개의 해시 테이블을 유지함으로써 해결되며, …다른 해시 테이블로 이동된다." |
+   | sealed-24 | 서로 다른 행만 고쳐서 충돌 없이 둘 다 커밋됐는데 규칙이 깨지는 경우가 뭐야? | 두 의사가 동시에 당직을 그만두려고 각자 자기 행만 수정하면 결과가 어떻게 돼? | `b4-transaction-concurrency-notes.pdf` 6쪽, "두 트랜잭션이 고친 행이 서로 달라 … 당직 의사가 0명이 된다." |
+
+   나머지 28줄은 v1과 바이트 단위로 같다(`RagEvalGuardsTest.sealedV2DiffersFromV1OnlyInTheTwoRewrittenQueries`).
+3. **v2 해시**: `sealed-v2.sha256` = `queries-sealed-v2.jsonl` sha256 = `2e25991f04aa8731417b3afcc7aa08b9caebc8246c8039fd35766337468d4ece`. 다르면 v2 행은 0이 아닌 종료 코드로 중단한다.
+4. **측정 행**: v1 3절 4항과 같은 2×2 = {char800-v1, section-v1} × {코사인, a(256)·N=10}을 각 한 번. 모델 a = `mmarco-mMiniLMv2-L12-H384-v1` quint8, `RERANK_MAX_LENGTH=256`, N=10, 스레드 2, 측정 timeout 10s, 임베딩 `ollama:bge-m3:1024`. 행 이름은 `sealed-v2_<청커>_<라벨>`(v1 `sealed_*`와 겹치지 않음), 명령은 `--split sealed --set v2`. dev는 다시 돌리지 않는다(후보 결정은 v1 dev로 고정, 3절 1~3항 그대로).
+5. **판정 규칙**: v1 3절 5항과 같다.
+   - 청커: 코사인 열에서 section-v1 vs char800-v1. MRR@3 +0.05 이상 또는 Hit@3 +3 이상, 그리고 답 없음 정확도와 출처 정합성이 나빠지지 않을 것.
+   - 재순위화: 채택된 청커(미채택이면 char800-v1)에서 a vs 코사인. 같은 품질 규칙에 더해 재순위화 p95 ≤ 1.5s(2스레드, 이 노트북), t3.large 보정 추가 지연 ≤ 2s, FastAPI 작업 집합 증가 ≤ 1.2GB.
+   - 판정 결과가 운영 기본값(청커 `char800-v1` 유지, 재순위화 꺼짐 — 5절 리더 판정)과 다르면 "결정 필요"로 표시만 하고 설정은 바꾸지 않는다.
+6. **한 번만 규칙**: 1절 `SealedRunGuard` 규칙을 v2 행에도 그대로 적용한다(해시 검사 → 이 절 확인 → 캐시 완전성 → 재순위화 합성 쌍 확인 → 표지 → 점수화). v1 행은 여전히 다시 돌릴 수 없다.
+7. **임베딩 캐시**: v1 측정의 캐시(`build/rag-eval/cache`, 조각·질의 임베딩)를 그대로 복사해 쓰고 `embed`로 새 질의 2개만 더 임베딩한다. 바뀌지 않은 28개 질의와 조각 벡터가 v1과 같아야 v1·v2 차이가 질의 변경만 반영하기 때문이다.
+8. **독립성 한계**: 이 결정은 v1 결과를 본 뒤의 변경이다. 결정 전에 알려진 v1 사전 분석: sealed-02를 빼면 청커 코사인 MRR@3 차이가 +0.063 → +0.037(기준 +0.05 미달)이 된다. 즉 v1 청커 판정을 좌우한 질의가 바뀐 질의에 들어 있다. 그래서 v2는 완전히 독립된 봉인이 아니며, v1과 v2를 둘 다 보고하고 어느 한쪽만으로 결론을 바꾸지 않는다. 새 질의 문구는 검수자(Codex)가 제안했고 측정자는 v2 질의의 검색 결과를 미리 보지 않았다.
