@@ -7,11 +7,11 @@ const pair = { userMessageId: '11', assistantMessageId: '12' }
 const saved = { conversationId: '9007199254740993', saved: pair, text: '저장 답변' }
 const gate = () => { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b }); return { promise, resolve, reject } }
 
-function fixture() {
+function fixture(observe = () => {}) {
   const managers = [], opens = [], views = []
   let onOpen = async () => ({ opened: true })
   const adapter = createStoredWidgetAdapter({
-    getSummary: async () => '요약', onChange: value => views.push(value),
+    getSummary: async () => '요약', onChange: value => { views.push(value); observe(value) },
     openConversation: id => { opens.push(id); return onOpen(id) },
     createChat: callbacks => {
       const item = { callbacks, askCalls: [], retryCalls: 0, stops: 0, invalidates: 0, retryable: false,
@@ -166,4 +166,20 @@ test('malformed saved IDs do not enable the record button', async () => {
   const { adapter: a, managers } = fixture()
   managers[0].action = async () => { managers[0].callbacks.onSaved({ ...saved, conversationId: 'https://evil.test' }); return false }
   a.setDraft('질문'); await a.send(); assert.equal(a.view().canOpen, false)
+})
+
+test('synchronous context loss while publishing sending state prevents dispatch', async () => {
+  let a
+  const h = fixture(value => { if (value.stage === 'sending') a.invalidate() })
+  a = h.adapter; a.setDraft('질문')
+  assert.equal(await a.send(), false)
+  assert.deepEqual(h.managers[0].askCalls, [])
+})
+
+test('synchronous context loss while publishing opening state prevents IPC', async () => {
+  let a
+  const h = fixture(value => { if (value.stage === 'opening') a.invalidate() })
+  a = h.adapter; a.setDraft('질문'); await a.send()
+  assert.equal(await a.openRecord(), false)
+  assert.deepEqual(h.opens, [])
 })

@@ -123,6 +123,7 @@ export function createStoredWidgetAdapter({ createChat, getSummary, openConversa
     if (!retry) draft = ''
     publish()
     try {
+      if (flight !== item || epoch !== item.epoch) return false
       const result = await (retry ? manager.retry() : manager.ask(question))
       return flight === item && epoch === item.epoch ? result : false
     } catch (value) {
@@ -139,6 +140,7 @@ export function createStoredWidgetAdapter({ createChat, getSummary, openConversa
     opening = item
     stage = 'opening'; error = ''; publish()
     try {
+      if (opening !== item || epoch !== item.epoch) return false
       const result = await openConversation(item.id)
       if (opening !== item || epoch !== item.epoch) return false
       if (result?.opened !== true) throw new Error('대화 기록을 열었는지 확인하지 못했어요.')
