@@ -226,6 +226,105 @@ docker build -t tutipal-eval-sandbox:1 -f eval/sandbox.Dockerfile eval
 
 `gradeset`은 형식 불량을 검사 결과(1)로 보지만, `leakcheck`는 형식이 맞아야 비교할 수 있어 같은 문제를 입력 오류(2)로 낸다.
 
+## 학습·변환·평가 (QLoRA, PT-88)
+
+`qlora/`는 채점 학습 데이터(`train_aug*.jsonl`)로 Qwen3.5-4B에 4bit QLoRA 어댑터를 학습하고, Ollama에 올릴 GGUF로 바꾸는 스크립트다. 2026-11-29 채택 모델 `tutipal-grader-v4lt129`를 이 절차로 만들었다(결과: `docs/PT-88_TROUBLESHOOTING.md` v4 결과 절).
+
+| 파일 | 하는 일 | 의존성 |
+| --- | --- | --- |
+| `qlora/check_data.py` | 학습 직전 형식 점검: system = 백엔드 `QuizAi.GRADE_SYSTEM`, user = `QuizAi.grade()` 모양, 응답 JSON 키·라벨 | 표준 라이브러리 |
+| `qlora/qlora_train.py` | 4bit(nf4) QLoRA 학습. loss는 assistant 응답(+`<|im_end|>`)에만 건다 | `requirements-train.txt` |
+| `qlora/infer_samples.py` | 4bit 베이스 + 어댑터로 손 예시 3개 채점 JSON 형식 점검(정확도 아님) | `requirements-train.txt`, GPU |
+| `qlora/merge_adapter.py` | 어댑터를 bf16 베이스에 텐서 단위로 병합(RAM 절약) | `requirements-train.txt` |
+| `qlora/modelfile.py` | GGUF 옆에 Ollama `Modelfile` 생성(RENDERER/PARSER `qwen3.5`, 온도 0, `num_ctx` 4096) | 표준 라이브러리 |
+| `qlora/core.py` | 위 스크립트의 순수 로직(프롬프트 형식, 마스킹, 패딩, seq 길이, Modelfile, HF 캐시 경로) | 표준 라이브러리 |
+
+- 프롬프트는 추론과 같은 형식이다: 채팅 템플릿에 `add_generation_prompt=True, enable_thinking=False`를 주고, 결과가 빈 think 블록(`<|im_start|>assistant\n<think>\n\n</think>\n\n`)으로 끝나지 않으면 학습을 멈춘다. Ollama에 `think=false`로 보내는 백엔드 요청과 같은 모양이다.
+- `--out`(학습·병합)과 `--gguf`(Modelfile) 폴더는 **git 작업 트리 밖**이어야 한다. `data_tools`와 같은 검사(`data_tools.common.require_outside_repo`)로, 어기면 아무것도 쓰기 전에 종료 코드 2로 끝난다. 어댑터·체크포인트·병합 가중치·GGUF는 저장소에 넣지 않는다(`*.safetensors`·`*.gguf`는 루트 `.gitignore`에도 있다).
+- 테스트(`tests/test_qlora_core.py`)는 torch 없이 돈다. torch가 있어야 하는 것만 건너뛴다.
+
+### 환경 만들기
+
+학습 venv는 평가 도구 venv와 따로, **저장소 밖**에 만든다(torch CUDA 빌드만 약 3GB).
+
+```powershell
+$T = "$env:USERPROFILE\tutipal_train"            # 학습 작업 폴더(저장소 밖). run·llama.cpp도 여기에 둔다
+py -3.12 -m venv $T\.venv
+& $T\.venv\Scripts\python.exe -m pip install -r requirements-train.txt
+& $T\.venv\Scripts\python.exe -c "import torch; print(torch.cuda.is_available())"   # True 여야 한다
+```
+
+- 처음 학습할 때 베이스 모델(`Qwen/Qwen3.5-4B`, 고정 리비전 `851bf6e8…`, Apache-2.0)을 Hugging Face 캐시에 받는다. 그 뒤에는 `$env:HF_HUB_OFFLINE = "1"`을 켜서 같은 리비전만 쓴다.
+- 아래 명령은 모두 `tutipal_ai\training`에서 실행한다(`python -m qlora.…`). `python -I`로는 현재 폴더가 import 경로에 안 들어가므로 `-I`를 붙이지 않는다.
+- 2026-11-29 환경: Windows 11, RTX 3060 Laptop 6GB, Python 3.12.7, torch 2.9.1+cu126, transformers 5.24.1, peft 0.22.0, accelerate 1.16.0, bitsandbytes 0.50.2.
+
+### 학습 전 확인 (권장, 스크립트가 강제하지 않음)
+
+```powershell
+$DS = "$env:USERPROFILE\tutipal_datasets"
+$TRAIN = "$DS\derived\grading_v4_codex\train_aug_lt129.jsonl"
+.\.venv\Scripts\python.exe -m qlora.check_data --data $TRAIN               # 0: 형식·프롬프트 일치
+.\.venv\Scripts\python.exe -m eval.trainmix --train $TRAIN                  # 0: 코딩 ≥0.6, 꼼수 ≤0.15
+.\.venv\Scripts\python.exe -m eval.leakcheck --train $TRAIN --dev eval\grading_set.jsonl   # 0: 개발 세트 누수 없음
+```
+
+- 검수 시트 `review_sheet check` 결과와 봉인 세트 누수 게이트(`leakcheck --sealed`, 봉인 관리자가 실행 — [범위와 봉인 세트](#범위와-봉인-세트))는 Jira 기록으로 확인한다. 학습 스크립트는 이 결과를 읽지 않는다. v4는 사람 재검수 대신 Codex 검수로 `check` exit 1인 상태에서 사용자 결정으로 학습했다(한계는 트러블 슈팅 문서 참고).
+- 학습 데이터 sha256은 `run_meta.json`의 `data_sha256`에 남는다. Jira의 데이터 sha256과 같은지 본다.
+
+### 학습
+
+```powershell
+$env:HF_HUB_OFFLINE = "1"
+$RUN = "$T\runs\v4lt129_e2_seed42"
+& $T\.venv\Scripts\python.exe -m qlora.qlora_train --data $TRAIN --out $RUN --epochs 2 --lr 2e-4 --lora-r 16 --seed 42
+# 스모크: --max-steps 30 / 이어서: --resume / 길이 분포만: --stats-only (--out 불필요)
+```
+
+- 실제 사용 인자: `--epochs 2 --lr 2e-4 --lora-r 16 --seed 42`, 나머지 기본값 — 마이크로 배치 1 × 누적 16(유효 16), LoRA alpha 32·dropout 0.05, cosine, warmup 5%, `paged_adamw_8bit`, bf16, 체크포인트 46 step마다 최근 3개.
+- `--seq-len 0`(기본)이면 데이터 분포로 정한다: 최댓값이 p99의 1.3배 이하면 전부 담고, 64 단위로 올린다. v3 데이터는 1152, v4·lt129는 1088이 나왔다(긴 행 0개 탈락). 1152로 고정하려면 `--seq-len 1152`. seq-len을 넘는 행은 잘라 내지 않고 버리고 `run_meta.json`의 `rows_dropped_too_long`에 센다.
+- 결과: `$RUN\adapter\`(어댑터·토크나이저), `checkpoint-*`, `train_log.jsonl`(step별 loss·메모리), `run_meta.json`(인자·버전·데이터 sha256·소요 시간). 같은 폴더로 다시 돌리면 이전 `run_meta.json`은 시각을 붙여 남긴다.
+- 참고 수치(lt129 860행): 108 step, 28.1초/step, 약 51분, GPU 최대 5.8GB(nvidia-smi), 프로세스 RAM 3.4GB, loss 1.17 → 0.38(앞·뒤 5 step 평균). v4 전체 1,351행은 같은 설정으로 약 1시간 25분.
+- 형식 점검(선택, GPU): `& $T\.venv\Scripts\python.exe -m qlora.infer_samples --adapter $RUN\adapter` → `json_valid 3/3`.
+
+### 병합 → GGUF → Ollama 등록
+
+Ollama는 이 모델의 LoRA 어댑터를 직접 못 읽으므로 병합한 뒤 llama.cpp로 GGUF를 만든다. llama.cpp는 **b12752**를 썼다(소스 tarball의 `convert_hf_to_gguf.py`·`gguf-py`, Windows CPU 바이너리 zip의 `llama-quantize.exe`). `$T\ext\` 아래에 받아 둔다.
+
+```powershell
+# 1) 병합(bf16, 베이스는 HF 캐시 스냅샷. 다른 곳이면 --base 또는 TUTIPAL_QLORA_BASE)
+& $T\.venv\Scripts\python.exe -m qlora.merge_adapter --adapter $RUN\adapter --out $RUN\merged
+# 2) bf16 GGUF
+& $T\.venv\Scripts\python.exe $T\ext\llama.cpp-src\convert_hf_to_gguf.py $RUN\merged --outtype bf16 --outfile $RUN\gguf\v4lt129-bf16.gguf
+# 3) Q4_K_M 양자화(약 2.6GB)
+& $T\ext\llama-bin\llama-quantize.exe $RUN\gguf\v4lt129-bf16.gguf $RUN\gguf\v4lt129-Q4_K_M.gguf Q4_K_M
+# 4) Modelfile(같은 폴더) → 등록
+.\.venv\Scripts\python.exe -m qlora.modelfile --gguf $RUN\gguf\v4lt129-Q4_K_M.gguf
+ollama create tutipal-grader-v4lt129 -f $RUN\gguf\Modelfile
+```
+
+- 병합 결과는 nf4로 학습한 "4bit 베이스 + 어댑터"와 비트 단위로 같지 않고, 배포는 Q4_K_M이다. 그래서 **정확도는 반드시 Ollama에 올린 GGUF로** `run_eval`로 잰다.
+- 등록이 끝나면 `$RUN\merged`와 `*-bf16.gguf`는 지워도 된다(어댑터와 Q4 GGUF만 보관).
+
+### 평가 (베이스와 비교)
+
+후보 파일(예: 베이스 `qwen3.5:4b` + 학습 모델들, 모두 `"think": false`)을 저장소 밖에 두고 같은 run에서 비교한다.
+
+```powershell
+# 개발 세트(120건): 학습 데이터·모델 선택에 쓴다
+.\.venv\Scripts\python.exe -m eval.run_eval --candidates <cmp_candidates.json> --run-name cmp-dev-20261129
+# 봉인 세트(72건): 봉인 관리자가 모델당 한 번만, 개발 세트로 고른 뒤 보고용으로
+.\.venv\Scripts\python.exe -m eval.run_eval --candidates <cmp_candidates.json> --grade-set <sealed.jsonl> --sealed --run-name cmp-sealed-20261129
+```
+
+- **모델 선택은 개발 세트로 한다.** 봉인 세트 결과를 보고 모델·데이터를 고르면 봉인 세트가 아니다.
+- `results/<run-name>/`은 Git에 넣지 않는다. 보관할 결과는 저장소 밖(`tutipal_datasets\derived\eval_results_<날짜>\`)으로 복사한다.
+
+### 메모리·디스크 주의
+
+- **학습과 병합·GGUF 변환을 동시에 돌리지 않는다.** 2026-11-29 lt129 학습(12:51 시작) 중 v4 전체 모델의 병합·GGUF 변환을 같이 돌렸다가 RAM이 모자라 두 작업과 이를 띄운 에이전트 세션이 함께 종료됐다(학습은 22 step에서 끊겨 13:59에 처음부터 다시 했다). 한 번에 하나씩 돌린다.
+- 변환할 때 디스크가 **일시적으로 약 18GB** 필요하다: 병합 폴더 약 9GB + bf16 GGUF 약 8.7GB + Q4_K_M 약 2.6GB. 학습 체크포인트(어댑터+옵티마이저 상태)도 run마다 남는다.
+- 6GB GPU 기준 설정이다(`--batch 2`는 약 20% 빠르지만 VRAM을 넘어 공유 메모리로 샌다). 학습 중에는 Ollama 모델을 내려 둔다(`ollama stop <모델>`).
+
 ## 주의
 
 - 운영 서버는 온도를 지정하지 않는다(모델 기본값). 평가는 재현성을 위해 온도 0·시드 고정으로 돌리므로, 운영 결과와 조금 다를 수 있다.
@@ -242,4 +341,5 @@ docker build -t tutipal-eval-sandbox:1 -f eval/sandbox.Dockerfile eval
 - SciEntsBank(`nkazi/SciEntsBank`, 채점 학습 데이터): CC BY 4.0. Dzikovska et al., SemEval-2013 Task 7 (https://aclanthology.org/S13-2045), https://huggingface.co/datasets/nkazi/SciEntsBank. 한국어로 번역·수정했다(LLM 번역, 질문의 정답 표시 제거 등 검수 반영).
 - Mohler ASAG(`nkazi/MohlerASAG`, 채점 학습 데이터): CC BY 4.0. Mohler, Bunescu & Mihalcea, ACL 2011 (https://aclanthology.org/P11-1076), https://huggingface.co/datasets/nkazi/MohlerASAG. 한국어로 번역·수정했다.
 - SAF communication networks(`Short-Answer-Feedback/saf_communication_networks_english`, 채점 학습 데이터): CC BY 4.0. Filighera et al., ACL 2022 (https://aclanthology.org/2022.acl-long.587). 한국어로 번역·수정했다.
+- v4 학습 데이터에는 OpenAI 출력물이 들어 있다: 문항 고정 번역 67문항(팀원이 OpenAI Codex로 번역·대조 후 확인)과 학습 행 선별용 Codex 전수 검수 판정. OpenAI 약관상 학습 사용 가능 여부는 **검토하지 않았고** 사용자가 위험을 감수하고 진행했다(2026-11-29). 모델·데이터를 외부에 배포하기 전에 다시 확인한다.
 - 위 세 데이터의 번역본은 저장소에 넣지 않는다(`tutipal_datasets/derived/`). 저장소에는 검수 결과의 행 id와 질문 수정용 짧은 번역 문구(`data_tools/augment_tricks.py`의 `QUESTION_FIXES`)만 있다.
