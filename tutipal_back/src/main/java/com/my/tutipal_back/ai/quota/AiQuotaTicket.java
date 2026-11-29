@@ -6,6 +6,7 @@ import java.util.function.Supplier;
 import org.springframework.http.HttpStatus;
 
 import com.my.tutipal_back.ai.client.AiCallAbandonedException;
+import com.my.tutipal_back.ai.client.AiOutputAbandonedException;
 import com.my.tutipal_back.ai.client.AiUnavailableException;
 import com.my.tutipal_back.common.exception.ApiException;
 
@@ -19,6 +20,8 @@ import com.my.tutipal_back.common.exception.ApiException;
  *   <li>AiSlots 자리 대기 시간 초과(ApiException 503) → 환불: 모델을 부르지도 못했다</li>
  *   <li>자리를 얻은 뒤 모델을 부르기 직전에 화면이 떠난 것을 확인함({@link AiCallAbandonedException}, WBS 91) → 환불:
  *       대기 중에 중지한 요청은 모델을 부르지 않는다</li>
+ *   <li>PT-85 Agent의 variant/delta 전에 수신자 중단을 감지함(AiOutputAbandonedException) → 반납.
+ *       모델 호출 전 포기와 다르며 화면 요약/일반 complete의 중지 정책을 바꾸지 않는다.</li>
  *   <li>첫 답변 조각 전의 AiUnavailableException (AI 서버 연결 실패 · 오류 응답 · 모델 없음 · 첫 조각 전 시간 초과)
  *       → 환불: AI 서버가 실제로 내려간 경우라 사용자 잘못이 아니다</li>
  *   <li>첫 답변 조각 뒤의 AiUnavailableException ({@link AiUnavailableException#isAfterOutput()}: 스트림 중간 오류 ·
@@ -86,6 +89,7 @@ public final class AiQuotaTicket {
     private static boolean refundable(Throwable failure) {
         return failure instanceof AiUnavailableException down && !down.isAfterOutput()
                 || failure instanceof AiCallAbandonedException
+                || failure instanceof AiOutputAbandonedException
                 || failure instanceof ApiException api && api.getStatus() == HttpStatus.SERVICE_UNAVAILABLE;
     }
 
