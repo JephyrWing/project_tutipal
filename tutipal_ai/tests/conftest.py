@@ -24,7 +24,7 @@ def anyio_backend():
 @pytest.fixture(autouse=True)
 def isolate_models(monkeypatch):
     for name in ("OPENAI_API_KEY", "MODEL_API_KEY", "AI_INTERNAL_KEY", "MODEL_PROVIDER",
-                 "LLM_PROVIDER", "MODEL_NAME", "OLLAMA_MODEL", "MODEL_BASE_URL",
+                 "LLM_PROVIDER", "MODEL_NAME", "GRADE_MODEL_NAME", "OLLAMA_MODEL", "MODEL_BASE_URL",
                  "OLLAMA_BASE_URL", "EMBEDDING_MODEL", "EMBEDDING_DIMENSIONS",
                  "OPENAI_MODEL", "OPENAI_EMBEDDING_MODEL", "OPENAI_BASE_URL",
                  "OPENAI_MAX_COMPLETION_TOKENS", "AGENT_DEADLINE_SECONDS", "LANGSMITH_TRACING",

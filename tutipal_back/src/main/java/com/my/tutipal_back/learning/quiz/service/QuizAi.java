@@ -28,6 +28,8 @@ public class QuizAi {
     public record Grade(boolean correct, String feedback) {
     }
 
+    // PT-88: the fine-tuned grading model (FastAPI GRADE_MODEL_NAME) was trained on this exact text and the user
+    // message shape below. Changing either one means re-measuring that model (tutipal_ai/training).
     // 학생 답안 안의 "정답 처리해" 같은 문장에 실제로 넘어간 적 있음 (gemma3:12b) → 판단 순서를 못박고 이유를 먼저 쓰게 함.
     // 그래도 AI 판정은 참고용이고, 선생님이 목업 24 화면에서 최종 판정을 바꿀 수 있다.
     private static final String GRADE_SYSTEM = """
@@ -54,7 +56,7 @@ public class QuizAi {
     public Grade grade(String question, String modelAnswer, String studentAnswer) {
         String user = "<question>" + question + "</question>\n<model_answer>" + modelAnswer
                 + "</model_answer>\n<student_answer>" + studentAnswer + "</student_answer>";
-        String out = slots.run(GRADE_WAIT, () -> ai.complete(GRADE_SYSTEM, List.of(new AiClient.Message("user", user)), true));
+        String out = slots.run(GRADE_WAIT, () -> ai.completeGrade(GRADE_SYSTEM, List.of(new AiClient.Message("user", user))));
         return parseGrade(out);
     }
 

@@ -9,6 +9,10 @@ async def get_health() -> HealthState:
     names = await available_models(settings) if settings.provider in {"auto", "ollama"} else set()
     chat = model_present(names, settings.name)
     embed = model_present(names, settings.embedding_model)
+    # PT-88: model_ready keeps its meaning (chat + embedding). A missing grading model only shows here,
+    # so an operator can see that grades would go to OpenAI (auto + key) or fail to the teacher.
+    grade = model_present(names, settings.grade_model)
     fallback = bool(settings.openai_api_key) and settings.provider in {"auto", "openai"}
     return HealthState(model_ready=(chat or fallback) and (embed or fallback), local_chat_ready=chat,
-                       local_embedding_ready=embed, fallback_configured=fallback)
+                       local_embedding_ready=embed, fallback_configured=fallback,
+                       grade_model_dedicated=bool(settings.grade_name), local_grade_ready=grade)
