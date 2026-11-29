@@ -151,8 +151,8 @@ public class TutorService {
      * <p>한도(PT-97): 사용자 질문 하나 = CHAT 1회. 설정 · 자료 검색 · 변형 접근 재확인이 실패하면 finally 에서 환불하고,
      * 출처 보내기부터는 ticket.run 안이라 AiQuotaTicket 규칙을 따른다: 출처를 보내다 화면이 끊긴 것은 차감
      * (자료 검색 임베딩만 공짜로 반복해 쓰는 일을 막음). AiSlots 자리를 얻은 뒤 모델을 부르기 직전에 heartbeat 로
-     * 한 번 더 확인해, 대기 중에 중지 · 연결 끊김이 감지된 요청은 모델을 부르지 않고 환불한다 (WBS 91). 그 확인 뒤의
-     * 끊김은 기존대로 첫 조각에서 감지되어 차감.
+     * 한 번 더 확인해(컨트롤러는 주석 한 줄을 써 보는 능동 확인), 대기 중에 중지 · 연결 끊김이 감지된 요청은 모델을
+     * 부르지 않고 환불한다 (WBS 91). 그 확인 뒤의 끊김은 기존대로 첫 조각에서 감지되어 차감.
      * Agent 경로는 재검색으로 FastAPI 를 최대 3번 불러도 ticket.run 하나 · AiSlots 한 자리 안에서 1회로 센다.
      * finally 의 release 가 사용자당 동시 Agent 턴 자리도 돌려준다.
      */
@@ -286,8 +286,9 @@ public class TutorService {
     /**
      * WBS 91: AiSlots 자리를 얻은 직후 · 모델을 처음 부르기 직전에 화면이 아직 기다리는지 확인한다. 자리를 기다리는 동안
      * (최대 app.ai.wait-for-slot) 중지 버튼을 눌렀거나 창을 닫았으면 heartbeat 가 예외를 던지고, 모델을 부르지 않은 채
-     * {@link AiCallAbandonedException} 으로 감싸 한도를 환불받는다. 끊김은 SSE 를 보낼 때(15초 ping 포함) 감지되므로
-     * 그 사이의 끊김은 기존대로 첫 조각에서 감지된다.
+     * {@link AiCallAbandonedException} 으로 감싸 한도를 환불받는다. 컨트롤러의 heartbeat 는 플래그만 읽지 않고 SSE 주석
+     * 한 줄을 실제로 써 보므로(SseLiveness.probe) 다음 15초 ping 을 기다리지 않는다. 서버가 아직 TCP 종료를 모르면 쓰기가
+     * 성공할 수 있고, 그때는 기존대로 첫 조각에서 감지되어 차감된다.
      */
     private static void beforeModelCall(Runnable heartbeat) {
         try {
