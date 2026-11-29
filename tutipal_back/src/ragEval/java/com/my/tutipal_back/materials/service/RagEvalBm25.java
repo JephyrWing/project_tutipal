@@ -178,9 +178,14 @@ final class RagEvalBm25 {
      * the order of first appearance (all of list a before list b). Returned hits are the first-seen instances.
      */
     static List<RagHit> rrf(List<RagHit> a, List<RagHit> b, int k) {
+        return rrf(List.of(a, b), k);
+    }
+
+    /** Same fusion over any number of lists (ties keep the order of first appearance, earlier lists first). */
+    static List<RagHit> rrf(List<List<RagHit>> lists, int k) {
         Map<String, Double> score = new LinkedHashMap<>();
         Map<String, RagHit> byKey = new HashMap<>();
-        for (List<RagHit> list : List.of(a, b)) {
+        for (List<RagHit> list : lists) {
             for (int i = 0; i < list.size(); i++) {
                 RagHit h = list.get(i);
                 String key = key(h);

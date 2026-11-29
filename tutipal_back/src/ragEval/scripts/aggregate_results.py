@@ -24,12 +24,17 @@ v2_keys = sorted(k for k in rows if rows[k]["split"] == "sealed-v2")
 v3_all = sorted(k for k in rows if rows[k]["split"] == "sealed-v3")
 # sealed-v3 hybrid-rrf rows (pre-registered in 14절, measured after the v3 block was recorded) get their own block
 v3h_keys = [k for k in v3_all if rows[k].get("mode") == "hybrid-rrf"]
-v3_keys = [k for k in v3_all if k not in v3h_keys]
-v1_keys = sorted((k for k in rows if k not in v2_keys and k not in v3_all),
+# graph / three-way hybrid rows (pre-registered in 18절) likewise
+v3g_keys = [k for k in v3_all if str(rows[k].get("mode", "")).startswith("hybrid3-rrf")]
+v3_keys = [k for k in v3_all if k not in v3h_keys and k not in v3g_keys]
+# dev sanity rows of the three-way hybrid (18절) go with that block, not with the v1 rows
+dev3_keys = sorted(k for k in rows if rows[k]["split"] == "dev" and str(rows[k].get("mode", "")).startswith("hybrid3-rrf"))
+v1_keys = sorted((k for k in rows if k not in v2_keys and k not in v3_all and k not in dev3_keys),
                  key=lambda k: (rows[k]["split"] != "dev", k))
 v2_extras = extras.pop("sealed_v2", None)
 v3_extras = extras.pop("sealed_v3", None)
 v3h_extras = extras.pop("sealed_v3_hybrid", None)
+v3g_extras = extras.pop("sealed_v3_hybrid3", None)
 result = {
     "card": "PT-86",
     "report": "docs/PT-86_RAG_EVAL.md",
@@ -45,6 +50,9 @@ if v3_keys or v3_extras:   # each v3 row carries its own "subset_new60" block (s
     result["sealed_v3"] = {**(v3_extras or {}), "rows": [rows[k] for k in v3_keys]}
 if v3h_keys or v3h_extras:
     result["sealed_v3_hybrid"] = {**(v3h_extras or {}), "rows": [rows[k] for k in v3h_keys]}
+if v3g_keys or v3g_extras:
+    result["sealed_v3_hybrid3"] = {**(v3g_extras or {}), "dev_rows": [rows[k] for k in dev3_keys],
+                                   "rows": [rows[k] for k in v3g_keys]}
 target = repo / "docs/eval/PT-86_rag_eval_results.json"
 target.parent.mkdir(parents=True, exist_ok=True)
 target.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

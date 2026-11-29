@@ -31,13 +31,14 @@ import tools.jackson.databind.json.JsonMapper;
  * PT-86 RAG evaluation harness (Gradle task ragEval; not part of test/build). Commands:
  * <pre>
  * embed  --base-url URL --key K                 corpus chunks (both chunkers) + all queries -> embedding cache
- * search --split dev|sealed [--set v1|v2|v3] --chunker C --mode cosine|rerank|hybrid-rrf [--label L --candidates N
+ * search --split dev|sealed [--set v1|v2|v3] --chunker C --mode cosine|rerank|hybrid-rrf|hybrid3-rrf|hybrid3-rrf-rerank-a [--label L --candidates N
  *        --rerank-url URL --key K --timeout 10s --model M --force]  one result row (sealed v2/v3 rows: "sealed-v2_*",
  *        "sealed-v3_*")
  * sealed-check [--set v1|v2|v3] [--root DIR]  hash guard only
  * check-gold [--set v1|v2|v3 | --file NAME] [--threshold 0.6]  static gold/anchor/duplicate checks (no network)
  * extract [--out DIR]                           extractor text per file/page (for writing queries)
  * bm25   --split dev --chunker C                 offline char-bigram BM25 + RRF(k=60) probe (dev only)
+ * graph-extract --chunker C [--model qwen3.5:4b --base-url URL]  entity/relation extraction cache (local Ollama)
  * </pre>
  * Embeddings are cached in build/rag-eval/cache keyed by (chunker, model, sha256(text)); search never calls the
  * embedding API. Results go to build/rag-eval/results.
@@ -67,6 +68,7 @@ public final class RagEvalMain {
             case "embed" -> embed(args);
             case "search" -> RagEvalSearch.run(args);
             case "bm25" -> RagEvalBm25.run(args);
+            case "graph-extract" -> RagEvalGraph.extract(args);
             case "chunks" -> chunkFingerprint();
             case "sealed-check" -> sealedCheckCommand(args);
             case "check-gold" -> RagEvalGoldCheck.run(args);
