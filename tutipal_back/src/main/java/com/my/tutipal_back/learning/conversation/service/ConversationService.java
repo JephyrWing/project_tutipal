@@ -225,6 +225,11 @@ public class ConversationService {
      */
     @Transactional(readOnly = true)
     public PreparedTurn prepareTurn(long userId, long conversationId, String question) {
+        return prepareTurn(userId, conversationId, question, null);
+    }
+
+    @Transactional(readOnly = true)
+    public PreparedTurn prepareTurn(long userId, long conversationId, String question, String screenSummary) {
         ConversationStore.Conversation c = owned(userId, conversationId);
         Optional<ConversationStore.Summary> active = store.activeSummary(c.id());
         long after = active.map(ConversationStore.Summary::toMessageId).orElse(0L);
@@ -235,7 +240,7 @@ public class ConversationService {
             messages.add(new ChatRequest.Message(m.role(), content));
         }
         messages.add(new ChatRequest.Message("user", question));
-        ChatRequest request = new ChatRequest(c.topic(), List.copyOf(messages), c.sessionId(), null, null);
+        ChatRequest request = new ChatRequest(c.topic(), List.copyOf(messages), c.sessionId(), null, screenSummary);
         AgentDtos.Scope scope = c.sessionId() == null ? AgentDtos.Scope.personal()
                 : AgentDtos.Scope.session(c.sessionId());
         ConversationMemory.StoredConversation conversation = new ConversationMemory.StoredConversation(userId, scope,

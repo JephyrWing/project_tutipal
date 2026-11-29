@@ -454,6 +454,13 @@ Spring 매핑: `ChatRequest.messages`의 마지막 원소(role `user`)가 `quest
 - 거절 검사 순서: 400/403/404/409/410 → 동시 턴 429 → 한도 초과 429.
 - Spring 내부에서 변형 원 문항은 JPA 엔티티 대신 값 객체(`VariantOriginal`)로 다룬다. FastAPI로 가는 `variantSource` JSON 형식(7.1)은 바뀌지 않는다.
 
+저장 대화의 화면 요약 전달 (PT-124 / [PM10950](https://gad03302.atlassian.net/browse/PT-124?focusedCommentId=10950)):
+`POST /api/conversations/{id}/messages`는 선택적 `screenSummary`(문자열 ≤4000 UTF-16 단위 또는 null)를 받는다.
+초과·문자열 외 타입은 400, 생략/null/빈 문자열 요청도 허용한다. 서버 소유 대화의 topic/sessionId로 구성한
+현재 턴 ChatRequest에만 전달하며 요약 원문을 질문·DB·기억에 합치지 않는다. 기존 content 기반 동일 키 재생이
+우선하고 요약을 바꿔도 새 생성이 되지 않는다. 답변에는 화면 유래 정보가 포함될 수 있으며 기존 보관 정책을 따른다.
+새 경로·migration·변형 턴 저장·위젯 UI 연결은 이 서버 확장에 포함하지 않는다.
+
 ### 7.8 실행 한도와 운영
 
 | 항목 | 한도·규칙 |
