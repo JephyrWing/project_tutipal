@@ -198,6 +198,7 @@ def test_report_command_end_to_end(tmp_path, monkeypatch):
     ve.write_jsonl(out / ve.GENERATIONS, gens)
     monkeypatch.setattr(ve, "output_dir_problem", lambda value: None)
     assert ve.main(["prep", "--out-dir", str(out), "--originals", str(originals)]) == 0
+    (out / ve.JUDGE_FORMAT).unlink()  # 11/29 폴더처럼 새 형식 흔적이 없는 옛 폴더로 만든다
     items = ve.load_jsonl(out / ve.JUDGE_ITEMS)
     (out / ve.CODEX_RAW).mkdir()
     for item in items:
@@ -372,8 +373,43 @@ def test_report_ignores_raw_with_mismatched_hash(judged_dir):
     assert run("judge") == 0
     first = ve.load_jsonl(out / ve.JUDGE_ITEMS)[0]["blind_id"]
     (out / ve.CODEX_RAW / f"{first}.sha256").write_text("0" * 64, encoding="utf-8")
-    assert run("report") == ve.EXIT_INPUT  # 다른 문항 판정일 수 있으니 미판정 취급
-    assert run("report", "--allow-missing") == 0
+    assert run("report") == ve.EXIT_INPUT  # 다른 문항 판정일 수 있음
+    assert run("report", "--allow-missing") == ve.EXIT_INPUT  # 해시 불일치는 누락이 아니라 상태 오류
+
+
+def test_report_new_format_without_hash_files_is_hash_loss_not_legacy(judged_dir, capsys):
+    """prep 이 표지를 남긴 폴더에서 해시 파일이 모두 사라지면 옛 폴더로 읽지 않는다."""
+    out, _fake, run = judged_dir
+    assert run("judge") == 0
+    for sha in (out / ve.CODEX_RAW).glob("*.sha256"):
+        sha.unlink()
+    assert ve.binding_mode(out) == ve.BINDING_HASH
+    capsys.readouterr()
+    assert run("report", "--allow-missing") == ve.EXIT_INPUT
+    assert "해시 유실" in capsys.readouterr().err
+    assert not (out / "summary.json").exists()
+
+
+def test_run_json_alone_marks_new_format(tmp_path):
+    out = tmp_path / "out"
+    (out / ve.CODEX_RAW).mkdir(parents=True)
+    (out / ve.CODEX_RAW / "J001.txt").write_text(PASS_TEXT, encoding="utf-8")
+    assert ve.binding_mode(out) == ve.BINDING_LEGACY  # 흔적 없음 = 옛 폴더
+    (out / ve.RUN_FILE).write_text("{}", encoding="utf-8")
+    assert ve.binding_mode(out) == ve.BINDING_HASH  # 생성 지문이 있으면 새 형식
+
+
+def test_prep_keeps_legacy_folder_legacy(judged_dir):
+    """옛 폴더에서 같은 목록으로 prep 을 다시 해도 표지를 남기지 않아 report 가 계속 옛 방식으로 읽는다."""
+    out, _fake, run = judged_dir
+    (out / ve.JUDGE_FORMAT).unlink()
+    (out / ve.CODEX_RAW).mkdir()
+    for item in ve.load_jsonl(out / ve.JUDGE_ITEMS):
+        (out / ve.CODEX_RAW / f"{item['blind_id']}.txt").write_text(PASS_TEXT, encoding="utf-8")
+    assert run("prep") == 0
+    assert not (out / ve.JUDGE_FORMAT).exists()
+    assert run("report") == 0
+    assert json.loads((out / "summary.json").read_text(encoding="utf-8"))["judge_binding"] == ve.BINDING_LEGACY
 
 
 def test_report_refuses_list_out_of_date_with_generations(judged_dir, capsys):
@@ -402,8 +438,9 @@ def _fp(tmp_path, **over):
     code = tmp_path / "svc.py"
     if not code.exists():
         code.write_text("PROMPT = 1\n", encoding="utf-8")
-    args = {"model": "qwen3.5:4b", "options": {"temperature": 1.0, "seed": 0}, "think": "false",
-            "originals_path": originals, "code_paths": [code], "prompts": ["gen", "verify"], **over}
+    args = {"model": "qwen3.5:4b", "base_url": "http://127.0.0.1:11434", "options": {"temperature": 1.0, "seed": 0},
+            "think": "false", "think_effective": False, "originals_path": originals, "code_paths": [code],
+            "prompts": ["gen", "verify"], **over}
     return ve.run_fingerprint(**args)
 
 
@@ -414,6 +451,9 @@ def test_run_fingerprint_changes_with_every_component(tmp_path):
     assert _fp(tmp_path, options={"temperature": 0.0, "seed": 0}) != base
     assert _fp(tmp_path, options={"temperature": 1.0, "seed": 1}) != base
     assert _fp(tmp_path, think="default") != base
+    assert _fp(tmp_path, think_effective=True) != base  # default 라도 MODEL_THINK 에 따라 실제 값이 다름
+    assert _fp(tmp_path, base_url="http://10.0.0.5:11434")["base_url"] != base["base_url"]
+    assert _fp(tmp_path, base_url="http://127.0.0.1:11434/") == base  # 끝 / 만 다르면 같은 서버
     assert _fp(tmp_path, prompts=["gen2", "verify"])["prompt_sha256"] != base["prompt_sha256"]
     other = tmp_path / "other.jsonl"
     other.write_text('{"id": "x"}\n', encoding="utf-8")
@@ -457,14 +497,27 @@ def variant_generate(monkeypatch):
     sys.modules.pop("eval.variant_generate", None)
 
 
-def test_generate_main_refuses_mismatched_fingerprint_before_any_model_call(tmp_path, monkeypatch, variant_generate):
+@pytest.fixture
+def generate_main(tmp_path, monkeypatch, variant_generate):
+    """main 을 모델 없이 돌린다. 지문은 실제 run_fingerprint·effective_think 로 만들고 프롬프트 import 만 뺀다."""
     vg = variant_generate
     originals = _write_originals(tmp_path)
     out = tmp_path / "out"
+    code = tmp_path / "svc.py"
+    code.write_text("PROMPT = 1\n", encoding="utf-8")
     calls = []
+    for name in ("MODEL_PROVIDER", "MODEL_BASE_URL", "MODEL_NAME", "MODEL_THINK"):
+        monkeypatch.setenv(name, "x")  # main 이 바꾸는 환경변수를 테스트 뒤에 되돌리게 등록
+    monkeypatch.delenv("MODEL_THINK")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.setattr(vg, "output_dir_problem", lambda value: None)
-    monkeypatch.setattr(vg, "current_fingerprint",
-                        lambda model, options, think, path: {"model": model, "options": options, "think": think})
+
+    def fingerprint(model, base_url, options, think_label, think, path):
+        return ve.run_fingerprint(model=model, base_url=base_url, options=options, think=think_label,
+                                  think_effective=vg.effective_think(think), originals_path=path,
+                                  code_paths=[code], prompts=["gen", "verify"])
+
+    monkeypatch.setattr(vg, "current_fingerprint", fingerprint)
     monkeypatch.setattr(vg, "install_ollama_options", lambda *a: calls.append("install"))
 
     def fake_asyncio_run(coro):
@@ -472,15 +525,79 @@ def test_generate_main_refuses_mismatched_fingerprint_before_any_model_call(tmp_
         calls.append("run")
 
     monkeypatch.setattr(vg, "asyncio", types.SimpleNamespace(run=fake_asyncio_run))
-    base = ["--out-dir", str(out), "--originals", str(originals), "--think", "false"]
-    assert vg.main([*base, "--model", "qwen3.5:4b"]) == 0
+
+    def main(*extra):
+        return vg.main(["--out-dir", str(out), "--originals", str(originals), "--model", "qwen3.5:4b", *extra])
+
+    return vg, out, calls, main
+
+
+def test_generate_main_refuses_mismatched_fingerprint_before_any_model_call(generate_main):
+    _vg, out, calls, main = generate_main
+    assert main("--think", "false") == 0
     assert json.loads((out / ve.RUN_FILE).read_text(encoding="utf-8"))["model"] == "qwen3.5:4b"
-    assert vg.main([*base, "--model", "qwen3.5:4b"]) == 0  # 같은 조건 → 이어 쓰기
+    assert main("--think", "false") == 0  # 같은 조건 → 이어 쓰기
     calls.clear()
-    assert vg.main([*base, "--model", "gemma3:4b"]) == 2
-    assert vg.main([*base, "--model", "qwen3.5:4b", "--seed", "7"]) == 2
+    assert main("--think", "false", "--model", "gemma3:4b") == 2
+    assert main("--think", "false", "--seed", "7") == 2
+    assert main("--think", "false", "--base-url", "http://10.0.0.5:11434") == 2  # 다른 Ollama 서버
+    assert main("--think", "true") == 2
     assert calls == []
     assert json.loads((out / ve.RUN_FILE).read_text(encoding="utf-8"))["model"] == "qwen3.5:4b"
+    assert not (out / ve.LOCK_FILE).exists()  # 거부해도 잠금은 풀림
+
+
+def test_generate_main_think_default_follows_model_think_setting(generate_main, monkeypatch):
+    _vg, out, calls, main = generate_main
+    assert main() == 0  # --think default, MODEL_THINK 없음 → 실제 false
+    recorded = json.loads((out / ve.RUN_FILE).read_text(encoding="utf-8"))
+    assert recorded["think"] == "default" and recorded["think_effective"] is False
+    monkeypatch.setenv("MODEL_THINK", "true")
+    calls.clear()
+    assert main() == 2  # 같은 --think default 라도 서비스가 실제로 보내는 think 가 달라짐
+    assert calls == []
+
+
+def test_effective_think_prefers_explicit_value(variant_generate, monkeypatch):
+    monkeypatch.setenv("MODEL_THINK", "true")
+    assert variant_generate.effective_think(False) is False
+    assert variant_generate.effective_think(None) is True
+    monkeypatch.delenv("MODEL_THINK")
+    assert variant_generate.effective_think(None) is False
+
+
+def test_generate_main_refuses_second_concurrent_run(generate_main, capsys):
+    _vg, out, calls, main = generate_main
+    out.mkdir()
+    (out / ve.LOCK_FILE).write_text('{"pid": 4242, "started": "2026-11-30T00:00:00+00:00"}', encoding="utf-8")
+    assert main("--think", "false") == 2
+    err = capsys.readouterr().err
+    assert "4242" in err and "지우고" in err
+    assert calls == [] and not (out / ve.RUN_FILE).exists()
+    assert (out / ve.LOCK_FILE).exists()  # 남의 잠금은 지우지 않는다
+
+
+def test_run_lock_is_exclusive_records_pid_and_releases_on_error(tmp_path):
+    with ve.run_lock(tmp_path, pid=111, now="T0"):
+        held = json.loads((tmp_path / ve.LOCK_FILE).read_text(encoding="utf-8"))
+        assert held == {"pid": 111, "started": "T0"}
+        with pytest.raises(ve.EvalStateError, match="111"), ve.run_lock(tmp_path, pid=222):
+            pass
+        assert (tmp_path / ve.LOCK_FILE).exists()  # 두 번째 시도가 첫 잠금을 지우지 않음
+    assert not (tmp_path / ve.LOCK_FILE).exists()
+    with pytest.raises(RuntimeError), ve.run_lock(tmp_path):
+        raise RuntimeError("생성 중 예외")
+    assert not (tmp_path / ve.LOCK_FILE).exists()
+
+
+def test_append_generation_skips_duplicate_id_arm(tmp_path):
+    path = tmp_path / ve.GENERATIONS
+    assert ve.append_generation(path, gen("a", "before")) is True
+    assert ve.append_generation(path, gen("a", "after")) is True
+    assert ve.append_generation(path, {**gen("a", "before"), "status": "failed"}) is False
+    rows = ve.load_jsonl(path)
+    assert [(r["id"], r["arm"]) for r in rows] == [("a", "before"), ("a", "after")]
+    assert rows[0]["status"] == "ok"
 
 
 def test_generation_code_paths_exist(variant_generate):

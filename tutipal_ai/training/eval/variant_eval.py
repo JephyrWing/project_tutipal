@@ -15,8 +15,9 @@
 
 판정 원문 codex_raw/<blind_id>.txt 옆에 <blind_id>.sha256(그 문항 원본+변형 내용 해시)을 둔다. judge 는
 해시가 지금 목록과 같을 때만 기존 판정을 재사용하고, prep 은 판정이 있는 폴더에서 목록이 바뀌면 거부한다.
-해시 파일이 하나도 없는 옛 폴더(2026-11-29 측정분)는 report 만 blind_id 로 묶어 집계하고(judge_binding=legacy_blind_id),
-judge 는 거부한다. 다시 판정하려면 새 --out-dir 에 generations.jsonl 만 복사해 prep 부터 돌린다.
+새 형식 흔적(run.json, judge_format.json, 해시 파일)이 하나도 없는 옛 폴더(2026-11-29 측정분)만 report 가
+blind_id 로 묶어 집계하고(judge_binding=legacy_blind_id), judge 는 거부한다. 흔적이 있는데 해시 없는 원문이
+있으면 옛 폴더가 아니라 해시 유실로 보고 judge·report 모두 종료 2다. 다시 판정하려면 새 --out-dir 에 generations.jsonl 만 복사해 prep 부터 돌린다.
 
 원자료(생성 결과, Codex 원문)는 저장소 밖 폴더에만 쓴다. 원본 30문항은 eval/variant_originals.jsonl 에 고정한다.
 """
@@ -36,7 +37,10 @@ import subprocess
 import sys
 import tempfile
 from collections import Counter
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 
 from data_tools.common import output_dir_problem
@@ -67,6 +71,8 @@ GEN_FAILED = "gen_failed"
 JUDGE_ERROR = "judge_error"
 UNJUDGED = "unjudged"  # 판정 원문이 없거나 형식 오류. --allow-missing 일 때만 집계하며 분모에서 뺀다
 RUN_FILE = "run.json"
+JUDGE_FORMAT = "judge_format.json"  # prep/judge 가 남기는 새 형식(해시 묶음) 표지
+LOCK_FILE = "variant_generate.lock"
 BINDING_HASH = "content_sha256"
 BINDING_LEGACY = "legacy_blind_id"
 EXIT_INCOMPLETE = 1
@@ -158,16 +164,22 @@ def sha256_text_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
 
 
-def run_fingerprint(*, model: str, options: dict, think: str, originals_path: Path,
-                    code_paths: list[Path], prompts: list[str]) -> dict:
-    """같은 출력 폴더에 이어 쓸 수 있는 조건. 하나라도 바뀌면 다른 실험이다."""
+def run_fingerprint(*, model: str, base_url: str, options: dict, think: str, think_effective: bool,
+                    originals_path: Path, code_paths: list[Path], prompts: list[str]) -> dict:
+    """같은 출력 폴더에 이어 쓸 수 있는 조건. 하나라도 바뀌면 다른 실험이다.
+
+    think 는 --think 값(default/false/true), think_effective 는 Ollama 요청에 실제로 실리는 값이다
+    (default 면 서비스 설정 MODEL_THINK 를 따른다).
+    """
     code = hashlib.sha256()
     for path in code_paths:
         code.update(path.name.encode("utf-8") + b"\0" + sha256_text_file(path).encode("ascii") + b"\0")
     return {
         "model": model,
+        "base_url": base_url.rstrip("/"),
         "options": dict(sorted(options.items())),
         "think": think,
+        "think_effective": think_effective,
         "originals_sha256": sha256_file(originals_path),
         "prompt_sha256": hashlib.sha256("\0".join(prompts).encode("utf-8")).hexdigest(),
         "code_sha256": code.hexdigest(),
@@ -194,6 +206,42 @@ def write_run_fingerprint(out: Path, fingerprint: dict) -> None:
     if not run_file.exists():
         run_file.write_text(json.dumps(fingerprint, ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
                             newline="\n")
+
+
+@contextmanager
+def run_lock(out: Path, *, pid: int | None = None, now: str | None = None) -> Iterator[None]:
+    """출력 폴더 하나에 생성 프로세스 하나. 잠금 파일을 원자적으로 만들고(O_CREAT|O_EXCL) 끝나면 지운다.
+
+    이미 있으면 EvalStateError. 잠금에는 PID·시작 시각을 적어, 죽은 프로세스가 남긴 잠금을 사람이 판단해 지울 수 있게 한다.
+    """
+    path = out / LOCK_FILE
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        try:
+            held = path.read_text(encoding="utf-8").strip()
+        except OSError:
+            held = "(읽을 수 없음)"
+        raise EvalStateError(
+            f"다른 생성 프로세스가 이 폴더를 쓰고 있다(잠금 {path}: {held}). 그 프로세스가 이미 끝났다면 "
+            "잠금 파일을 지우고 다시 실행한다.") from None
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"pid": os.getpid() if pid is None else pid,
+                       "started": now or datetime.now(UTC).isoformat(timespec="seconds")}, f)
+        yield
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def append_generation(path: Path, record: dict) -> bool:
+    """생성 결과 한 줄을 덧붙인다. 같은 (id, arm)이 이미 있으면 쓰지 않고 False."""
+    key = (record["id"], record["arm"])
+    if path.exists() and any((r["id"], r["arm"]) == key for r in load_jsonl(path)):
+        return False
+    with open(path, "a", encoding="utf-8", newline="\n") as f:
+        f.write(json.dumps(record, ensure_ascii=False) + "\n")
+    return True
 
 
 # ---------------------------------------------------------------- 블라인드 판정 목록
@@ -498,10 +546,22 @@ def _raw_texts(raw_dir: Path) -> list[Path]:
     return sorted(p for p in raw_dir.glob("*.txt") if not p.name.endswith(".err.txt"))
 
 
-def binding_mode(raw_dir: Path) -> str:
-    """판정 원문이 있는데 해시 파일이 하나도 없으면 옛 폴더(blind_id 로만 묶을 수 있음)."""
-    has_hash = raw_dir.is_dir() and any(raw_dir.glob("*.sha256"))
-    return BINDING_LEGACY if _raw_texts(raw_dir) and not has_hash else BINDING_HASH
+def binding_mode(out: Path) -> str:
+    """옛 폴더(blind_id 로만 묶을 수 있음)는 새 형식 흔적이 하나도 없을 때뿐이다.
+
+    새 형식 흔적: run.json(생성 지문), judge_format.json(prep/judge 표지), 해시 파일. 흔적이 있는데 해시가
+    없는 원문은 옛 형식이 아니라 해시 유실이다(stale_raw 로 잡아 거부).
+    """
+    raw_dir = out / CODEX_RAW
+    new_format = ((out / RUN_FILE).exists() or (out / JUDGE_FORMAT).exists()
+                  or (raw_dir.is_dir() and any(raw_dir.glob("*.sha256"))))
+    return BINDING_LEGACY if _raw_texts(raw_dir) and not new_format else BINDING_HASH
+
+
+def mark_new_format(out: Path) -> None:
+    path = out / JUDGE_FORMAT
+    if not path.exists():
+        path.write_text(json.dumps({"binding": BINDING_HASH}) + "\n", encoding="utf-8", newline="\n")
 
 
 def bound_text(item: dict, raw_dir: Path, mode: str = BINDING_HASH) -> str | None:
@@ -564,6 +624,8 @@ def cmd_prep(args: argparse.Namespace, out: Path) -> int:
             print(f"{CODEX_RAW}/ 에 판정이 있는데 새 판정 목록이 기존 목록과 다르다. 새 --out-dir 에 "
                   f"{GENERATIONS} 를 옮겨 prep 부터 다시 하거나 {CODEX_RAW}/ 를 치운다.", file=sys.stderr)
             return EXIT_INPUT
+    if binding_mode(out) == BINDING_HASH:
+        mark_new_format(out)  # 옛 폴더에는 표지를 남기지 않는다(report 가 옛 방식으로 계속 읽을 수 있게)
     write_jsonl(out / JUDGE_ITEMS, items)
     write_jsonl(out / JUDGE_KEY, key_rows)
     print(f"판정 목록 {len(items)}건(생성 성공 {sum(g['status'] == 'ok' for g in generations)}건에서 같은 내용 합침)")
@@ -610,6 +672,7 @@ def cmd_judge(args: argparse.Namespace, out: Path) -> int:
         print(f"{CODEX_RAW}/ 의 판정 {len(stale)}건이 지금 판정 목록과 내용 해시가 맞지 않거나 해시 기록이 없다"
               f"(옛 형식 포함): {', '.join(stale)}. 새 --out-dir 에서 prep 부터 다시 한다.", file=sys.stderr)
         return EXIT_INPUT
+    mark_new_format(out)
 
     def needs(item: dict) -> bool:
         text = bound_text(item, raw_dir)
@@ -642,7 +705,12 @@ def cmd_report(args: argparse.Namespace, out: Path) -> int:
         print("판정 목록이 생성 결과·원본과 맞지 않는다(prep 다시 필요):\n  " + "\n  ".join(problems), file=sys.stderr)
         return EXIT_INPUT
     raw_dir = out / CODEX_RAW
-    mode = binding_mode(raw_dir)
+    mode = binding_mode(out)
+    stale = stale_raw(items, raw_dir) if mode == BINDING_HASH else []
+    if stale:
+        print(f"새 형식 폴더인데 판정 원문 {len(stale)}건의 내용 해시가 없거나 목록과 다르다(해시 유실): "
+              f"{', '.join(stale)}. 어느 문항의 판정인지 확인할 수 없어 집계하지 않는다.", file=sys.stderr)
+        return EXIT_INPUT
     verdicts: dict[str, dict | None] = {}
     for item in items:
         text = bound_text(item, raw_dir, mode)
