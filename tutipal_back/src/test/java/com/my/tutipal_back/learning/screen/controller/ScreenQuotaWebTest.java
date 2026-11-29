@@ -69,7 +69,8 @@ class ScreenQuotaWebTest {
         when(slots.run(any(Supplier.class))).thenAnswer(inv -> ((Supplier<?>) inv.getArgument(0)).get());
         when(slots.run(any(Duration.class), any(Supplier.class)))
                 .thenAnswer(inv -> ((Supplier<?>) inv.getArgument(1)).get());
-        mvc = MockMvcBuilders.standaloneSetup(new ScreenController(new ScreenService(ai, slots, quota)))
+        mvc = MockMvcBuilders.standaloneSetup(new ScreenController(new ScreenService(ai, slots, quota,
+                mock(com.my.tutipal_back.sessions.service.StudySessionService.class))))
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();

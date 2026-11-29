@@ -18,3 +18,14 @@ test('screen request passes AbortSignal through CSRF and the actual HTTP request
  assert.equal(calls.length,2);assert.ok(calls.every(c=>c.init.signal===controller.signal))
  assert.deepEqual(JSON.parse(calls[1].init.body),{image:'synthetic',question:'question'})
 })
+
+test('screen request carries only the explicit session id and image, not role or answer policy',async t=>{
+ const original=globalThis.fetch;t.after(()=>{globalThis.fetch=original;advanceAuthGeneration()});advanceAuthGeneration()
+ let sent
+ globalThis.fetch=async(url,init)=>{
+  if(url.endsWith('/csrf'))return new Response(JSON.stringify({headerName:'X-CSRF',token:'synthetic'}))
+  sent=JSON.parse(init.body);return new Response(JSON.stringify({text:'result'}))
+ }
+ await screenApi.describe('synthetic',undefined,new AbortController().signal,10)
+ assert.deepEqual(sent,{image:'synthetic',sessionId:10})
+})

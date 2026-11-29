@@ -44,7 +44,8 @@ class ScreenServiceQuotaTest {
     private final AiSlots slots = mock(AiSlots.class);
     private final AiQuota quota = AiQuotaFixtures.quota(1, Duration.ofHours(1),
             new MutableClock(Instant.parse("2026-11-25T00:00:00Z")));
-    private final ScreenService service = new ScreenService(ai, slots, quota);
+    private final ScreenService service = new ScreenService(ai, slots, quota,
+            mock(com.my.tutipal_back.sessions.service.StudySessionService.class));
 
     @BeforeEach
     @SuppressWarnings("unchecked")
@@ -53,6 +54,8 @@ class ScreenServiceQuotaTest {
         when(slots.run(any(Duration.class), any(Supplier.class)))
                 .thenAnswer(inv -> ((Supplier<?>) inv.getArgument(1)).get());
         when(ai.complete(anyString(), anyList(), anyBoolean())).thenReturn("  화면 설명  ");
+        when(ai.complete(anyString(), anyList(), org.mockito.ArgumentMatchers.eq(true))).thenReturn(
+                "{\"status\":\"ready\",\"summary\":\"화면 설명\",\"detail\":\"개념 설명\",\"warnings\":[]}");
     }
 
     // S1

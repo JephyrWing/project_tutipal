@@ -1,4 +1,5 @@
 import { quotaWaitMs } from './quotaRetry.js'
+import { screenResult } from './screenResult.js'
 
 /**
  * One widget's capture/analysis/recording lifetime. No image is retained here.
@@ -55,6 +56,14 @@ export function createScreenAnalysis({ capture, describe, observe, onAnswer, onS
       if (!await targetIsCurrent(current, snapshot?.sourceId)) return undefined
       return current() && summary === snapshot ? snapshot?.text : undefined
     },
+    async resultForDisplay() {
+      const ownRevision = revision
+      const current = () => running && !deleting && revision === ownRevision
+      if (!current()) return undefined
+      const snapshot = summary
+      if (!await targetIsCurrent(current, snapshot?.sourceId)) return undefined
+      return current() && summary === snapshot ? snapshot?.result : undefined
+    },
     async look(question) {
       if (!running || deleting) return
       const ownRevision = revision
@@ -96,22 +105,25 @@ export function createScreenAnalysis({ capture, describe, observe, onAnswer, onS
         if (cap.changed) { summary = null; onResult(null) }
         if (!question && now() < autoPausedUntil) { onPaused(); return }
         if (!question && !cap.changed && !retry) {
-          await record(null)
+          if (summary?.text) await record(null)
           return
         }
         const answer = await describe(cap.image, question, controller.signal)
         if (!current() || !await targetIsCurrent(current, cap.sourceId)) return
+        const result = screenResult(answer)
         // Only a successful automatic summary acknowledges the captured screen.
         // A question must not consume the next automatic summary either.
         if (!question) {
           retry = false
-          summary = { text: answer, sourceId: cap.sourceId }
-          onResult(answer.trim() ? answer : null)
+          summary = { text: result.summary || undefined, sourceId: cap.sourceId, result }
+          onResult(result.text ? result : null)
         }
-        onAnswer(answer, !!question)
-        if (!question) await record(answer)
+        onAnswer(result.text, !!question)
+        if (!question && result.summary) await record(result.summary)
       } catch (error) {
         if (!current()) return
+        summary = null
+        onResult(null)
         retry = true
         lastSeen = now() // Failed analysis is not counted as observed learning time.
         const wait = question ? null : quotaWaitMs(error, now())
