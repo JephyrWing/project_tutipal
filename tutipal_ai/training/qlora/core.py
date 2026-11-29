@@ -272,6 +272,51 @@ def adapter_key_to_base(key: str) -> tuple[str, str]:
     return "model.language_model." + m.group(1) + ".weight", m.group(2)
 
 
+SAFETENSORS_HEADER_MAX = 100 * 2**20
+
+
+def safetensors_keys(path: str | os.PathLike) -> list[str]:
+    """safetensors 파일의 텐서 이름 목록. 헤더(8바이트 길이 + JSON)만 읽어서 torch 없이 동작한다."""
+    with open(path, "rb") as f:
+        raw = f.read(8)
+        if len(raw) != 8:
+            raise ValueError(f"{os.fspath(path)}: safetensors 헤더가 없다")
+        n = int.from_bytes(raw, "little")
+        if not 0 < n <= SAFETENSORS_HEADER_MAX:
+            raise ValueError(f"{os.fspath(path)}: safetensors 헤더 길이가 이상하다({n})")
+        header = f.read(n)
+    if len(header) != n:
+        raise ValueError(f"{os.fspath(path)}: safetensors 헤더가 잘렸다")
+    try:
+        obj = json.loads(header)
+    except (ValueError, RecursionError):
+        raise ValueError(f"{os.fspath(path)}: safetensors 헤더가 JSON 이 아니다") from None
+    if not isinstance(obj, dict):
+        raise ValueError(f"{os.fspath(path)}: safetensors 헤더가 JSON 객체가 아니다")  # noqa: TRY004 - 입력 형식 오류는 ValueError 로 통일(CLI 가 종료 2로 바꿈)
+    return [k for k in obj if k != "__metadata__"]
+
+
+def plan_merge(adapter_keys: Sequence[str], base_names: Sequence[str]) -> dict[str, dict[str, str]]:
+    """병합 계획 {베이스 가중치 이름: {"A": 어댑터 키, "B": 어댑터 키}}. 쓰기 전에 전부 검사한다.
+
+    예상하지 못한 키, lora_A·lora_B 짝이 안 맞는 가중치, 베이스 인덱스에 없는 가중치, 빈 어댑터는 ValueError.
+    """
+    plan: dict[str, dict[str, str]] = {}
+    for key in adapter_keys:
+        name, side = adapter_key_to_base(key)
+        plan.setdefault(name, {})[side] = key
+    if not plan:
+        raise ValueError("어댑터 가중치가 없다")
+    broken = sorted(n for n, p in plan.items() if set(p) != {"A", "B"})
+    if broken:
+        raise ValueError(f"lora_A·lora_B 짝이 안 맞는 가중치 {len(broken)}개: {broken[:5]}")
+    base = set(base_names)
+    missing = sorted(n for n in plan if n not in base)
+    if missing:
+        raise ValueError(f"베이스 인덱스에 없는 어댑터 가중치 {len(missing)}개: {missing[:5]}")
+    return plan
+
+
 def lora_scale(adapter_config: Mapping[str, Any]) -> float:
     return float(adapter_config["lora_alpha"]) / float(adapter_config["r"])
 

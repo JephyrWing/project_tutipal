@@ -77,6 +77,26 @@ def test_check_rows_counts_each_mismatch():
     assert check_data.check_rows([two_turn])["bad_roles"] == 1
 
 
+@pytest.mark.parametrize("messages", [
+    ["문자열 항목", *_row()["messages"]],                      # 객체가 아닌 항목이 섞임
+    [*_row()["messages"][:2], {"role": "assistant", "content": 1}],  # content 가 문자열이 아님
+    [{"content": "x"}, *_row()["messages"][1:]],               # role 없음
+    "messages 가 문자열",
+    None,
+])
+def test_check_rows_counts_malformed_messages_without_crashing(messages):
+    s = check_data.check_rows([{**_row(), "messages": messages}, _row()])
+    assert s["bad_messages"] == 1 and check_data.problems(s) == 1
+
+
+def test_check_data_cli_malformed_messages_exit_1(tmp_path):
+    f = tmp_path / "bad.jsonl"
+    f.write_text(json.dumps({**_row(), "messages": [1, 2, 3]}) + "\n", encoding="utf-8")
+    with pytest.raises(SystemExit) as exc:
+        check_data.main(["--data", str(f), "--quizai", str(QUIZAI)])
+    assert exc.value.code == 1
+
+
 def test_check_data_cli_exit_codes(tmp_path):
     good = tmp_path / "good.jsonl"
     good.write_text(json.dumps(_row(), ensure_ascii=False) + "\n", encoding="utf-8")
@@ -531,6 +551,125 @@ def test_merge_refuses_unidentifiable_base(tmp_path):
         merge_adapter.main(["--adapter", str(adapter), "--out", str(tmp_path / "merged"), "--base", str(base)])
     assert exc.value.code == 2
     assert not (tmp_path / "merged").exists()
+
+
+# ---------- 병합: 쓰기 전 대조, 임시 폴더 → rename ----------
+
+KEY_A = "base_model.model.model.layers.0.mlp.down_proj.lora_A.weight"
+KEY_B = KEY_A.replace("lora_A", "lora_B")
+BASE_NAME = "model.language_model.layers.0.mlp.down_proj.weight"
+
+
+def _fake_safetensors(path, keys):
+    header = json.dumps({k: {"dtype": "F32", "shape": [1], "data_offsets": [0, 4]} for k in keys}
+                        | {"__metadata__": {"format": "pt"}}).encode()
+    path.write_bytes(len(header).to_bytes(8, "little") + header + b"\0" * 4)
+
+
+def test_safetensors_keys_reads_header_only(tmp_path):
+    f = tmp_path / "a.safetensors"
+    _fake_safetensors(f, [KEY_A, KEY_B])
+    assert core.safetensors_keys(f) == [KEY_A, KEY_B]
+    for raw in (b"", b"\x05\0\0\0\0\0\0\0{}", (2**40).to_bytes(8, "little"), (2).to_bytes(8, "little") + b"[]"):
+        (tmp_path / "bad.safetensors").write_bytes(raw)
+        with pytest.raises(ValueError):
+            core.safetensors_keys(tmp_path / "bad.safetensors")
+
+
+def test_plan_merge():
+    assert core.plan_merge([KEY_A, KEY_B], [BASE_NAME, "lm_head.weight"]) == {BASE_NAME: {"A": KEY_A, "B": KEY_B}}
+    with pytest.raises(ValueError, match="베이스 인덱스에 없는"):
+        core.plan_merge([KEY_A, KEY_B], ["lm_head.weight"])
+    with pytest.raises(ValueError, match="짝"):
+        core.plan_merge([KEY_A], [BASE_NAME])
+    with pytest.raises(ValueError):
+        core.plan_merge([], [BASE_NAME])
+    with pytest.raises(ValueError):
+        core.plan_merge(["base_model.model.lm_head.lora_A.weight"], [BASE_NAME])
+
+
+def test_write_atomically_success_leaves_only_final_folder(tmp_path):
+    out = tmp_path / "merged"
+
+    def write(dest):
+        (dest / "model-00001.safetensors").write_bytes(b"x")
+        return 1
+
+    assert merge_adapter.write_atomically(out, write) == 1
+    assert (out / "model-00001.safetensors").read_bytes() == b"x"
+    assert not merge_adapter.partial_dir(out).exists()
+
+
+@pytest.mark.parametrize("error", [RuntimeError("disk full"), SystemExit(2)])
+def test_write_atomically_failure_leaves_nothing(tmp_path, error):
+    out = tmp_path / "merged"
+
+    def write(dest):
+        (dest / "model-00001.safetensors").write_bytes(b"half")
+        raise error
+
+    with pytest.raises(type(error)):
+        merge_adapter.write_atomically(out, write)
+    assert not out.exists()
+    assert not merge_adapter.partial_dir(out).exists()
+
+
+def test_write_atomically_refuses_existing_folders(tmp_path):
+    out = tmp_path / "merged"
+    out.mkdir()
+    (out / "keep.txt").write_text("keep", encoding="utf-8")
+    with pytest.raises(FileExistsError):
+        merge_adapter.write_atomically(out, lambda d: None)
+    assert (out / "keep.txt").read_text(encoding="utf-8") == "keep"
+
+
+def _merge_inputs(tmp_path, adapter_keys, base_names):
+    adapter = _adapter(tmp_path, record={"model": core.DEFAULT_MODEL, "revision": REV_A})
+    _fake_safetensors(adapter / "adapter_model.safetensors", adapter_keys)
+    base = _snap(tmp_path, rev=REV_A)
+    base.mkdir(parents=True)
+    (base / "model.safetensors.index.json").write_text(
+        json.dumps({"weight_map": {n: "model-00001.safetensors" for n in base_names}}), encoding="utf-8")
+    return adapter, base
+
+
+def test_merge_missing_base_weight_exits_2_before_writing(tmp_path, capsys):
+    adapter, base = _merge_inputs(tmp_path, [KEY_A, KEY_B], ["lm_head.weight"])
+    out = tmp_path / "merged"
+    with pytest.raises(SystemExit) as exc:
+        merge_adapter.main(["--adapter", str(adapter), "--out", str(out), "--base", str(base)])
+    assert exc.value.code == 2
+    assert "베이스 인덱스에 없는" in capsys.readouterr().err
+    assert not out.exists()
+    assert not merge_adapter.partial_dir(out).exists()
+
+
+def test_merge_refuses_existing_out_or_partial(tmp_path):
+    adapter, base = _merge_inputs(tmp_path, [KEY_A, KEY_B], [BASE_NAME])
+    out = tmp_path / "merged"
+    merge_adapter.partial_dir(out).mkdir()
+    with pytest.raises(SystemExit) as exc:
+        merge_adapter.main(["--adapter", str(adapter), "--out", str(out), "--base", str(base)])
+    assert exc.value.code == 2
+    assert not out.exists()
+
+
+def test_merge_end_to_end_with_safetensors(tmp_path):
+    torch = pytest.importorskip("torch")
+    st = pytest.importorskip("safetensors.torch")
+    adapter, base = _merge_inputs(tmp_path, [KEY_A, KEY_B], [BASE_NAME, "lm_head.weight"])
+    a, b = torch.ones(2, 3), torch.full((4, 2), 0.5)
+    st.save_file({KEY_A: a, KEY_B: b}, str(adapter / "adapter_model.safetensors"))
+    w, head = torch.zeros(4, 3, dtype=torch.bfloat16), torch.ones(5, 3, dtype=torch.bfloat16)
+    st.save_file({BASE_NAME: w, "lm_head.weight": head}, str(base / "model-00001.safetensors"))
+    (base / "config.json").write_text("{}", encoding="utf-8")
+    out = tmp_path / "merged"
+    merge_adapter.main(["--adapter", str(adapter), "--out", str(out), "--base", str(base)])
+    assert not merge_adapter.partial_dir(out).exists()
+    assert (out / "config.json").exists()
+    index = json.loads((out / "model.safetensors.index.json").read_text(encoding="utf-8"))
+    merged = st.load_file(str(out / index["weight_map"][BASE_NAME]))[BASE_NAME]
+    assert torch.allclose(merged.float(), (b @ a) * 2.0)  # scale = alpha 32 / r 16
 
 
 # ---------- 응답 부분만 loss (torch 가 있을 때만) ----------

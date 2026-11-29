@@ -308,7 +308,7 @@ Ollama는 이 모델의 LoRA 어댑터를 직접 못 읽으므로 병합한 뒤 
 
 ```powershell
 # 1) 병합(bf16, 베이스는 HF 캐시 스냅샷. 캐시 위치가 다르면 HF_HUB_CACHE, 또는 --base / TUTIPAL_QLORA_BASE 로 스냅샷 폴더)
-#    --out 폴더는 merge_adapter 가 만든다
+#    --out 폴더는 merge_adapter 가 만든다(이미 있으면 거부). <out>.partial 에 쓴 뒤 성공하면 이름을 바꾼다
 & $T\.venv\Scripts\python.exe -m qlora.merge_adapter --adapter $RUN\adapter --out $RUN\merged
 # 2) bf16 GGUF. convert_hf_to_gguf.py 는 출력 폴더를 만들지 않으므로 먼저 만든다
 New-Item -ItemType Directory -Force $RUN\gguf | Out-Null
@@ -321,7 +321,8 @@ ollama create tutipal-grader-v4lt129 -f $RUN\gguf\Modelfile
 ```
 
 - Git Bash라면 폴더 만들기는 `mkdir -p "$RUN/gguf"`다. `ollama create`는 Ollama가 실행 중이어야 한다.
-- 병합은 어댑터의 베이스 기록(`adapter\base_model.json`, `<run>\run_meta.json`, `adapter_config.json`의 `base_model_name_or_path`·`revision`)을 모두 모아 서로 맞는지 보고(기록이 없는 칸은 빼고 비교), 맞으면 `--base`의 모델 이름·리비전과 대조한다. 기록끼리 모순이거나 `--base`와 다르면 출력 폴더를 만들기 전에 종료 코드 2로 끝난다. `--base`는 HF 캐시 스냅샷 폴더(`...\models--<org>--<name>\snapshots\<리비전>`) 모양이어야 이름·리비전을 확인할 수 있다(다른 곳에 복사한 폴더는 거부). 리비전 기록이 없는 어댑터는 모델 이름만 확인하고 경고를 낸다.
+- 병합은 어댑터의 베이스 기록(`adapter\base_model.json`, `<run>\run_meta.json`, `adapter_config.json`의 `base_model_name_or_path`·`revision`)을 모두 모아 서로 맞는지 보고(기록이 없는 칸은 빼고 비교), 맞으면 `--base`의 모델 이름·리비전과 대조한다. 기록끼리 모순이거나 `--base`와 다르면 출력 폴더를 만들기 전에 종료 코드 2로 끝난다. 어댑터 가중치 이름(safetensors 헤더)과 베이스 인덱스 대조도 쓰기 전에 끝내서, 베이스에 없는 가중치나 lora_A·B 짝이 안 맞는 어댑터는 종료 2로 거부한다.
+- 병합 결과는 같은 부모의 `<out>.partial`에 쓰고 다 끝나면 `<out>`으로 이름을 바꾼다. 도중에 실패하면 임시 폴더를 지우므로 `<out>`은 완성됐을 때만 생긴다. `<out>`이 이미 있거나, 강제 종료 등으로 `<out>.partial`이 남아 있으면 종료 2로 거부한다(남은 폴더는 확인한 뒤 직접 지운다). `--base`는 HF 캐시 스냅샷 폴더(`...\models--<org>--<name>\snapshots\<리비전>`) 모양이어야 이름·리비전을 확인할 수 있다(다른 곳에 복사한 폴더는 거부). 리비전 기록이 없는 어댑터는 모델 이름만 확인하고 경고를 낸다.
 - 병합 결과는 nf4로 학습한 "4bit 베이스 + 어댑터"와 비트 단위로 같지 않고, 배포는 Q4_K_M이다. 그래서 **정확도는 반드시 Ollama에 올린 GGUF로** `run_eval`로 잰다.
 - 등록이 끝나면 `$RUN\merged`와 `*-bf16.gguf`는 지워도 된다(어댑터와 Q4 GGUF만 보관).
 
