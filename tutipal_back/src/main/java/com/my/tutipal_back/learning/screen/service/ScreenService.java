@@ -15,7 +15,7 @@ import com.my.tutipal_back.ai.quota.AiQuota;
 import com.my.tutipal_back.common.exception.ApiException;
 
 /**
- * 화면 요약 · 화면 질문 (로컬 비전 모델, MODEL_NAME — 기본 gemma3:4b). 이미지와 결과는 저장하지 않고, 로그에도 남기지 않는다.
+ * 화면 요약 · 화면 질문 (로컬 비전 모델, MODEL_NAME — 기본 qwen3.5:4b). 이미지와 결과는 저장하지 않고, 로그에도 남기지 않는다.
  * 사용자별 한도(PT-97): 요약은 SCREEN_AUTO, 질문은 SCREEN_MANUAL 로 따로 센다. GPU 동시 제한은 AiSlots.
  */
 @Service

@@ -148,7 +148,7 @@ Electron 앱 ──HTTPS/WSS──▶ tutipal.<도메인> ─(Cloudflare Tunnel 
                                                                          │
                                                          cloudflared ─▶ FastAPI(fastapi:8000, 127.0.0.1:8000)
                                                                          │
-                                                         Windows Ollama(GPU: gemma3:4b, bge-m3, 이후 채점 모델)
+                                                         Windows Ollama(GPU: qwen3.5:4b, bge-m3, 이후 채점 모델)
 ```
 
 | 구분 | EC2 (`infra/docker-compose.prod.yml`) | 팀 PC (`infra/docker-compose.ai-node.yml`) |
@@ -179,7 +179,7 @@ Electron 앱 ──HTTPS/WSS──▶ tutipal.<도메인> ─(Cloudflare Tunnel 
 필요: Windows + NVIDIA GPU, Docker Desktop(WSL2), Windows용 Ollama.
 
 ```powershell
-ollama pull gemma3:4b
+ollama pull qwen3.5:4b
 ollama pull bge-m3
 Copy-Item infra/.env.ai-node.example infra/.env.ai-node
 # AI_INTERNAL_KEY(EC2와 같은 값), CLOUDFLARE_AI_TUNNEL_TOKEN, 필요하면 FOCUS_MODEL_DIR/PATH/SHA256을 실제 값으로
@@ -243,7 +243,7 @@ rm -f "$HA" "$H"
 
 - **첫 응답 시간**: 요청을 보낸 뒤 첫 `delta`(답변 첫 조각)를 받기까지. `/v1/chat`은 응답 헤더를 바로 보내므로 curl의 `time_starttransfer`는 첫 조각 시간이 아니다. 아래 스크립트로 잰다.
 - **완료 시간**: 마지막 줄까지 받은 시간(`time_total`, 스크립트의 `total`).
-- **콜드/웜**: 콜드는 PC에서 `ollama stop gemma3:4b`(또는 keep-alive 시간 경과) 직후 첫 요청, 웜은 바로 이어지는 요청.
+- **콜드/웜**: 콜드는 PC에서 `ollama stop qwen3.5:4b`(또는 keep-alive 시간 경과) 직후 첫 요청, 웜은 바로 이어지는 요청.
 - **반복**: 콜드 3회, 웜 10회 이상. 중앙값과 최댓값을 적는다. 100초에 가까운 값이 있으면 7.8의 위험으로 따로 표시한다.
 
 헤더 파일 `$H`(Access 토큰 + 내부 키)는 7.5와 같은 방법으로 만들고 끝나면 지운다.
