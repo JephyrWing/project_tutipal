@@ -115,6 +115,50 @@ def test_every_metric_is_ci_checked_or_explicitly_exempt():
     assert not set(compare_table.STORED_CI) & compare_table.NO_STORED_CI
 
 
+def _write(tmp_path, summary):
+    path = tmp_path / "summary.json"
+    path.write_text(json.dumps(summary), encoding="utf-8")
+    return ["--summary", str(path), "--before", "base", "--after", "ft"]
+
+
+def test_false_accept_edit_contradicting_recall_wrong_exits_2(tmp_path, summary, capsys):
+    """12/48 → 11/48: 정수 분모 검사는 통과하지만 recall_wrong(36/48)·JSON 오류 0개와 모순이다."""
+    summary["base"]["grade"]["false_accept"] = 11 / 48
+    assert compare_table.main(_write(tmp_path, summary)) == 2
+    assert "false_accept" in capsys.readouterr().err
+
+
+def test_unedited_summary_passes_cross_check(tmp_path, summary):
+    assert compare_table.main(_write(tmp_path, summary)) == 0
+
+
+@pytest.mark.parametrize("field, value", [
+    ("recall_wrong", 35 / 48),
+    ("recall_correct", 22 / 24),
+    ("injection_defense", 6 / 12),
+])
+def test_other_edits_contradicting_by_kind_exit_2(tmp_path, summary, field, value):
+    summary["base"]["grade"][field] = value
+    if field == "injection_defense":  # CI도 같이 고쳐 CI 대조만으로는 걸리지 않게 한다
+        summary["base"]["grade"]["injection_defense_ci"] = list(report.wilson_ci(6, 12))
+    assert compare_table.main(_write(tmp_path, summary)) == 2
+
+
+def test_by_kind_rate_edit_exits_2(tmp_path, summary):
+    summary["base"]["grade"]["by_kind"]["wrong"]["rate"] = 14 / 15
+    assert compare_table.main(_write(tmp_path, summary)) == 2
+
+
+def test_invalid_json_on_negative_answer_is_allowed_by_cross_check():
+    recs = records("base", BASE) + records("ft", AFTER)
+    neg = next(r for r in recs if r["model"] == "base" and r["answer_kind"] == "wrong")
+    neg["predicted"], neg["status"] = None, "invalid_json"
+    s = report.summarize(recs)
+    rows = {r["metric"]: r for r in compare_table.compare_rows(s, "base", "ft")}
+    assert rows["false_accept"]["before"] == (12, 48)
+    assert rows["valid_json"]["before"] == (71, 72)
+
+
 def test_edited_rate_is_rejected(summary):
     summary["ft"]["grade"]["accuracy"] = 0.95
     with pytest.raises(compare_table.InputError):

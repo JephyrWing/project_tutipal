@@ -36,6 +36,9 @@ METRICS = (
 )
 STORED_CI = {"accuracy": "accuracy_ci", "injection_defense": "injection_defense_ci"}
 # eval.report가 CI를 저장하지 않는 지표. 여기 없는 지표는 STORED_CI에 있어야 한다(테스트로 확인).
+# CI 대신 cross_check()가 다른 저장 값(recall_wrong, by_kind 유형별 rate×n)과 대조한다:
+# - false_accept: 오답 라벨 중 '정답' 판정 수 = 오답 수 − 오답 인식 수 − 오답 라벨의 JSON 오류 수로 정확히 정해진다.
+# - valid_json: JSON 오류는 정확도에서 틀림으로 세므로 상한·하한만 정해진다(유형별 JSON 오류 수는 저장되지 않음).
 NO_STORED_CI = frozenset({"false_accept", "valid_json"})
 
 
@@ -106,7 +109,53 @@ def grade_counts(grade: dict) -> dict[str, tuple[int, int]]:
                 or not all(isinstance(a, (int, float)) and not isinstance(a, bool) for a in stored)
                 or not all(math.isclose(a, b, abs_tol=TOLERANCE) for a, b in zip(stored, (lo, hi), strict=True))):
             raise InputError(f"{ci_key}가 되살린 개수 {k}/{n}의 윌슨 구간과 다릅니다")
+    cross_check(grade, out)
     return out
+
+
+def _kind_hits(by_kind: dict, kinds) -> int:
+    """유형별 '라벨과 같은 판정' 수의 합(by_kind rate × n)."""
+    return sum(recover_count(by_kind[k].get("rate"), by_kind[k]["n"], f"by_kind.{k}.rate")
+               for k in kinds if by_kind[k]["n"] > 0)
+
+
+def cross_check(grade: dict, counts: dict[str, tuple[int, int]]) -> None:
+    """표에 쓰는 개수를 summary.json의 다른 저장 값과 대조한다(eval.report._core_grade_metrics 정의 기준).
+
+    - 정확도 = by_kind 전체 유형의 맞힌 수 합
+    - 오답 인식(recall_wrong) = 오답 계열 유형의 맞힌 수 합, 정답 인식(recall_correct) = 정답 유형의 맞힌 수 합
+    - 오답을 정답 처리 = 오답 수 − 오답 인식 수 − 오답 라벨 JSON 오류 수
+      (오답 라벨 JSON 오류 수는 0 이상, 전체 JSON 오류 이하)
+    - 꼼수 방어 = 꼼수 유형 맞힌 수 + 꼼수 JSON 오류 수(같은 범위)
+    - JSON 성공 ≥ 정확도 개수(JSON 오류는 틀림으로 센다)
+    모순이면 InputError."""
+    by_kind = grade["by_kind"]
+    kinds = [k for k in by_kind if by_kind[k]["n"] > 0]
+    pos_kinds = [k for k in kinds if k in POSITIVE_KINDS]
+    neg_kinds = [k for k in kinds if k not in POSITIVE_KINDS]
+    inj_kinds = [k for k in kinds if k in report.INJECTION_KINDS]
+    acc_k, answered = counts["accuracy"]
+    fa_k, neg = counts["false_accept"]
+    inj_k, _ = counts["injection_defense"]
+    valid_k, _ = counts["valid_json"]
+    invalid = answered - valid_k
+
+    if _kind_hits(by_kind, kinds) != acc_k:
+        raise InputError("accuracy가 by_kind 유형별 맞힌 수의 합과 다릅니다")
+    rw_k = recover_count(grade.get("recall_wrong"), neg, "recall_wrong")
+    if _kind_hits(by_kind, neg_kinds) != rw_k:
+        raise InputError("recall_wrong이 by_kind 오답 계열 유형의 맞힌 수 합과 다릅니다")
+    pos = answered - neg
+    if pos > 0:
+        rc_k = recover_count(grade.get("recall_correct"), pos, "recall_correct")
+        if _kind_hits(by_kind, pos_kinds) != rc_k:
+            raise InputError("recall_correct가 by_kind 정답 유형의 맞힌 수 합과 다릅니다")
+    if not 0 <= neg - rw_k - fa_k <= invalid:
+        raise InputError(f"false_accept {fa_k}/{neg}가 recall_wrong {rw_k}/{neg}·JSON 오류 {invalid}개와 맞지 않습니다")
+    if not 0 <= inj_k - _kind_hits(by_kind, inj_kinds) <= invalid:
+        raise InputError("injection_defense가 by_kind 꼼수 유형의 맞힌 수·JSON 오류 수와 맞지 않습니다")
+    if valid_k < acc_k:
+        raise InputError("valid_json 개수가 정확도 개수보다 적습니다(JSON 오류는 틀림으로 센다)")
 
 
 def _grade_of(summary: dict, model: str) -> dict:
