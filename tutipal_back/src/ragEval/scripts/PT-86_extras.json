@@ -212,5 +212,86 @@
       "decision_needed": null
     },
     "subset_new60_signs": "char800-v1: MRR + (same), Hit -1 (main 0), source - (same); section-v1: MRR +, Hit +, source - (all same as main)"
+  },
+  "sealed_v3_hybrid3": {
+    "status": "measured 2026-11-29 KST (one run per row) after the pre-registration commit; harness only, Spring unchanged",
+    "report_sections": "docs/PT-86_RAG_EVAL.md sections 17 (review, switched to implementation), 18 (pre-registered), 19 (results), 20 (judgement), 21 (next steps)",
+    "decision": "PM 2026-11-29: target design graph + BM25 + cosine hybrid RAG + reranker; build graph retrieval in the harness and measure on sealed-v3",
+    "preregistered_commit": "da419a6cb645c4ed72a8d63ef9fa215a9edf8f9b",
+    "graph_extraction": {
+      "model": "qwen3.5:4b via Ollama 0.40.18 /api/chat, think=false, format=json, temperature 0, seed 42 (retry seed 43), num_ctx 4096, num_predict 1024; RTX 3060 Laptop 6GB",
+      "char800-v1": {
+        "chunks": 95,
+        "failed": 0,
+        "retried": 0,
+        "empty": 0,
+        "per_chunk_mean_s": 3.45,
+        "p50_s": 3.16,
+        "p95_s": 5.42,
+        "total_s": 327.8,
+        "nodes_edges": {
+          "session-a": [
+            432,
+            362
+          ],
+          "session-b": [
+            412,
+            290
+          ]
+        },
+        "cache_sha256": "26c5bda75241c429bf7e8f101721588a392f954fa7713860cbdc6cc2a87bb73f"
+      },
+      "section-v1": {
+        "chunks": 131,
+        "failed": 0,
+        "retried": 0,
+        "empty": 0,
+        "per_chunk_mean_s": 2.91,
+        "p50_s": 2.74,
+        "p95_s": 4.98,
+        "total_s": 381.8,
+        "nodes_edges": {
+          "session-a": [
+            500,
+            422
+          ],
+          "session-b": [
+            420,
+            339
+          ]
+        },
+        "cache_sha256": "011b8f54d23bf3fcf847db0bfdcd05448c2455a3d6ab088e235a7dda736c6142"
+      }
+    },
+    "query_side": "dictionary string match on normalised text, no model call; score = matched + 0.5 x 1-hop neighbours; 83/90 sealed-v3 queries matched at least one entity (both chunkers)",
+    "empty_set_check": "empty-result query sets equal the v3 cosine row of the same chunker for all four rows",
+    "fastapi": {
+      "code": "this branch tutipal_ai, PT-110 venv",
+      "working_set_mb": {
+        "rerank_disabled": 171.2,
+        "a_loaded_idle": 571.2,
+        "peak": 681.3
+      },
+      "increase_mb": 510,
+      "cpu_s_per_query": {
+        "char800-v1": 1.84,
+        "section-v1": 1.78
+      }
+    },
+    "adoption": {
+      "primary_chunker": "char800-v1",
+      "hybrid3_rrf": {
+        "rule_met": false,
+        "evidence": "cosine -> hybrid3: MRR@3 0.8380 -> 0.8056 (-0.032), Hit@3 67 -> 67, no-answer 2/18 -> 2/18, source consistency 0.8639 -> 0.7952 (worse)"
+      },
+      "hybrid3_rrf_rerank_a": {
+        "rule_met": false,
+        "evidence": "MRR@3 0.8380 -> 0.7824 (-0.056), Hit@3 67 -> 64, source consistency 0.8639 -> 0.7714 (worse); rerank p95 1.12 s (met), t3.large 1.7-2.8 s (straddles 2 s: on hold), working set +510 MB (met)"
+      },
+      "secondary_section_v1": "hybrid3: MRR 0.8889 -> 0.8403, Hit 67 -> 65, source 0.8187 -> 0.7746; hybrid3+a: MRR 0.8704, Hit 66, source 0.7700; both not met",
+      "default_changed": false,
+      "decision_needed": null
+    },
+    "subset_new60_signs": "same sign as the main comparison except char800 hybrid3 Hit (main 0, new60 -1) and section hybrid3+a Hit (main -1, new60 0)"
   }
 }
