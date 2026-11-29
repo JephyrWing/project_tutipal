@@ -133,7 +133,8 @@ class DemoSeedPostgresTest {
         long devOne = jdbc.queryForObject("SELECT id FROM users WHERE provider_id = 'dev-1'", Long.class);
         long otherRoom = room("OTHER1", devOne);
         long otherQuiz = jdbc.queryForObject("INSERT INTO quizzes (created_at, updated_at, session_id, type, question,"
-                + " model_answer) VALUES (now(), now(), ?, 'TEXT', 'q', 'a') RETURNING id", Long.class, otherRoom);
+                + " model_answer, closes_at) VALUES (now(), now(), ?, 'TEXT', 'q', 'a', now()) RETURNING id", Long.class,
+                otherRoom);
         jdbc.update("INSERT INTO quiz_answers (created_at, updated_at, quiz_id, user_id, text) VALUES (now(), now(), ?, ?, 't')",
                 otherQuiz, outsider);
         jdbc.update("INSERT INTO notices (created_at, updated_at, session_id, author_id, title, body)"
