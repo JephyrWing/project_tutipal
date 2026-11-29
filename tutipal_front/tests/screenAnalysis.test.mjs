@@ -9,7 +9,7 @@ test('display result is cleared before a changed frame fails, never replaced by 
   const { engine } = setup({ onResult: value => results.push(value),
     capture: async () => ({status:'ok', changed:true, image:'synthetic'}),
     describe: async () => { if (++calls === 2) throw Error('failed'); return 'current summary' } })
-  await engine.look(); assert.equal(results.at(-1), 'current summary')
+  await engine.look(); assert.equal(results.at(-1).summary, 'current summary')
   await engine.look(); assert.equal(results.at(-1), null)
 })
 
@@ -23,7 +23,7 @@ for (const boundary of ['pause', 'reset', 'delete']) test(`display result ${boun
   else if (boundary === 'delete') engine.deletion(true)
   else engine.reset()
   pending.resolve('late'); await flight
-  assert.equal(results.at(-1), null); assert.ok(!results.includes('late'))
+  assert.equal(results.at(-1), null); assert.ok(!results.some(value => value?.summary === 'late'))
 })
 function setup(overrides = {}) {
   const seen = { captures: 0, descriptions: 0, records: [], answers: [], suggestions: [], errors: [], gone: [] }
