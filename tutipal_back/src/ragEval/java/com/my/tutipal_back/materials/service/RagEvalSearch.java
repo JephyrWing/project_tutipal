@@ -63,7 +63,7 @@ final class RagEvalSearch {
     }
 
     static void run(Map<String, String> args) throws Exception {
-        String split = args.getOrDefault("split", "dev");
+        String split = RagEvalMain.split(args);   // "sealed" + --set v2 -> "sealed-v2"
         String chunker = args.getOrDefault("chunker", Chunker.CHAR_V1);
         String mode = args.getOrDefault("mode", "cosine");
         boolean rerank = "rerank".equals(mode);
@@ -72,18 +72,16 @@ final class RagEvalSearch {
         Duration timeout = RagEvalMain.duration(args.getOrDefault("timeout", "10s"));
         Path resultDir = RagEvalMain.OUT.resolve("results");
         Files.createDirectories(resultDir);
-        String rowId = split + "_" + chunker + "_" + label + (rerank ? "_n" + candidates : "");
+        String rowId = RagEvalMain.rowId(split, chunker, label, rerank, candidates);
 
-        boolean isSealed = "sealed".equals(split);
+        RagEvalMain.SealedSet sealedSet = RagEvalMain.SealedSet.ofSplit(split);
+        boolean isSealed = sealedSet != null;
 
         // ---- preflight: everything that can fail without scoring a query, BEFORE the sealed marker ----
         Map<String, Object> sealed = null;
         if (isSealed) {
-            sealed = RagEvalMain.requireSealedUnchanged(RagEvalMain.ROOT);   // mismatch -> abort
-            Path report = Path.of("../docs/PT-86_RAG_EVAL.md");
-            if (!Files.exists(report) || !Files.readString(report).contains("## 3. 동결 결정")) {
-                throw new IllegalStateException("write the frozen decisions into docs/PT-86_RAG_EVAL.md before sealed");
-            }
+            sealed = RagEvalMain.requireSealedUnchanged(RagEvalMain.ROOT, sealedSet);   // mismatch -> abort
+            RagEvalMain.requireFrozenDecisions(Path.of("../docs/PT-86_RAG_EVAL.md"), sealedSet);
             if (Files.exists(SealedRunGuard.marker(resultDir, rowId)) && !SealedRunGuard.retryAllowed(resultDir, rowId)) {
                 throw new IllegalStateException("sealed row already scored once: " + rowId);
             }

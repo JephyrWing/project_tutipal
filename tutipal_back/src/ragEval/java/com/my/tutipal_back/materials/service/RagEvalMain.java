@@ -31,8 +31,9 @@ import tools.jackson.databind.json.JsonMapper;
  * PT-86 RAG evaluation harness (Gradle task ragEval; not part of test/build). Commands:
  * <pre>
  * embed  --base-url URL --key K                 corpus chunks (both chunkers) + all queries -> embedding cache
- * search --split dev|sealed --chunker C --mode cosine|rerank [--label L --candidates N --rerank-url URL
- *        --key K --timeout 10s --model M --force]  one result row
+ * search --split dev|sealed [--set v1|v2] --chunker C --mode cosine|rerank [--label L --candidates N
+ *        --rerank-url URL --key K --timeout 10s --model M --force]  one result row (sealed v2 rows: "sealed-v2_*")
+ * sealed-check [--set v1|v2] [--root DIR]     hash guard only
  * bm25   --split dev --chunker C                 offline char-bigram BM25 + RRF(k=60) probe (dev only)
  * </pre>
  * Embeddings are cached in build/rag-eval/cache keyed by (chunker, model, sha256(text)); search never calls the
@@ -218,15 +219,60 @@ public final class RagEvalMain {
         return sha256(text.getBytes(StandardCharsets.UTF_8));
     }
 
+    /**
+     * One frozen sealed query set. v1 = the 2026-11-25 set (rows "sealed_*"); v2 = the 2026-11-29 re-freeze with two
+     * queries rewritten (rows "sealed-v2_*"). Each set has its own hash file and its own frozen-decision section in
+     * docs/PT-86_RAG_EVAL.md, and its rows (= run-once markers) never collide with the other set's rows.
+     */
+    record SealedSet(String id, String split, String queriesFile, String hashFile, String frozenHeading) {
+        static final SealedSet V1 = new SealedSet("v1", "sealed", "queries-sealed.jsonl", "sealed.sha256",
+                "## 3. 동결 결정");
+        static final SealedSet V2 = new SealedSet("v2", "sealed-v2", "queries-sealed-v2.jsonl", "sealed-v2.sha256",
+                "## 8. sealed-v2 동결 결정");
+
+        /** --set v1|v2 (default v1, so the original commands keep their meaning). */
+        static SealedSet of(String id) {
+            return switch (id == null ? "v1" : id) {
+                case "v1" -> V1;
+                case "v2" -> V2;
+                default -> throw new IllegalArgumentException("unknown sealed set " + id + " (v1 | v2)");
+            };
+        }
+
+        static SealedSet ofSplit(String split) {
+            return V1.split.equals(split) ? V1 : V2.split.equals(split) ? V2 : null;
+        }
+    }
+
+    /**
+     * Effective split for search: "--split sealed --set v2" -> "sealed-v2" (queries-sealed-v2.jsonl, rows
+     * "sealed-v2_*"). --set is only meaningful for the sealed split.
+     */
+    static String split(Map<String, String> args) {
+        String split = args.getOrDefault("split", "dev");
+        if (!args.containsKey("set")) {
+            return split;
+        }
+        if (!"sealed".equals(split)) {
+            throw new IllegalArgumentException("--set applies to --split sealed only");
+        }
+        return SealedSet.of(args.get("set")).split();
+    }
+
     /** Recorded hash vs actual hash of queries-sealed.jsonl. */
     static Map<String, Object> sealedCheck() throws IOException {
         return sealedCheck(ROOT);
     }
 
     static Map<String, Object> sealedCheck(Path root) throws IOException {
-        String recorded = Files.readString(root.resolve("sealed.sha256")).trim().split("\\s+")[0];
-        String actual = sha256(Files.readAllBytes(root.resolve("queries-sealed.jsonl")));
+        return sealedCheck(root, SealedSet.V1);
+    }
+
+    static Map<String, Object> sealedCheck(Path root, SealedSet set) throws IOException {
+        String recorded = Files.readString(root.resolve(set.hashFile())).trim().split("\\s+")[0];
+        String actual = sha256(Files.readAllBytes(root.resolve(set.queriesFile())));
         Map<String, Object> out = new LinkedHashMap<>();
+        out.put("set", set.id());
         out.put("recorded", recorded);
         out.put("actual", actual);
         out.put("match", recorded.equalsIgnoreCase(actual));
@@ -236,22 +282,40 @@ public final class RagEvalMain {
     /**
      * Sealed runs only on the frozen query file. A mismatch aborts (non-zero exit via the exception) before the
      * run-once marker is written, so a changed file can never produce "sealed" results under any label.
-     * Re-freezing sealed.sha256 is a leader decision (e.g. after the 11/28 review), not something the harness does.
+     * Re-freezing a hash file is a leader decision (e.g. after the 11/28 review), not something the harness does.
      */
     static Map<String, Object> requireSealedUnchanged(Path root) throws IOException {
-        Map<String, Object> check = sealedCheck(root);
+        return requireSealedUnchanged(root, SealedSet.V1);
+    }
+
+    static Map<String, Object> requireSealedUnchanged(Path root, SealedSet set) throws IOException {
+        Map<String, Object> check = sealedCheck(root, set);
         if (!Boolean.TRUE.equals(check.get("match"))) {
-            throw new IllegalStateException("queries-sealed.jsonl does not match sealed.sha256 (recorded "
+            throw new IllegalStateException(set.queriesFile() + " does not match " + set.hashFile() + " (recorded "
                     + check.get("recorded") + ", actual " + check.get("actual")
                     + "); sealed run aborted - re-freeze the sealed set by decision before running it");
         }
         return check;
     }
 
-    /** sealed-check [--root DIR]: same guard as a sealed search, without running anything (exit 1 on mismatch). */
+    /** The set's frozen-decision section must already be in the report before any of its rows is scored. */
+    static void requireFrozenDecisions(Path report, SealedSet set) throws IOException {
+        if (!Files.exists(report) || !Files.readString(report).contains(set.frozenHeading())) {
+            throw new IllegalStateException("write the frozen decisions (\"" + set.frozenHeading()
+                    + "\") into docs/PT-86_RAG_EVAL.md before running sealed set " + set.id());
+        }
+    }
+
+    /** Result row id (= run-once marker name for sealed sets); the split carries the set prefix. */
+    static String rowId(String split, String chunker, String label, boolean rerank, int candidates) {
+        return split + "_" + chunker + "_" + label + (rerank ? "_n" + candidates : "");
+    }
+
+    /** sealed-check [--set v1|v2] [--root DIR]: same guard as a sealed search, without running anything. */
     private static void sealedCheckCommand(Map<String, String> args) throws IOException {
         Path root = Path.of(args.getOrDefault("root", ROOT.toString()));
-        System.out.println("SEALED " + JSON.writeValueAsString(requireSealedUnchanged(root)));
+        System.out.println("SEALED " + JSON.writeValueAsString(
+                requireSealedUnchanged(root, SealedSet.of(args.get("set")))));
     }
 
     // ---- embedding cache ----
@@ -303,7 +367,7 @@ public final class RagEvalMain {
         List<Doc> docs = corpus();
 
         List<String> queryTexts = new ArrayList<>();
-        for (String split : List.of("dev", "sealed")) {
+        for (String split : List.of("dev", "sealed", "sealed-v2")) {   // v2 adds only its two rewritten queries
             queries(split).forEach(q -> queryTexts.add(q.text().strip()));
         }
         String model = ai.embedWithModel(List.of(queryTexts.getFirst())).model();

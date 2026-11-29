@@ -568,7 +568,7 @@
   "sealed_sha256": {
     "recorded": "a5a65b9fea3ef8965553e722a9ebc003ff0c61d554f3076aee9a014d98fc984b",
     "match": true,
-    "status": "provisional until the 11/28 user review"
+    "status": "v1 provisional; superseded by sealed-v2 on 2026-11-29 after the Codex query review (28/30 approved, sealed-02 and sealed-24 rewritten). v1 rows and adoption below are kept as the pre-replacement record"
   },
   "adoption": {
     "chunker": {
@@ -596,5 +596,205 @@
     "rerank_max_length": 256,
     "rerank_queue_timeout_ms": 1000,
     "where": "code defaults (application.yaml candidates 10, settings.py 256/1000) = compose = env examples = Dockerfile ENV; leader ruling: code defaults = measured values"
+  },
+  "sealed_v2": {
+    "status": "measured 2026-11-29 KST (one run per row); not a fully independent seal: re-frozen after the v1 results were known",
+    "report_sections": "docs/PT-86_RAG_EVAL.md sections 8 (frozen before measuring) and 9 (results)",
+    "decision": "PM 전설민 2026-11-29: rewrite sealed-02 and sealed-24 (gold unchanged) after the Codex automated query review (not a human review): 28/30 approved, 2 had the gold anchor in the sentence right after the one naming the asked concept",
+    "frozen_commit": "a7382835f7980e284e1bd5f7773a672746c0b194",
+    "queries_file": "tutipal_back/src/ragEval/resources/rag-eval/queries-sealed-v2.jsonl",
+    "sealed_sha256": {
+      "recorded": "2e25991f04aa8731417b3afcc7aa08b9caebc8246c8039fd35766337468d4ece",
+      "match": true
+    },
+    "changed_queries": {
+      "sealed-02": "쿠쿠 해싱에서 충돌로 자리를 내준 항목은 어디로 옮겨?",
+      "sealed-24": "두 의사가 동시에 당직을 그만두려고 각자 자기 행만 수정하면 결과가 어떻게 돼?"
+    },
+    "unchanged_lines": 28,
+    "measured_on": "2026-11-29 KST, same laptop (CPU load 18-35% from other sessions), develop FastAPI app, Python 3.12.10 venv with ONNX Runtime 1.32.0 / tokenizers 0.23.3 / numpy 2.5.5 (same versions as v1), 2 threads",
+    "embedding_cache": "v1 cache reused; only the 2 new queries embedded (bge-m3). Re-embedding 5 v1 sealed queries now gave cosine >= 0.999996 to the cached vectors",
+    "rerank_model": "a = cross-encoder/mmarco-mMiniLMv2-L12-H384-v1 rev 1427fd65 onnx/model_quint8_avx2.onnx, re-fetched with tutipal_ai/docker/fetch_reranker.py (sha256 6c251376...2d4b verified), RERANK_MAX_LENGTH=256, N=10, timeout 10 s",
+    "fastapi_working_set_mb": {
+      "rerank_disabled": 170.6,
+      "a_loaded_idle": 567.8,
+      "a_len256_peak": 693.6,
+      "note": "develop app imports more modules than the v1 branch (v1 disabled baseline 52.8 MB); increase = peak - disabled of the same app"
+    },
+    "cpu_s_per_query": {
+      "char800-v1_rerank": 1.19,
+      "section-v1_rerank": 1.23,
+      "calls_per_row": 33
+    },
+    "changed_query_effect": "both new queries leave at most 1 chunk at similarity >= 0.5 (top sims: sealed-02 char800 0.499 / section 0.596, sealed-24 0.508 / 0.511), so rerank never runs on them (min-candidates 2) and char800 returns nothing for sealed-02",
+    "adoption": {
+      "chunker": {
+        "rule_met": true,
+        "evidence": "sealed-v2 cosine MRR@3 0.7361 -> 0.8125 (+0.076), Hit@3 20 -> 21, no-answer 0/6 -> 0/6, source consistency 0.8596 -> 0.8621",
+        "caveat": "without sealed-02 the gap is +0.036 (below 0.05), same as v1; sealed-02 wins only because char800's best chunk is at 0.499, just under the 0.5 threshold",
+        "default_changed": false,
+        "decision_needed": "rule met in v1 and v2, but the operational default char800-v1 stays by the 2026-11-25 leader ruling; whether to switch is a leader/PM decision"
+      },
+      "reranker": {
+        "rule_met": false,
+        "evidence": "sealed-v2 section-v1 MRR@3 0.8125 -> 0.8056 (-0.007), Hit@3 21 -> 22 (noise); rerank p95 1.397 s (<= 1.5 s, met); t3.large projection p95 2.1-3.5 s (> 2 s, not met); working set +523 MB (met)",
+        "default_changed": false,
+        "flag": "tutipal.rag.rerank.enabled=false"
+      }
+    },
+    "rows": [
+      {
+        "row": "sealed-v2_char800-v1_cosine",
+        "split": "sealed-v2",
+        "chunker": "char800-v1",
+        "mode": "cosine",
+        "label": "cosine",
+        "candidates": null,
+        "rerank_model": null,
+        "embedding_model": "ollama:bge-m3:1024",
+        "chunks": 95,
+        "queries": 30,
+        "answerable": 24,
+        "hit3": 20,
+        "hit3_rate": 0.8333,
+        "mrr3": 0.7361,
+        "mrrN": 0.7465,
+        "source_consistency": 0.8596,
+        "no_answer": 6,
+        "no_answer_accuracy": 0.0,
+        "leak_queries": 0,
+        "leak_hits": 0,
+        "search_p50_ms": 2.79,
+        "search_p95_ms": 3.7,
+        "rerank_calls": 0,
+        "rerank_errors": 0,
+        "rerank_over_2s": 0,
+        "rerank_p50_ms": null,
+        "rerank_p95_ms": null,
+        "timeout_ms": 10000,
+        "warmup_excluded": 3,
+        "run_at": "2026-11-29T17:05:26.397039900+09:00",
+        "sealed_sha256": {
+          "set": "v2",
+          "recorded": "2e25991f04aa8731417b3afcc7aa08b9caebc8246c8039fd35766337468d4ece",
+          "actual": "2e25991f04aa8731417b3afcc7aa08b9caebc8246c8039fd35766337468d4ece",
+          "match": true
+        }
+      },
+      {
+        "row": "sealed-v2_char800-v1_rerank-a-len256_n10",
+        "split": "sealed-v2",
+        "chunker": "char800-v1",
+        "mode": "rerank",
+        "label": "rerank-a-len256",
+        "candidates": 10,
+        "rerank_model": "a-len256",
+        "embedding_model": "ollama:bge-m3:1024",
+        "chunks": 95,
+        "queries": 30,
+        "answerable": 24,
+        "hit3": 21,
+        "hit3_rate": 0.875,
+        "mrr3": 0.7569,
+        "mrrN": 0.7569,
+        "source_consistency": 0.8421,
+        "no_answer": 6,
+        "no_answer_accuracy": 0.0,
+        "leak_queries": 0,
+        "leak_hits": 0,
+        "search_p50_ms": 482.15,
+        "search_p95_ms": 1425.89,
+        "rerank_calls": 24,
+        "rerank_errors": 0,
+        "rerank_over_2s": 0,
+        "rerank_p50_ms": 764.04,
+        "rerank_p95_ms": 1424.94,
+        "timeout_ms": 10000,
+        "warmup_excluded": 3,
+        "run_at": "2026-11-29T17:07:13.786016800+09:00",
+        "sealed_sha256": {
+          "set": "v2",
+          "recorded": "2e25991f04aa8731417b3afcc7aa08b9caebc8246c8039fd35766337468d4ece",
+          "actual": "2e25991f04aa8731417b3afcc7aa08b9caebc8246c8039fd35766337468d4ece",
+          "match": true
+        }
+      },
+      {
+        "row": "sealed-v2_section-v1_cosine",
+        "split": "sealed-v2",
+        "chunker": "section-v1",
+        "mode": "cosine",
+        "label": "cosine",
+        "candidates": null,
+        "rerank_model": null,
+        "embedding_model": "ollama:bge-m3:1024",
+        "chunks": 131,
+        "queries": 30,
+        "answerable": 24,
+        "hit3": 21,
+        "hit3_rate": 0.875,
+        "mrr3": 0.8125,
+        "mrrN": 0.8229,
+        "source_consistency": 0.8621,
+        "no_answer": 6,
+        "no_answer_accuracy": 0.0,
+        "leak_queries": 0,
+        "leak_hits": 0,
+        "search_p50_ms": 1.31,
+        "search_p95_ms": 2.26,
+        "rerank_calls": 0,
+        "rerank_errors": 0,
+        "rerank_over_2s": 0,
+        "rerank_p50_ms": null,
+        "rerank_p95_ms": null,
+        "timeout_ms": 10000,
+        "warmup_excluded": 3,
+        "run_at": "2026-11-29T17:05:43.741214900+09:00",
+        "sealed_sha256": {
+          "set": "v2",
+          "recorded": "2e25991f04aa8731417b3afcc7aa08b9caebc8246c8039fd35766337468d4ece",
+          "actual": "2e25991f04aa8731417b3afcc7aa08b9caebc8246c8039fd35766337468d4ece",
+          "match": true
+        }
+      },
+      {
+        "row": "sealed-v2_section-v1_rerank-a-len256_n10",
+        "split": "sealed-v2",
+        "chunker": "section-v1",
+        "mode": "rerank",
+        "label": "rerank-a-len256",
+        "candidates": 10,
+        "rerank_model": "a-len256",
+        "embedding_model": "ollama:bge-m3:1024",
+        "chunks": 131,
+        "queries": 30,
+        "answerable": 24,
+        "hit3": 22,
+        "hit3_rate": 0.9167,
+        "mrr3": 0.8056,
+        "mrrN": 0.8056,
+        "source_consistency": 0.8621,
+        "no_answer": 6,
+        "no_answer_accuracy": 0.0,
+        "leak_queries": 0,
+        "leak_hits": 0,
+        "search_p50_ms": 628.1,
+        "search_p95_ms": 1397.97,
+        "rerank_calls": 23,
+        "rerank_errors": 0,
+        "rerank_over_2s": 0,
+        "rerank_p50_ms": 761.94,
+        "rerank_p95_ms": 1396.92,
+        "timeout_ms": 10000,
+        "warmup_excluded": 3,
+        "run_at": "2026-11-29T17:08:06.685286300+09:00",
+        "sealed_sha256": {
+          "set": "v2",
+          "recorded": "2e25991f04aa8731417b3afcc7aa08b9caebc8246c8039fd35766337468d4ece",
+          "actual": "2e25991f04aa8731417b3afcc7aa08b9caebc8246c8039fd35766337468d4ece",
+          "match": true
+        }
+      }
+    ]
   }
 }
