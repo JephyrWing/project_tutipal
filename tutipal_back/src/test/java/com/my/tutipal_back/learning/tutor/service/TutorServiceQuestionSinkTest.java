@@ -178,9 +178,28 @@ class TutorServiceQuestionSinkTest {
         ChatRequest variant = new ChatRequest("수학", List.of(new ChatRequest.Message("user", "비슷한 문제 내줘 " + MARKER)),
                 SESSION, QUIZ, null);
 
-        run(legacy(), variant);
+        when(variants.requireVariantOriginal(USER, SESSION, QUIZ)).thenReturn(
+                new com.my.tutipal_back.learning.quiz.dto.VariantOriginal(
+                        com.my.tutipal_back.learning.quiz.entity.QuizType.CHOICE, "2+3?", List.of("4", "5"), 1, null));
+        when(ai.agentStream(any(), any())).thenAnswer(inv -> {
+            AgentListener listener = inv.getArgument(1);
+            listener.onDelta("힌트");
+            return new AgentOutcome.Completed(meta());
+        });
+        run(agent(), variant);
 
         verify(sink, never()).record(anyLong(), anyLong(), anyString());
+    }
+
+    @Test
+    void disabledVariantIsRejectedWithoutRecordingQuestion() {
+        ChatRequest variant = new ChatRequest("수학", List.of(new ChatRequest.Message("user", MARKER)),
+                SESSION, QUIZ, null);
+        assertThatThrownBy(() -> run(legacy(), variant)).isInstanceOfSatisfying(
+                com.my.tutipal_back.common.exception.ApiException.class,
+                e -> assertThat(e.getCode()).isEqualTo("VARIANT_DISABLED"));
+        verify(sink, never()).record(anyLong(), anyLong(), anyString());
+        verify(ai, never()).chatStream(anyString(), anyList(), any());
     }
 
     @Test
