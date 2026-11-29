@@ -2,7 +2,7 @@
 
 - Jira: [PT-86](https://gad03302.atlassian.net/browse/PT-86) [AI-004] · 계약: `docs/AI_WORKFLOW_CONTRACT.md` 3.1 · 재인덱싱: `docs/RAG_REINDEX.md`
 - 요약 JSON(PT-89 연결용): `docs/eval/PT-86_rag_eval_results.json` · 질의별 원자료: `tutipal_back/build/rag-eval/results/*.jsonl` (커밋하지 않음, 아래 명령으로 다시 만든다)
-- 기준 커밋: `9dab746` (develop) + 이 브랜치 작업본. 측정일 2026-11-25 (KST). sealed-v2: 동결 `a738283`, 측정 2026-11-29 (8~10절).
+- 기준 커밋: `9dab746` (develop) + 이 브랜치 작업본. 측정일 2026-11-25 (KST). sealed-v2: 동결 `a738283`, 측정 2026-11-29 (8~10절). sealed-v3(90개): 측정 전 동결만 2026-11-29 (11절), 측정 안 함.
 
 ## 1. 환경과 방법
 
@@ -13,7 +13,7 @@
 | 임베딩 | 로컬 FastAPI(이 브랜치) → Ollama `bge-m3`, 모델 문자열 `ollama:bge-m3:1024`. 조각·질의 임베딩을 한 번 계산해 `build/rag-eval/cache`에 (청커, 모델, sha256(text)) 키로 저장, 검색 단계는 네트워크 없이 캐시만 쓴다. 임베딩 뒤 `bge-m3`를 내린 다음 재순위화를 돌렸다 |
 | 재순위화 | 로컬 FastAPI `/v1/rerank`, ONNX Runtime 1.32.0 CPU, `RERANK_THREADS=2`. Python 3.12.10 venv |
 | 코퍼스 | `src/ragEval/resources/rag-eval/corpus/session-a`, `session-b`의 10개 문서(MD 6 · TXT 2 · PDF 2, 위키백과 5 · 팀 작성 5). `MANIFEST.md`·`SOURCES.md`는 넣지 않음 |
-| 질의 | `queries-dev.jsonl` 20개(답 없음 4), `queries-sealed.jsonl` 30개(답 없음 6). dev만 보고 결정을 고정한 뒤 sealed를 한 번 돌린다. 2026-11-29 재동결본 `queries-sealed-v2.jsonl`(2개 질의만 다름, 8~9절)은 `--split sealed --set v2`로 돌리고 행 이름은 `sealed-v2_*`이다 |
+| 질의 | `queries-dev.jsonl` 20개(답 없음 4), `queries-sealed.jsonl` 30개(답 없음 6). dev만 보고 결정을 고정한 뒤 sealed를 한 번 돌린다. 2026-11-29 재동결본 `queries-sealed-v2.jsonl`(2개 질의만 다름, 8~9절)은 `--split sealed --set v2`로 돌리고 행 이름은 `sealed-v2_*`이다. `queries-sealed-v3.jsonl`(v2 30개 + 새 60개, 11절)은 `--set v3`, 행 이름 `sealed-v3_*` |
 | 검색 설정 | 튜터와 같은 `limit=3`, 유사도 0.5 미만 제외, `min-candidates=2`. 측정용 재순위화 timeout 10s(모델 자체 품질을 보려고). 운영 timeout 2s였다면 전환됐을 질의 수는 `>2s` 열에 따로 적는다 |
 
 **지표**
@@ -64,7 +64,7 @@ python src/ragEval/scripts/aggregate_results.py .. src/ragEval/scripts/PT-86_ext
 3. 표지가 있는 행은 결과 파일 `<행>.jsonl`이 없고 마지막 실패 기록이 `results_persisted=false`일 때만 다시 실행할 수 있다. 결과는 실행 끝에 한 번만 저장하고, 중간 점수는 화면에도 내지 않는다. 다시 실행하면 이전 실패 기록을 `<행>.failed-<시각>`으로 남긴다. 표지는 있는데 실패 기록이 없으면(강제 종료 등) 다시 실행하지 않는다.
 4. 이미 끝난 sealed 4행은 결과 파일이 있으므로 다시 실행할 수 없다.
 
-같은 해시 검사만 따로 돌리는 명령은 `ragEval -PevalArgs="sealed-check [--set v1|v2] [--root DIR]"`이다(v2는 `sealed-v2.sha256`과 8절 제목을 따로 확인한다). 해시 중단과 위 규칙은 `./gradlew ragEvalTest`(`RagEvalGuardsTest`, CI에서 실행)가 임시 폴더로 확인한다. Codex 1차 뒤 수동으로도 확인했다: 실제 파일은 `match=true`·종료 0이었고, 질의 한 줄을 덧붙인 사본은 `IllegalStateException`·종료 1이었다.
+같은 해시 검사만 따로 돌리는 명령은 `ragEval -PevalArgs="sealed-check [--set v1|v2|v3] [--root DIR]"`이다(v2는 `sealed-v2.sha256`과 8절 제목, v3는 `sealed-v3.sha256`과 11절 제목을 따로 확인한다). 질의 파일의 정적 검사(anchor가 추출 텍스트에 있는지, 쪽, 중복)는 `ragEval -PevalArgs="check-gold [--set v1|v2|v3 | --file NAME]"`이다(11절 5항). 해시 중단과 위 규칙은 `./gradlew ragEvalTest`(`RagEvalGuardsTest`, CI에서 실행)가 임시 폴더로 확인한다. Codex 1차 뒤 수동으로도 확인했다: 실제 파일은 `match=true`·종료 0이었고, 질의 한 줄을 덧붙인 사본은 `IllegalStateException`·종료 1이었다.
 
 **인덱싱(임베딩) 시간과 조각 수**
 
@@ -280,3 +280,65 @@ sealed-v2 행을 하나도 돌리기 전에 이 절을 커밋한다. 하네스�
 - 운영 기본값(꺼짐)과 판정이 같다. 결정 필요 항목 없음.
 - 참고만: char800-v1 열에서는 a가 MRR@3 +0.021(0.736 → 0.757), Hit +1로 품질 기준에 못 미친다.
 - 답 없음은 v2에서도 모든 행 0/6이다(7절 한계 그대로).
+
+## 11. sealed-v3 동결 결정 (측정 전 기록, 2026-11-29 KST)
+
+sealed-v3 행을 하나도 돌리기 전에 이 절을 커밋한다. 하네스는 이 제목이 문서에 없으면 v3 행을 실행하지 않는다(`RagEvalMain.requireFrozenDecisions`). **이 커밋에서는 측정(임베딩·검색·재순위화)을 하지 않았다.** 측정은 PM이 따로 지시한다(GPU를 다른 작업이 쓰는 중).
+
+1. **결정**: 사용자(PM 전설민) 2026-11-29. 봉인 질의를 늘린 `queries-sealed-v3.jsonl`을 만들어 동결한다. v1·v2 파일, 해시, 결과·표지(4·9절)는 지우거나 덮지 않는다.
+2. **목적**
+   - **sealed-02 한 문항 의존 해소**: v1(+0.063)과 v2(+0.076)의 청커 판정은 둘 다 sealed-02 한 문항을 빼면 기준(+0.05) 아래로 내려간다(8절 8항, 10절 주의). 답 있는 질의 24개에서는 한 문항이 MRR@3을 최대 1/24 ≈ 0.042 움직인다. 72개에서는 최대 ≈ 0.014다.
+   - **판정력 향상**: 답 있는 질의 24 → 72, 답 없음 6 → 18.
+3. **구성**: `queries-sealed-v3.jsonl` 90줄 = sealed-v2 30줄(바이트 그대로, `sealed-01`~`sealed-30`) + 새 질의 60줄(`sealed-31`~`sealed-90`). 답 있음 72 · 답 없음 18.
+
+   | 새 60개 | session-a | session-b | 합계 |
+   | --- | ---: | ---: | ---: |
+   | term (용어·수치) | 7 | 7 | 14 |
+   | paraphrase (바꿔 말하기) | 8 | 8 | 16 |
+   | fact (사실) | 6 | 6 | 12 |
+   | multi (근거 둘, 하나만 맞아도 적중) | 3 | 3 | 6 |
+   | noanswer (답 없음) | 6 | 6 | 12 |
+   | 그중 누출 쌍 표시(`leakpair=`) | 5 | 5 | 10 |
+
+   유형 비율은 sealed-v2의 답 있는 24개(term 7 · paraphrase 8 · fact 7 · multi 2)와 비슷하게 맞췄다. 문서별 gold 항목 수(multi의 두 번째 근거 포함): a1 4 · a2 5 · a3 5 · a4 8 · a5 5, b1 6 · b2 3 · b3 3 · b4 7 · b5 8. PDF gold 15개는 모두 쪽 번호가 있다.
+4. **작성 방법**
+   - 작성자: Claude(하나코 나나 역할, AI). 코퍼스 원문(`corpus/session-a`, `session-b`의 MD·TXT, PDF는 같은 내용의 `tools/pdf-src/*.txt`)만 보고 썼다. 측정 결과·질의별 원자료(`build/rag-eval/results`, 다른 작업 공간의 `build/`)와 `tutipal_sealed`는 열지 않았다. 이 문서의 4·9·10절 요약 수치와 sealed-02/24 사례는 읽었다. 새 질의의 검색 결과·유사도는 보지 않았다(임베딩도 하지 않음).
+   - 기준 4개(2026-11-29 v1 검수와 같은 기준): ① 학생이 실제로 물어볼 자연스러운 한국어 질문 ② gold anchor 문장 자체가 답을 담음(이름·답이 앞뒤 문장에만 있으면 안 됨 — sealed-02/24가 이걸로 걸렸다) ③ anchor의 특징적 단어를 베끼지 않음(term형은 필요한 용어만) ④ 답 없음은 그 수업 파일 전체를 검색해 확인. 기존 50개(dev 20 + sealed 30)와 의미가 같은 질문은 쓰지 않았다.
+   - 답 없음 12개는 그 수업의 MD·TXT·PDF 원본 텍스트 전체에서 핵심어를 검색해 답이 없음을 확인했고, 확인 내용을 각 줄 `note`에 적었다. 이름만 나오고 설명이 없는 경우(예: 팀소트, WAL 복구)는 sealed-29와 같은 방식으로 답 없음으로 본다.
+   - 청커별 조각 경계는 보지 않았다. anchor가 어느 청커 조각에 통째로 들어가는지 확인하며 고르면 한쪽 청커에 유리한 질의를 고를 수 있어서다.
+5. **정적 검증** — `ragEval -PevalArgs="check-gold --set v3"`(`RagEvalGoldCheck`, 네트워크·임베딩 없음). 테스트는 `RagEvalGoldCheckTest`(ragEvalTest).
+   - anchor를 하네스와 같은 공백 정규화(`RagEvalMain.norm`)로 바꿔, `MaterialTextExtractor`(PDF는 PDFBox) 추출 텍스트 안에 글자 그대로 있는지 확인한다. PDF는 그 쪽에서 찾는다(다른 쪽에 있으면 그 쪽 번호를 알려 준다). MD·TXT는 `page`가 null이어야 한다.
+   - id 중복, gold 파일이 질의 수업 폴더 안에 있는지, `type=noanswer` ⇔ gold 빈 배열, multi는 gold 2개 이상.
+   - 기존 질의(dev, sealed v1, v2)와 새 질의끼리의 중복: 글자·숫자만 남긴 정규화 문자열이 같거나, 글자 2-gram Dice 유사도 ≥ 0.6이면 오류. v2에서 그대로 가져온 30줄(id·문구·gold·note가 기존과 같음)은 중복 검사만 건너뛰고, anchor·쪽·gold 규칙 검사는 90줄 모두에 한다.
+   - 결과: `check-gold --set v3` → 90개(답 있음 72 · 답 없음 18), 오류 0. 새 60개의 anchor 54개(답 있는 48개 + multi의 두 번째 근거 6개)가 모두 추출 텍스트에서 글자 그대로 찾아졌고 PDF 15개는 적힌 쪽에 있었다. 기존 질의와의 최대 Dice는 0.44(sealed-85 GIN 인덱스 vs dev-12 PostgreSQL 해시 인덱스, 주제가 다름)로 임계값 0.6보다 낮다. 질문이 anchor에서 그대로 가져온 가장 긴 글자 연속은 15자(sealed-66, `Bitmap Heap Scan`·`Index Scan` 용어명)이며 참고 정보로만 낸다. v1·v2도 같은 검사를 통과한다(`earlierFrozenSetsAlsoPassCheckGold`).
+6. **Codex 검수**(읽기 전용, `codex exec -s read-only`, 자동 검수이며 사람 검수가 아님): 새 60개에 4기준을 적용해 한 줄씩 승인/수정 필요/제외를 받았다. 원문 출력은 저장소 밖(`tutipal_datasets/derived/pt86_sealed_v3/`)에 둔다.
+
+   | 회차 | 대상 | 승인 | 수정 필요 | 제외 |
+   | --- | --- | ---: | ---: | ---: |
+   | 1차 | 새 60개 | 58 | 2 | 0 |
+   | 2차 | 고친 2개 | 2 | 0 | 0 |
+   | **최종** | **60개** | **60** | – | **0** |
+
+   - sealed-31(기준 ②): anchor는 크기를 "조정"한다고만 하는데 질문이 "줄이기도 해?"라고 물었다 → "크기를 다시 조정하기도 해?"로 고쳤다. gold 그대로.
+   - sealed-62(기준 ③): 질문의 "자식이 둘뿐인 트리"가 anchor 구절과 그대로 겹쳤다 → "키가 1억 개면 이진 탐색 트리는 높이가 적어도 얼마가 돼?"로 고쳤다. gold 그대로.
+   - 제외가 없어 새 질의를 다시 쓰지 않았다. 고친 뒤 정적 검증(5항)을 다시 돌렸다. 기존 50개와 의미가 겹친다는 지적(`중복`)은 0건이었다.
+7. **v3 해시**: `sealed-v3.sha256` = `queries-sealed-v3.jsonl` sha256 = `5784db49bab53f92c781bc7631fe77408c6339bc49a046f11699698ba96f9d73`. 다르면 v3 행은 0이 아닌 종료 코드로 중단한다(`RagEvalGuardsTest.committedSealedV3MatchesItsHash`). 앞 30줄이 v2와 바이트 단위로 같음은 `sealedV3StartsWithSealedV2ByteForByteThenSixtyNewQueries`가 확인한다.
+8. **측정 행**: v2(8절 4항)와 같은 2×2 = {char800-v1, section-v1} × {코사인, a(256)·N=10}을 각 한 번. 모델 a = `mmarco-mMiniLMv2-L12-H384-v1` quint8, `RERANK_MAX_LENGTH=256`, N=10, 스레드 2, 측정 timeout 10s, 임베딩 `ollama:bge-m3:1024`, 검색 설정 1절 그대로(`limit=3`, 0.5, `min-candidates=2`). 명령은 `--split sealed --set v3`, 행 이름은 `sealed-v3_<청커>_<라벨>`(v1 `sealed_*`, v2 `sealed-v2_*`와 겹치지 않음). dev는 다시 돌리지 않는다.
+9. **임베딩 캐시**: v2 측정의 캐시(조각·질의 임베딩)를 그대로 쓰고 `embed`로 새 질의 60개만 더 임베딩한다. 앞 30개 질의와 조각 벡터가 v2와 같아야 v2와 비교할 수 있다. 점검: v3 코사인 두 행의 앞 30개 질의 결과(top3 파일·쪽·적중)는 v2 같은 행과 같아야 한다. 다르면 판정 전에 원인을 먼저 기록한다.
+10. **사전 등록 판정 — 주 판정 = 90개 전체에 3절 5항 규칙 적용(Hit@3 "+3 질의"만 비율 환산해 "+9 질의", 나머지 문구는 그대로). v3의 판정 기준은 이 항의 문구다.**
+    - 청커: 코사인 열에서 section-v1 vs char800-v1. 다음 둘 중 하나 이상, 그리고 아래 두 조건을 모두 만족하면 "규칙 충족".
+      - MRR@3 +0.05 이상 (답 있는 72개 평균. MRR은 평균이라 표본 크기와 상관없이 기준을 그대로 쓴다).
+      - **Hit@3 비율 +0.125 이상 = 답 있는 72개 중 +9 질의 이상.** 3절의 "+3 질의"는 답 있는 24개 기준(3/24 = 12.5%p)이었다. 문구 그대로 +3을 72개에 쓰면 4.2%p로 기준이 1/3로 느슨해져, "1~2개 차이는 잡음"이라는 원래 의도와 맞지 않는다. 그래서 비율로 환산한다. (√n 비례로 +5~6을 쓰는 방법도 있지만, MRR 기준을 그대로 두는 것과 맞추려고 비율 환산을 택했다.)
+      - 답 없음 정확도(18개)가 낮아지지 않을 것, 출처 정합성(소수 넷째 자리)이 낮아지지 않을 것. 같으면 악화가 아니다.
+    - 재순위화: 채택된 청커(위 규칙 미충족이면 char800-v1)에서 a vs 코사인. 같은 품질 규칙(MRR@3 +0.05 또는 Hit@3 +9, 답 없음·출처 정합성 악화 없음)에 더해 모두 만족할 것.
+      - 재순위화 p95 ≤ 1.5 s (2스레드, 이 노트북).
+      - t3.large 보정 추가 지연 ≤ 2 s: 6절과 같은 ×1.5~2.5 보정을 p95에 적용. 범위 전체가 2 s 이하면 충족, 전체가 넘으면 미충족, 2 s를 걸치면 "판정 보류(t3.large 실측 필요)"로 적고 충족으로 보지 않는다.
+      - FastAPI 작업 집합 증가 ≤ 1.2 GB.
+    - 하나라도 못 넘으면 플래그를 끈 채 두고 수치를 그대로 보고한다. 판정 결과가 운영 기본값(청커 `char800-v1`, 재순위화 꺼짐 — 5절 리더 판정)과 다르면 "결정 필요"로 표시만 하고 설정은 바꾸지 않는다(8절 5항과 같음).
+11. **보조 보고 = 새 60개만(답 있음 48 · 답 없음 12)**: 각 v3 행의 요약에 `subset_new60`(Hit@3, MRR@3, 출처 정합성, 답 없음 정확도)을 하네스가 함께 기록한다(`RagEvalSearch.subset`). 주 판정과 같은 비교(청커: section − char800 코사인, 재순위화: a − 코사인)의 **방향(차이의 부호)이 주 판정과 같은지**만 보고한다. 보조 보고로 결론을 바꾸지 않는다. 새 60개만으로 주 판정 규칙을 넘는지는 참고로 적는다(Hit@3 기준은 같은 비율 환산으로 48개 중 +6).
+12. **한 번만 규칙**: 1절 `SealedRunGuard` 규칙을 v3 행에도 그대로 적용한다(해시 검사 → 이 절 확인 → 캐시 완전성 → 재순위화 합성 쌍 확인 → 표지 → 점수화). v1·v2 행은 여전히 다시 돌릴 수 없다(`sealedV3MarkerIsIndependentOfFinishedV1AndV2Rows`).
+13. **한계**
+    - 같은 코퍼스 10문서(위키백과 5 + 팀 작성 5, 약 5.6만 자)다. 새 질의는 문서별로 이미 질의가 있는 문단 근처를 다시 쓸 수밖에 없고, 실제 수업 자료(PT-29 표본)는 여전히 없다.
+    - 작성자가 AI(Claude)이고 검수자도 AI(Codex)다. 사람 검수가 아니며, 같은 계열 모델끼리 비슷한 편향을 공유할 수 있다.
+    - 90개 중 30개(v2)는 v1·v2 결과를 이미 본 질의다. 주 판정에는 이 30개가 들어 있어 완전히 독립된 봉인이 아니다. 그래서 측정 전 결과를 본 적 없는 새 60개만의 방향을 보조로 함께 보고한다.
+    - 답 없음은 v1·v2에서 모든 행 0이었다(7절). v3에서도 바뀔 이유가 없어 답 없음 조건은 사실상 "둘 다 0"이면 통과한다.

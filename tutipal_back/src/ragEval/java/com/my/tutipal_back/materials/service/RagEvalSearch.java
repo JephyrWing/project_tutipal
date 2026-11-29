@@ -1,5 +1,6 @@
 package com.my.tutipal_back.materials.service;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -8,9 +9,11 @@ import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import com.my.tutipal_back.ai.client.AiClient;
 import com.my.tutipal_back.ai.client.RerankClient;
@@ -251,6 +254,9 @@ final class RagEvalSearch {
         if (sealed != null) {
             summary.put("sealed_sha256", sealed);
         }
+        if (RagEvalMain.SealedSet.V3.split().equals(split)) {   // secondary report (11절): the 60 new queries only
+            summary.put("subset_new60", subset(rows, queries, newInV3(queries)));
+        }
 
         StringBuilder lines = new StringBuilder();
         for (Map<String, Object> r : rows) {
@@ -260,5 +266,64 @@ final class RagEvalSearch {
         Files.writeString(resultDir.resolve("summary.jsonl"), RagEvalMain.JSON.writeValueAsString(summary) + "\n",
                 StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
         System.out.println("SUMMARY " + RagEvalMain.JSON.writeValueAsString(summary));
+    }
+
+    /** Ids of v3 queries that are not carried over from sealed-v2 (the 60 new ones). */
+    static Set<String> newInV3(List<RagEvalMain.Query> v3) throws IOException {
+        Set<String> carried = new HashSet<>();
+        RagEvalMain.queries(RagEvalMain.SealedSet.V2.split()).forEach(q -> carried.add(q.id()));
+        Set<String> out = new HashSet<>();
+        v3.stream().map(RagEvalMain.Query::id).filter(id -> !carried.contains(id)).forEach(out::add);
+        return out;
+    }
+
+    /**
+     * Same quality metrics as the row summary (Hit@3, MRR@3, source consistency, no-answer accuracy) restricted to
+     * the given query ids, from the per-query rows (top3 file/page) and the gold of each query.
+     */
+    @SuppressWarnings("unchecked")
+    static Map<String, Object> subset(List<Map<String, Object>> rows, List<RagEvalMain.Query> queries,
+                                      Set<String> ids) {
+        Map<String, RagEvalMain.Query> byId = new HashMap<>();
+        queries.forEach(q -> byId.put(q.id(), q));
+        int answerable = 0;
+        int hits = 0;
+        double rr3 = 0;
+        int returned = 0;
+        int consistent = 0;
+        int noAnswer = 0;
+        int noAnswerEmpty = 0;
+        for (Map<String, Object> row : rows) {
+            String id = (String) row.get("id");
+            if (!ids.contains(id)) {
+                continue;
+            }
+            RagEvalMain.Query q = byId.get(id);
+            List<Map<String, Object>> top = (List<Map<String, Object>>) row.get("top3");
+            if (q.answerable()) {
+                answerable++;
+                hits += Boolean.TRUE.equals(row.get("hit3")) ? 1 : 0;
+                rr3 += ((Number) row.get("rr3")).doubleValue();
+                returned += top.size();
+                for (Map<String, Object> t : top) {
+                    String file = (String) t.get("file");
+                    Object page = t.get("page");
+                    consistent += q.gold().stream().anyMatch(g -> g.basename().equals(file)
+                            && (g.page() == null || g.page().equals(page))) ? 1 : 0;
+                }
+            } else {
+                noAnswer++;
+                noAnswerEmpty += top.isEmpty() ? 1 : 0;
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("queries", answerable + noAnswer);
+        out.put("answerable", answerable);
+        out.put("hit3", hits);
+        out.put("mrr3", RagEvalMain.round(answerable == 0 ? 0 : rr3 / answerable, 4));
+        out.put("source_consistency", RagEvalMain.round(returned == 0 ? 0 : (double) consistent / returned, 4));
+        out.put("no_answer", noAnswer);
+        out.put("no_answer_accuracy", RagEvalMain.round(noAnswer == 0 ? 0 : (double) noAnswerEmpty / noAnswer, 4));
+        return out;
     }
 }
