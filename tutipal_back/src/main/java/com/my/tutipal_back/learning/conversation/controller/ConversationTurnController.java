@@ -2,7 +2,6 @@ package com.my.tutipal_back.learning.conversation.controller;
 
 import java.io.IOException;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 import jakarta.validation.Valid;
 
@@ -22,6 +21,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import com.my.tutipal_back.ai.client.AiUnavailableException;
 import com.my.tutipal_back.common.exception.ApiException;
+import com.my.tutipal_back.common.support.SseLiveness;
 import com.my.tutipal_back.learning.conversation.dto.ConversationDtos;
 import com.my.tutipal_back.learning.conversation.service.ConversationTurnService;
 
@@ -63,15 +63,10 @@ public class ConversationTurnController {
         ConversationTurnService.OpenedTurn turn = turns.open(userId, id, request.content(),
                 request.clientMessageIdValue());
         SseEmitter emitter = new SseEmitter(TIMEOUT_MS);
-        AtomicBoolean gone = new AtomicBoolean(false);
-        emitter.onTimeout(() -> gone.set(true));
-        emitter.onError(e -> gone.set(true));
-        emitter.onCompletion(() -> gone.set(true));
-        Runnable heartbeat = () -> {
-            if (gone.get()) {
-                throw new ClientGone();
-            }
-        };
+        // Callbacks mark gone at once. The heartbeat (before the model call, on Agent lines, before saving) actively
+        // writes one comment line (WBS 91); deltas only read the flag.
+        SseLiveness liveness = SseLiveness.of(emitter, ClientGone::new);
+        Runnable heartbeat = liveness::probe;
 
         try {
             Thread.ofVirtual().name("conversation-turn").start(() -> {
@@ -80,7 +75,7 @@ public class ConversationTurnController {
                     ConversationDtos.Saved ids = turns.run(turn,
                             sources -> send(emitter, "sources", Map.of("items", sources)),
                             delta -> {
-                                heartbeat.run();
+                                liveness.check();
                                 send(emitter, "delta", Map.of("t", delta));
                             },
                             event -> send(emitter, "agent", event),
@@ -106,17 +101,13 @@ public class ConversationTurnController {
         }
 
         Thread.ofVirtual().name("conversation-ping").start(() -> {
-            while (!gone.get()) {
+            while (!liveness.isGone()) {
                 try {
                     Thread.sleep(PING_MS);
-                    if (!gone.get()) {
-                        emitter.send(SseEmitter.event().comment("ping"));
-                    }
                 } catch (InterruptedException e) {
                     return;
-                } catch (IOException | IllegalStateException e) {
-                    gone.set(true);
                 }
+                liveness.ping();
             }
         });
         return emitter;

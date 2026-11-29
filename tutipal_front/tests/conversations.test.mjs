@@ -97,6 +97,19 @@ test('readSse dispatches events across chunk boundaries and CRLF and resolves on
   assert.deepEqual(saved, [{ userMessageId: '11', assistantMessageId: '12' }])
 })
 
+test('readSse ignores the :check liveness comment Spring writes before a model call and before saving', async () => {
+  const order = []
+  await readSse(streamOf([
+    ':check\n\n' + ev('sources', { items: ['a.pdf p.1'] }) + ':check\n\n' + ev('delta', { t: '답' }),
+    ':check\n\n' + ev('saved', { userMessageId: '1', assistantMessageId: '2' }) + ev('done', {}),
+  ]), {
+    onSources: () => order.push('sources'),
+    onDelta: (t) => order.push(`delta:${t}`),
+    onSaved: () => order.push('saved'),
+  })
+  assert.deepEqual(order, ['sources', 'delta:답', 'saved'])
+})
+
 test('readSse throws the server message on an error event', async () => {
   await assert.rejects(
     readSse(streamOf([ev('delta', { t: '부분' }), ev('error', { message: '대화가 삭제되어 저장하지 않았어요' })]), {}),

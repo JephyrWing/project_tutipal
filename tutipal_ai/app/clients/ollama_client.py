@@ -47,10 +47,20 @@ def _base_url(settings: ModelSettings) -> str:
     return settings.base_url
 
 
-async def chat_stream(settings: ModelSettings, messages: list[dict], json_mode: bool) -> AsyncIterator[str]:
-    payload = {"model": settings.name, "messages": messages, "stream": True}
-    if json_mode:
+# PT-88: the grading model was trained and measured with thinking off, greedy decoding (eval seed 0) and the
+# eval --grade-num-predict 512 output cap.
+# num_ctx is left to the server/Modelfile: a different num_ctx would make Ollama reload a shared model.
+GRADE_OPTIONS = {"temperature": 0, "seed": 0, "num_predict": 512}
+
+
+async def chat_stream(settings: ModelSettings, messages: list[dict], json_mode: bool, *,
+                      grading: bool = False) -> AsyncIterator[str]:
+    payload = {"model": settings.grade_model if grading else settings.name, "messages": messages, "stream": True}
+    if json_mode or grading:
         payload["format"] = "json"
+    if grading:
+        payload["think"] = False
+        payload["options"] = dict(GRADE_OPTIONS)
     output_size = 0
     # 한 번의 모델 호출은 최대 5분. 클라이언트 중단 시 HTTP 스트림도 닫힌다.
     async with asyncio.timeout(300), httpx.AsyncClient(timeout=TIMEOUT, trust_env=False) as client:

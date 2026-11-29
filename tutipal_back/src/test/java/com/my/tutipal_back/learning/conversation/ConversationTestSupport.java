@@ -98,7 +98,7 @@ public final class ConversationTestSupport {
     }
 
     /**
-     * Stubs every TutorService.chat overload (5, 6 and 7 arguments; onDelta is always argument 4) so the test does
+     * Stubs every TutorService.chat overload (5, 6, 7 and 8 arguments; onDelta is always argument 4) so the test does
      * not depend on which overload the conversation turn service picks.
      */
     public static void scriptTutor(TutorService tutor, TurnScript script) {
@@ -110,6 +110,7 @@ public final class ConversationTestSupport {
         doAnswer(answer).when(tutor).chat(any(), any(), any(), any(), any());
         doAnswer(answer).when(tutor).chat(any(), any(), any(), any(), any(), any());
         doAnswer(answer).when(tutor).chat(any(), any(), any(), any(), any(), any(), any());
+        doAnswer(answer).when(tutor).chat(any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     /** Every ChatRequest given to tutor.chat (any overload), in call order. */

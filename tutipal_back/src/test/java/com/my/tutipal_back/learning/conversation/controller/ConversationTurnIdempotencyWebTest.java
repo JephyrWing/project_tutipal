@@ -42,7 +42,6 @@ import com.my.tutipal_back.ai.quota.MutableClock;
 import com.my.tutipal_back.learning.conversation.ConversationTestSupport;
 import com.my.tutipal_back.learning.conversation.repository.ConversationStore;
 import com.my.tutipal_back.learning.conversation.repository.FakeConversationStore;
-import com.my.tutipal_back.learning.conversation.service.ConversationBinding;
 import com.my.tutipal_back.learning.conversation.service.ConversationService;
 import com.my.tutipal_back.learning.conversation.service.ConversationSummarizer;
 import com.my.tutipal_back.learning.conversation.service.ConversationTurnService;
@@ -79,7 +78,7 @@ class ConversationTurnIdempotencyWebTest {
         });
         ConversationService conversations = new ConversationService(store, sessions, new MutableClock(NOW));
         ConversationTurnService turns = new ConversationTurnService(conversations, tutor, sessions,
-                new ConversationBinding(), summarizer);
+                summarizer);
         mvc = ConversationTestSupport.mvc(new ConversationTurnController(turns));
     }
 

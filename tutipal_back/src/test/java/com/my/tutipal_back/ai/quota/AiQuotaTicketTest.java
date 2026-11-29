@@ -9,6 +9,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
 
+import com.my.tutipal_back.ai.client.AiCallAbandonedException;
+
 /** PT-97: a ticket runs at most once, and a released ticket can no longer run uncounted work. */
 class AiQuotaTicketTest {
 
@@ -46,6 +48,17 @@ class AiQuotaTicketTest {
     void errorAfterStartIsCountedAndRethrown() {
         var oom = new StackOverflowError("deep");
         assertThatThrownBy(() -> quota.run(A, AiFeature.CHAT, () -> { throw oom; })).isSameAs(oom);
+        quota.reserve(A, AiFeature.CHAT);
+        assertThatThrownBy(() -> quota.reserve(A, AiFeature.CHAT)).isInstanceOf(AiQuotaExceededException.class);
+    }
+
+    @Test
+    void callAbandonedBeforeTheModelIsRefundedAndRethrown() {
+        var abandoned = new AiCallAbandonedException(new IllegalStateException("client gone"));
+
+        assertThatThrownBy(() -> quota.run(A, AiFeature.CHAT, () -> { throw abandoned; })).isSameAs(abandoned);
+
+        quota.reserve(A, AiFeature.CHAT);
         quota.reserve(A, AiFeature.CHAT);
         assertThatThrownBy(() -> quota.reserve(A, AiFeature.CHAT)).isInstanceOf(AiQuotaExceededException.class);
     }

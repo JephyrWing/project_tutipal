@@ -188,6 +188,43 @@ class TutorAgentSseWebTest {
         assertThat(eventNames(body)).containsExactly("sources", "delta", "done");
     }
 
+    // WBS 91: the liveness probe before the model call is an SSE comment line, never an event
+    @Test
+    void legacyStreamProbesWithACommentBeforeTheModelWithoutChangingTheEvents() throws Exception {
+        when(sessions.requireActiveRole(2L, 10L)).thenReturn(SessionRole.TEACHER);
+        doAnswer(inv -> {
+            Consumer<String> onDelta = inv.getArgument(2);
+            onDelta.accept("미리보기");
+            return null;
+        }).when(ai).chatStream(anyString(), anyList(), any());
+
+        String body = stream("""
+                {"topic":"수학","sessionId":10,"messages":[{"role":"user","content":"설명해 주세요"}]}
+                """);
+
+        assertThat(eventNames(body)).containsExactly("sources", "delta", "done");
+        int check = body.indexOf(":check");
+        assertThat(check).isGreaterThan(body.indexOf("event:sources")).isLessThan(body.indexOf("event:delta"));
+    }
+
+    @Test
+    void agentStreamProbesBeforeTheFirstFastApiCallWithoutChangingTheEvents() throws Exception {
+        when(ai.agentStream(any(), any())).thenAnswer(inv -> {
+            AgentDtos.AgentChatRequest request = inv.getArgument(0);
+            AgentListener listener = inv.getArgument(1);
+            listener.onStart(List.of(request.materials().getFirst().id()));
+            listener.onDelta("a");
+            return new AgentOutcome.Completed(META);
+        });
+
+        String body = stream("""
+                {"topic":"수학","sessionId":10,"messages":[{"role":"user","content":"range 함수가 뭐예요?"}]}
+                """);
+
+        assertThat(eventNames(body)).containsExactly("sources", "delta", "agent", "done");
+        assertThat(body).startsWith(":check");
+    }
+
     @Test
     void agentErrorBecomesSseErrorEvent() throws Exception {
         when(ai.agentStream(any(), any())).thenThrow(new com.my.tutipal_back.ai.client.AiUnavailableException());

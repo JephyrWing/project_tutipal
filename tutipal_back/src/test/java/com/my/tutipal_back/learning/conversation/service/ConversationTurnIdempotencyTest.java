@@ -52,7 +52,7 @@ class ConversationTurnIdempotencyTest {
 
     private ConversationTurnService turnsOn(ConversationStore store) {
         return new ConversationTurnService(new ConversationService(store, sessions, new MutableClock(NOW)), tutor,
-                sessions, new ConversationBinding(), summarizer);
+                sessions, summarizer);
     }
 
     private static ConversationDtos.Saved run(ConversationTurnService turns, ConversationTurnService.OpenedTurn turn,
