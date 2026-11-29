@@ -148,7 +148,7 @@ Electron 앱 ──HTTPS/WSS──▶ tutipal.<도메인> ─(Cloudflare Tunnel 
                                                                          │
                                                          cloudflared ─▶ FastAPI(fastapi:8000, 127.0.0.1:8000)
                                                                          │
-                                                         Windows Ollama(GPU: qwen3.5:4b, bge-m3, 이후 채점 모델)
+                                                         Windows Ollama(GPU: 채팅 qwen3.5:4b, 임베딩 bge-m3, 채점 tutipal-grader-v4lt129(GRADE_MODEL_NAME))
 ```
 
 | 구분 | EC2 (`infra/docker-compose.prod.yml`) | 팀 PC (`infra/docker-compose.ai-node.yml`) |
@@ -181,12 +181,15 @@ Electron 앱 ──HTTPS/WSS──▶ tutipal.<도메인> ─(Cloudflare Tunnel 
 ```powershell
 ollama pull qwen3.5:4b
 ollama pull bge-m3
+# 채점 모델 tutipal-grader-v4lt129는 Ollama 레지스트리에 없다. 아래 "채점 모델 만들기"로 먼저 만든다.
+ollama list   # qwen3.5:4b, bge-m3, tutipal-grader-v4lt129:latest가 보여야 한다
 Copy-Item infra/.env.ai-node.example infra/.env.ai-node
 # AI_INTERNAL_KEY(EC2와 같은 값), CLOUDFLARE_AI_TUNNEL_TOKEN, 필요하면 FOCUS_MODEL_DIR/PATH/SHA256을 실제 값으로
 docker compose --env-file infra/.env.ai-node -f infra/docker-compose.ai-node.yml config --quiet
 docker compose --env-file infra/.env.ai-node -f infra/docker-compose.ai-node.yml up -d --build --wait
 curl.exe -s http://127.0.0.1:8000/health
-# {"status":"ok","model_ready":true,"local_chat_ready":true,"local_embedding_ready":true,...}
+# {"status":"ok","model_ready":true,"local_chat_ready":true,"local_embedding_ready":true,
+#  "grade_model_dedicated":true,"local_grade_ready":true,...}
 docker compose --env-file infra/.env.ai-node -f infra/docker-compose.ai-node.yml logs --tail 20 cloudflared
 # "Registered tunnel connection" 줄이 보여야 한다(토큰 값은 출력하지 않는다)
 ```
@@ -194,6 +197,36 @@ docker compose --env-file infra/.env.ai-node -f infra/docker-compose.ai-node.yml
 - `MODEL_PROVIDER` 기본은 `ollama`다. `auto`에 `OPENAI_API_KEY`를 넣으면 PC 모델이 없을 때 OpenAI로 넘어가 입력이 외부로 나가므로(AGENTS.md 7장) PM 승인 없이 쓰지 않는다.
 - 집중도 모델은 이미지에 없다. `FOCUS_MODEL_DIR`(PC 폴더, 비우면 git 제외 폴더 `infra/ai-node-models`)이 `/models/focus`에 읽기 전용으로 붙고, `FOCUS_MODEL_PATH=/models/focus/<파일>.txt`와 `FOCUS_MODEL_SHA256`을 넣는다.
 - 재순위화를 켤 때는 `WITH_RERANKER=true`로 다시 빌드하고 `RERANK_ENABLED=true`, EC2의 `TUTIPAL_RAG_RERANK_ENABLED=true`를 함께 켠다.
+
+#### 채점 모델 만들기 (PT-88, `GRADE_MODEL_NAME=tutipal-grader-v4lt129`)
+
+`infra/.env.ai-node.example`은 주관식 채점에 `GRADE_MODEL_NAME=tutipal-grader-v4lt129`를 쓴다. 이 모델은 파인튜닝 결과를 GGUF로 변환한 로컬 파일이라 `ollama pull`로 받을 수 없고, AI 노드에서 `ollama create`로 만든다. 모델 파일·해시 전체·개인 경로는 저장소에 넣지 않는다(파일은 학습 담당자에게 받고, 전달 경로와 전체 해시는 Jira PT-88에 남긴다).
+
+1. 산출물 두 개를 한 폴더(예: `C:\tutipal-models\grader\`)에 둔다.
+   - `v4lt129-Q4_K_M.gguf`: 약 2.8GB, SHA-256 앞부분 `cf32d177…`. 학습 PC에서는 `<학습 폴더>\runs\v4lt129_e2_seed42\gguf\`에 있다.
+   - `Modelfile`: 같은 폴더의 파일이며 내용은 다음과 같다.
+
+     ```text
+     FROM ./v4lt129-Q4_K_M.gguf
+     TEMPLATE {{ .Prompt }}
+     RENDERER qwen3.5
+     PARSER qwen3.5
+     PARAMETER temperature 0
+     PARAMETER num_ctx 4096
+     ```
+
+2. 받은 파일이 맞는지 확인하고 모델을 만든다.
+
+   ```powershell
+   cd C:\tutipal-models\grader
+   (Get-FileHash .\v4lt129-Q4_K_M.gguf -Algorithm SHA256).Hash   # CF32D177...로 시작해야 한다(전체 값은 Jira와 대조)
+   ollama create tutipal-grader-v4lt129 -f Modelfile
+   ollama list   # tutipal-grader-v4lt129:latest 확인
+   ```
+
+3. FastAPI를 (다시) 띄운 뒤 `/health`에서 `grade_model_dedicated=true`, `local_grade_ready=true`를 확인한다. `local_grade_ready=false`이면 채점 모델이 이 PC Ollama에 없다는 뜻이다.
+4. 채점 모델이 없을 때의 동작(`docs/AI_WORKFLOW_CONTRACT.md` 9장): `MODEL_PROVIDER=ollama`(AI 노드 기본)는 다른 모델로 바꾸지 않고 `llm_unavailable`로 실패하며, Spring이 그 답안을 선생님 채점으로 돌린다. `auto`는 `OPENAI_API_KEY`가 있을 때만 OpenAI로 대신 채점한다(외부 전송이므로 PM 승인 필요). 어느 경우에도 `MODEL_NAME`(qwen3.5:4b)이 몰래 대신 채점하지 않는다.
+5. 모델을 다시 만드는 절차(QLoRA 학습 → 병합 → GGUF 변환·양자화 → Modelfile)는 `tutipal_ai/training/README.md`의 QLoRA 절에 정리된다(PR #99 병합 후). Modelfile의 `TEMPLATE {{ .Prompt }}`·`temperature 0`·`num_ctx 4096`은 학습·평가 조건과 맞춘 값이라 바꾸면 다시 평가해야 한다.
 
 ### 7.4 EC2 설정
 
