@@ -143,5 +143,55 @@
         "flag": "tutipal.rag.rerank.enabled=false"
       }
     }
+  },
+  "sealed_v3": {
+    "status": "measured 2026-11-29 KST (one run per row) after the pre-measurement freeze; 30 of the 90 queries (v2) were already seen in v1/v2",
+    "report_sections": "docs/PT-86_RAG_EVAL.md sections 11 (frozen before measuring) and 12 (results and judgement)",
+    "decision": "PM 2026-11-29: add 60 new queries (Claude-written from the corpus text only, Codex automated review 60/60 approved after 2 rewrites) to remove the single-query (sealed-02) dependence and raise power",
+    "frozen_commit": "8918d14c2e3026a11ddb1242a2a3b9fd082a0d22",
+    "queries_file": "tutipal_back/src/ragEval/resources/rag-eval/queries-sealed-v3.jsonl",
+    "sealed_sha256": {
+      "recorded": "5784db49bab53f92c781bc7631fe77408c6339bc49a046f11699698ba96f9d73",
+      "match": true
+    },
+    "composition": {
+      "queries": 90,
+      "answerable": 72,
+      "no_answer": 18,
+      "carried_from_v2": 30,
+      "new": 60
+    },
+    "measured_on": "2026-11-29 KST, same laptop (CPU load 3-20% at the row boundaries), FastAPI app of this branch run with Python 3.12.10 venv (ONNX Runtime 1.32.0 / tokenizers 0.23.3 / numpy 2.5.5, same as v1/v2), 2 threads",
+    "embedding_cache": "v2 cache reused (95 + 131 chunks, 52 queries); only the 60 new queries embedded with bge-m3. Re-embedding 6 cached queries (dev-01, dev-11, sealed-02, -16, -24, -30) gave cosine >= 0.9999954",
+    "first30_check": "both v3 cosine rows: the first 30 queries give the same top3 file/page/match, hit3, rr3, rrN as the sealed-v2 rows (0 differences)",
+    "rerank_model": "a = mmarco-mMiniLMv2-L12-H384-v1 rev 1427fd65 quint8 from the v2 session copy (sha256 6c251376...2d4b, tokenizer 62c24cdc...5626 verified), RERANK_MAX_LENGTH=256, N=10, timeout 10 s",
+    "fastapi_working_set_mb": {
+      "rerank_disabled": 167.4,
+      "a_loaded_idle": 564.4,
+      "a_len256_peak": 695.5,
+      "note": "increase = peak - disabled of the same app = +528 MB"
+    },
+    "cpu_s_per_query": {
+      "char800-v1_rerank": 1.36,
+      "section-v1_rerank": 1.39,
+      "calls_per_row": 93
+    },
+    "adoption": {
+      "chunker": {
+        "rule_met": false,
+        "evidence": "sealed-v3 cosine MRR@3 0.8380 -> 0.8889 (+0.051, met), Hit@3 67 -> 67 (+0, needs +9), no-answer 2/18 -> 1/18 (worse), source consistency 0.8639 -> 0.8187 (worse)",
+        "caveat": "MRR alone would pass, but it still leans on sealed-02 (+0.037 without it)",
+        "default_changed": false,
+        "decision_needed": null
+      },
+      "reranker": {
+        "rule_met": false,
+        "evaluated_on": "char800-v1 (chunker rule not met)",
+        "evidence": "MRR@3 0.8380 -> 0.7894 (-0.049), Hit@3 67 -> 64, source consistency 0.8639 -> 0.8115 (worse), no-answer 2/18 -> 2/18; rerank p95 1.275 s (met); t3.large projection p95 1.9-3.2 s straddles 2 s (judgement deferred, not met); working set +528 MB (met)",
+        "default_changed": false,
+        "flag": "tutipal.rag.rerank.enabled=false"
+      }
+    },
+    "secondary_new60": "same sign as the main comparison: chunker MRR +0.038 (Hit -1, source -0.066, no-answer worse), rerank on char800 MRR -0.083 (Hit -4, source -0.067); neither passes the rule on the new 60 alone"
   }
 }
