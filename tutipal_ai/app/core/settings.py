@@ -9,6 +9,8 @@ _log = logging.getLogger(__name__)
 class ModelSettings:
     provider: str = "auto"
     name: str = "gemma4-ally:latest"
+    # PT-88: Ollama model used only for subjective-answer grading (/v1/chat purpose="grade"). Empty = name.
+    grade_name: str = ""
     base_url: str = "http://host.docker.internal:11434"
     embedding_model: str = "bge-m3"
     embedding_dimensions: int = 1024
@@ -19,6 +21,11 @@ class ModelSettings:
     api_key: str = field(default="", repr=False)
     openai_api_key: str = field(default="", repr=False)
     internal_key: str = field(default="", repr=False)
+
+    @property
+    def grade_model(self) -> str:
+        """Model for grading requests. Server setting only; a request can never pick a model."""
+        return self.grade_name or self.name
 
 
 def _setting(*names: str, default: str = "") -> str:
@@ -39,6 +46,7 @@ def load_model_settings() -> ModelSettings:
     return ModelSettings(
         provider=_setting("MODEL_PROVIDER", "LLM_PROVIDER", default="auto").lower(),
         name=_setting("MODEL_NAME", "OLLAMA_MODEL", default="gemma4-ally:latest"),
+        grade_name=_setting("GRADE_MODEL_NAME"),
         base_url=_setting("MODEL_BASE_URL", "OLLAMA_BASE_URL", default="http://host.docker.internal:11434").rstrip("/"),
         embedding_model=_setting("EMBEDDING_MODEL", default="bge-m3"),
         embedding_dimensions=dimensions,

@@ -11,6 +11,8 @@ import java.util.Map;
 import java.util.function.Consumer;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
@@ -33,6 +35,8 @@ import tools.jackson.databind.json.JsonMapper;
  */
 @Component
 public class AiClient {
+
+    private static final Logger log = LoggerFactory.getLogger(AiClient.class);
 
     /** LLM 에 넘기는 대화 한 줄 (role = user | assistant). images = base64 이미지 한 장 (화면 요약용, 없으면 null). */
     public record Message(String role, String content, @JsonInclude(JsonInclude.Include.NON_NULL) List<String> images) {
@@ -75,14 +79,39 @@ public class AiClient {
      * onDelta 가 던진 예외(예: 화면이 연결을 끊음)는 그대로 올라간다.
      */
     public void chatStream(String system, List<Message> messages, Consumer<String> onDelta) {
-        exchangeChat(system, messages, false, onDelta);
+        exchangeChat(system, messages, false, null, onDelta);
     }
 
-    /** 답변 전체를 한 번에 (채점 · 문제 만들기). jsonMode 면 모델이 JSON 하나만 낸다. */
+    /** 답변 전체를 한 번에 (문제 만들기 · 화면 요약, 채점은 completeGrade). jsonMode 면 모델이 JSON 하나만 낸다. */
     public String complete(String system, List<Message> messages, boolean jsonMode) {
         StringBuilder sb = new StringBuilder();
-        exchangeChat(system, messages, jsonMode, sb::append);
+        exchangeChat(system, messages, jsonMode, null, sb::append);
         return sb.toString();
+    }
+
+    /**
+     * PT-88 subjective-answer grading: same /v1/chat stream with purpose "grade", so FastAPI answers with the
+     * fine-tuned grading model (GRADE_MODEL_NAME, JSON, thinking off, temperature 0). Which model is used stays a
+     * FastAPI server setting; Spring only labels the request.
+     * <p>
+     * Mixed versions: a FastAPI from before PT-88 rejects the unknown field with 422 (extra="forbid"). Then this
+     * retries exactly once with the plain {@link #complete} body, so grading keeps working on the general model
+     * during a rollout or rollback. A 422 means the request was rejected before any model ran, so nothing is
+     * graded twice. Other failures (5xx, timeout, broken stream) are not retried.
+     */
+    public String completeGrade(String system, List<Message> messages) {
+        StringBuilder sb = new StringBuilder();
+        try {
+            exchangeChat(system, messages, true, "grade", sb::append);
+        } catch (GradePurposeRejected e) {
+            log.warn("grade purpose rejected by AI server; retried without purpose");
+            return complete(system, messages, true);
+        }
+        return sb.toString();
+    }
+
+    /** 422 for a request carrying purpose: only completeGrade catches it (and then retries once without it). */
+    private static final class GradePurposeRejected extends AiUnavailableException {
     }
 
     /** pgvector 리터럴 "[0.1,0.2,…]" (JDBC 에서 ?::vector 로 씀). 자료 RAG · 복습이 같이 씀 */
@@ -138,13 +167,21 @@ public class AiClient {
      * AI 서버 쪽 실패는 전부 AiUnavailableException 으로 바꾼다. 첫 답변 조각을 받은 뒤의 실패면
      * {@link AiUnavailableException#afterOutput()} (모델이 이미 일함 → PT-97 한도에서 환불하지 않음).
      */
-    private void exchangeChat(String system, List<Message> messages, boolean jsonMode, Consumer<String> onDelta) {
+    private void exchangeChat(String system, List<Message> messages, boolean jsonMode, String purpose,
+                              Consumer<String> onDelta) {
         boolean[] emitted = {false};
+        // purpose is sent only for grading: the plain chat body stays exactly as before (FastAPI extra="forbid").
+        Map<String, Object> body = purpose == null
+                ? Map.of("system", system, "messages", messages, "json_mode", jsonMode)
+                : Map.of("system", system, "messages", messages, "json_mode", jsonMode, "purpose", purpose);
         try {
             rest.post().uri("/v1/chat")
                     .contentType(MediaType.APPLICATION_JSON)
-                    .body(Map.of("system", system, "messages", messages, "json_mode", jsonMode))
+                    .body(body)
                     .exchange((request, response) -> {
+                        if (purpose != null && response.getStatusCode().value() == 422) {
+                            throw new GradePurposeRejected();
+                        }
                         if (!response.getStatusCode().is2xxSuccessful()) {
                             throw new AiUnavailableException();
                         }
