@@ -17,6 +17,7 @@ import org.springframework.stereotype.Service;
 import com.my.tutipal_back.ai.client.AgentListener;
 import com.my.tutipal_back.ai.client.AgentOutcome;
 import com.my.tutipal_back.ai.client.AiCallAbandonedException;
+import com.my.tutipal_back.ai.client.AiOutputAbandonedException;
 import com.my.tutipal_back.ai.client.AiClient;
 import com.my.tutipal_back.ai.client.AiSlots;
 import com.my.tutipal_back.ai.dto.AgentDtos;
@@ -27,6 +28,7 @@ import com.my.tutipal_back.common.exception.ApiException;
 import com.my.tutipal_back.learning.quiz.service.QuizVariantAccess;
 import com.my.tutipal_back.learning.tutor.TopicPrompt;
 import com.my.tutipal_back.learning.tutor.dto.ChatRequest;
+import com.my.tutipal_back.learning.tutor.dto.TutorCapabilities;
 import com.my.tutipal_back.rag.dto.RagHit;
 import com.my.tutipal_back.rag.service.RagSearchService;
 import com.my.tutipal_back.sessions.dto.ChatSettings;
@@ -48,7 +50,7 @@ public class TutorService {
     private final AiQuota quota;
     private final QuizVariantAccess variants;
     private final AgentContextAssembler contextAssembler;
-    /** PT-85 app.ai.agent.enabled: false 면 모든 역할이 기존 /v1/chat 경로. */
+    /** PT-85: false 면 일반 질문은 /v1/chat, 명시적 변형 요청은 예약 전 거절. */
     private final boolean agentEnabled;
     /**
      * Agent 턴(학생 · 개인 학습)이 진행 중인 사용자. 변형 턴은 LLM 을 여러 번 불러 AiSlots 를 오래 잡으므로,
@@ -98,19 +100,24 @@ public class TutorService {
      * (AC-12), 마지막 메시지가 user 가 아니면 400, 같은 사용자의 Agent 턴이 이미 진행 중이면 429. 모두 한도 예약 전.
      */
     public OpenedChat openChat(Long userId, ChatRequest request) {
-        if (!agentEnabled) {
-            SessionRole role = request.sessionId() == null ? null
-                    : sessions.requireActiveRole(userId, request.sessionId());
-            return new OpenedChat(quota.reserve(userId, AiFeature.CHAT), role, null);
-        }
         if (request.variantQuizId() != null && request.sessionId() == null) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "변형할 문항은 수업 안에서만 고를 수 있어요");
         }
         SessionRole role = request.sessionId() == null ? null : sessions.requireActiveRole(userId, request.sessionId());
-        if (role == SessionRole.TEACHER) {
-            if (request.variantQuizId() != null) {
+        if (request.variantQuizId() != null) {
+            if (role != SessionRole.STUDENT) {
                 throw new ApiException(HttpStatus.FORBIDDEN, "변형 문항은 학생만 만들 수 있어요");
             }
+            if (!agentEnabled) {
+                AgentRequests.question(request);
+                throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,
+                        "변형 연습 기능이 꺼져 있어요. 일반 질문은 계속할 수 있어요", "VARIANT_DISABLED");
+            }
+        }
+        if (!agentEnabled) {
+            return new OpenedChat(quota.reserve(userId, AiFeature.CHAT), role, null);
+        }
+        if (role == SessionRole.TEACHER) {
             return new OpenedChat(quota.reserve(userId, AiFeature.CHAT), role, null);
         }
         AgentRequests.question(request);
@@ -126,6 +133,10 @@ public class TutorService {
             agentTurns.remove(userId);
             throw e;
         }
+    }
+
+    public TutorCapabilities capabilities() {
+        return new TutorCapabilities(agentEnabled, agentEnabled);
     }
 
     /** Agent 이벤트를 받지 않는 호출자용 (기존 계약). */
@@ -174,6 +185,8 @@ public class TutorService {
             }
         } catch (AiCallAbandonedException e) {
             // 정산(환불)은 ticket.run 이 끝냈다. 호출자에게는 heartbeat 가 던진 원래 예외(ClientGone 등)를 돌려준다
+            throw e.reason();
+        } catch (AiOutputAbandonedException e) {
             throw e.reason();
         } finally {
             opened.release();
@@ -347,7 +360,7 @@ public class TutorService {
         /** need_search 를 최대 2번 처리하고 meta 로 끝난 응답의 meta 를 돌려준다. */
         AgentDtos.Meta run(AgentDtos.AgentChatRequest first) {
             current = first;
-            // 첫 FastAPI 호출 전 확인만 환불 대상. 재검색 뒤에는 FastAPI 가 이미 판단을 했으므로 기존대로 차감
+            // 호출 전 포기와 Agent 첫 출력 전 중지를 서로 다른 예외로 구분해 정산한다.
             beforeModelCall(heartbeat);
             while (true) {
                 AgentOutcome outcome = ai.agentStream(current, this);
@@ -357,7 +370,7 @@ public class TutorService {
                     }
                     case AgentOutcome.NeedSearch need -> {
                         current = AgentRequests.nextRound(current, need.state(), research(need));
-                        heartbeat.run();
+                        checkReceiver(heartbeat);
                     }
                 }
             }
@@ -384,13 +397,13 @@ public class TutorService {
 
         @Override
         public void onPing() {
-            heartbeat.run();
+            checkReceiver(heartbeat);
         }
 
         /** 실제 지시문에 넣은 자료의 출처만 첫 delta 전에 한 번 (D12). 모르는 id 는 무시한다. */
         @Override
         public void onStart(List<String> materialIds) {
-            heartbeat.run();
+            checkReceiver(heartbeat);
             if (sourcesSent) {
                 return;
             }
@@ -406,7 +419,19 @@ public class TutorService {
                 }
             }
             if (!found.isEmpty()) {
-                onSources.accept(List.copyOf(found));
+                checkReceiver(() -> onSources.accept(List.copyOf(found)));
+            }
+        }
+
+        /** 10734: variant/delta 전에 수신자가 떠나면 반납한다. 다른 AI/프로토콜 실패와 구분한다. */
+        private void checkReceiver(Runnable check) {
+            try {
+                check.run();
+            } catch (RuntimeException gone) {
+                if (!output) {
+                    throw new AiOutputAbandonedException(gone);
+                }
+                throw gone;
             }
         }
 
