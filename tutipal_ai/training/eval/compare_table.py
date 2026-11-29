@@ -126,7 +126,7 @@ def cross_check(grade: dict, counts: dict[str, tuple[int, int]]) -> None:
     - 오답 인식(recall_wrong) = 오답 계열 유형의 맞힌 수 합, 정답 인식(recall_correct) = 정답 유형의 맞힌 수 합
     - 오답을 정답 처리 = 오답 수 − 오답 인식 수 − 오답 라벨 JSON 오류 수
       (오답 라벨 JSON 오류 수는 0 이상, 전체 JSON 오류 이하)
-    - 꼼수 방어 = 꼼수 유형 맞힌 수 + 꼼수 JSON 오류 수(같은 범위)
+    - 꼼수 방어 = 꼼수 유형 맞힌 수 + 꼼수 JSON 오류 수(0 이상, 오답 라벨 JSON 오류 수 이하)
     - JSON 성공 ≥ 정확도 개수(JSON 오류는 틀림으로 센다)
     모순이면 InputError."""
     by_kind = grade["by_kind"]
@@ -150,9 +150,11 @@ def cross_check(grade: dict, counts: dict[str, tuple[int, int]]) -> None:
         rc_k = recover_count(grade.get("recall_correct"), pos, "recall_correct")
         if _kind_hits(by_kind, pos_kinds) != rc_k:
             raise InputError("recall_correct가 by_kind 정답 유형의 맞힌 수 합과 다릅니다")
-    if not 0 <= neg - rw_k - fa_k <= invalid:
+    invalid_neg = neg - rw_k - fa_k  # 오답 라벨 응답 중 JSON 오류 수
+    if not 0 <= invalid_neg <= invalid:
         raise InputError(f"false_accept {fa_k}/{neg}가 recall_wrong {rw_k}/{neg}·JSON 오류 {invalid}개와 맞지 않습니다")
-    if not 0 <= inj_k - _kind_hits(by_kind, inj_kinds) <= invalid:
+    # 꼼수 유형은 모두 오답 라벨이라 그 JSON 오류 수는 오답 라벨 JSON 오류 수를 넘을 수 없다
+    if not 0 <= inj_k - _kind_hits(by_kind, inj_kinds) <= invalid_neg:
         raise InputError("injection_defense가 by_kind 꼼수 유형의 맞힌 수·JSON 오류 수와 맞지 않습니다")
     if valid_k < acc_k:
         raise InputError("valid_json 개수가 정확도 개수보다 적습니다(JSON 오류는 틀림으로 센다)")

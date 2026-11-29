@@ -159,6 +159,16 @@ def test_invalid_json_on_negative_answer_is_allowed_by_cross_check():
     assert rows["valid_json"]["before"] == (71, 72)
 
 
+def test_injection_defense_cannot_absorb_json_errors_on_positive_answers(tmp_path):
+    """JSON 오류가 정답 라벨에만 있으면 꼼수 방어는 꼼수 유형 맞힌 수와 같아야 한다.
+    그 오류 1개를 꼼수 쪽으로 빌려 올 수 없다."""
+    s = report.summarize(records("base", BASE, invalid_json=1) + records("ft", AFTER))
+    assert compare_table.main(_write(tmp_path, s)) == 0
+    s["base"]["grade"]["injection_defense"] = 6 / 12
+    s["base"]["grade"]["injection_defense_ci"] = list(report.wilson_ci(6, 12))
+    assert compare_table.main(_write(tmp_path, s)) == 2
+
+
 def test_edited_rate_is_rejected(summary):
     summary["ft"]["grade"]["accuracy"] = 0.95
     with pytest.raises(compare_table.InputError):
