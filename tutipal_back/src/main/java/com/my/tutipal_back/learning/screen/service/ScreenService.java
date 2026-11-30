@@ -103,13 +103,24 @@ public class ScreenService {
     /** 이미지 검사 → (질문 유무로 기능을 골라) 사용자 한도 예약 → GPU 자리 대기 → 모델 호출. */
     public String describe(long userId, ScreenRequest req) {
         if (req.automatic()) return analyze(userId, req).text();
-        boolean hidden = hideAnswers(userId, req);
+        hideAnswers(userId, req);
         String image = checkImage(req.image());
         String user = req.question().strip();
         List<AiClient.Message> messages = List.of(new AiClient.Message("user", user, List.of(image)));
-        String out = quota.run(userId, AiFeature.SCREEN_MANUAL,
-                () -> slots.run(() -> ai.complete(policy(QUESTION_SYSTEM, hidden), messages, false)));
-        recheck(userId, req, hidden);
+        var ticket = quota.reserve(userId, AiFeature.SCREEN_MANUAL);
+        String out;
+        try {
+            out = slots.run(() -> {
+                boolean hidden = hideAnswers(userId, req);
+                return ticket.run(() -> {
+                    String answer = ai.complete(policy(QUESTION_SYSTEM, hidden), messages, false);
+                    recheck(userId, req, hidden);
+                    return answer;
+                });
+            });
+        } finally {
+            ticket.releaseIfUnused();
+        }
         out = out.strip();
         return out.length() <= MAX_ANSWER ? out : out.substring(0, MAX_ANSWER);
     }

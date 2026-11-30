@@ -15,7 +15,7 @@ import React from 'react';import{createRoot}from'react-dom/client';import{Memory
 import '/src/styles/global.css';import '/src/styles/app.css';
 window.context={mode:'personal',topic:'수학'};window.settings={enabled:true,sourceId:'window:A'};window.target='ok';window.captures=0;
 window.desktop={getWidgetChatContext:async()=>{if(window.contextGate)await window.contextGate;return {...window.context}},
- onWidgetChatContextChanged:cb=>{window.fireContext=cb;return()=>{}},captureScreen:async()=>{window.captures++;return{status:window.target,image:'SYNTHETIC_IMAGE',changed:true,sourceId:'window:A'}},
+ onWidgetChatContextChanged:cb=>{window.fireContext=cb;return()=>{}},captureScreen:async()=>{window.captures++;return{status:window.target,image:'SYNTHETIC_IMAGE',changed:window.frameChanged!==false,sourceId:'window:A'}},
  getScreenTargetStatus:async()=>({status:window.target}),getScreenSettings:async()=>({...window.settings}),getReviewDeletionState:async()=>false,
  onReviewDeletionChanged:cb=>{window.fireDeletion=cb;return()=>{}},onScreenSettingsChanged:cb=>{window.fireSettings=cb;return()=>{}},openChat:()=>{window.openedChat=true}};
 createRoot(document.getElementById('root')).render(React.createElement(MemoryRouter,null,React.createElement(Widget)));
@@ -40,6 +40,21 @@ try {
   const page=await app.firstWindow(), errors=[], screens=[], chats=[]
   page.on('pageerror',e=>errors.push(e.message))
   let summary='분수의 통분을 공부하고 있어요.', detail='PRIVATE_DETAIL 통분할 때 분모를 맞추는 이유를 확인해요.\n'.repeat(30), status='ready', invalid=false, accessStatus=0, fail=false
+  let session={id:10,myRole:'STUDENT',hideAnswers:false,ended:false}, sessionFailure=0
+  let socket, subscription, connections=0
+  await page.routeWebSocket('**/ws', ws=>{
+    socket=ws
+    subscription=undefined;connections++
+    ws.onMessage(raw=>{
+      const frame=String(raw)
+      if(frame.startsWith('CONNECT'))ws.send('CONNECTED\nversion:1.2\nheart-beat:0,0\n\n\0')
+      if(frame.startsWith('SUBSCRIBE')&&frame.includes('destination:/topic/sessions/10/events'))subscription=/\nid:([^\n]+)/.exec(frame)?.[1]
+    })
+  })
+  const policyEvent=async type=>{
+    await expect.poll(()=>!!subscription).toBe(true)
+    socket.send(`MESSAGE\nsubscription:${subscription}\nmessage-id:policy-${checks}\ndestination:/topic/sessions/10/events\n\n${JSON.stringify({type,id:10})}\0`)
+  }
   await page.route(url=>url.pathname.startsWith('/api/'),async route=>{
     const name=new URL(route.request().url()).pathname
     const json=(body,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(body)}).catch(()=>{})
@@ -48,6 +63,7 @@ try {
   if(name==='/api/conversations')return json({id:'31'})
   if(name==='/api/auth/csrf')return json({headerName:'X-CSRF',token:'synthetic'})
     if(name==='/api/review/observe')return json({})
+    if(name==='/api/sessions/10')return sessionFailure?json({message:'수업 권한 확인 실패'},sessionFailure):json(session)
     if(name==='/api/screen'){screens.push(route.request().postDataJSON());if(accessStatus)return json({status:accessStatus,message:'수업이 종료됐어요'},accessStatus);const own={schemaVersion:1,status,summary:status==='ready'?summary:null,detail:status==='ready'&&!invalid?detail:null,warnings:[],text:summary};if(screenGate)await screenGate.promise;return json(own)}
     if(/^\/api\/conversations\/[1-9]\d*\/messages$/.test(name)){
       chats.push(route.request().postDataJSON());const own=chats.length
@@ -122,6 +138,35 @@ try {
   status='ready';await page.evaluate(()=>{window.context={mode:'session',topic:'수학',sessionId:10};window.fireContext()});await expect(open).toBeVisible()
   await expect.poll(()=>screens.at(-1).sessionId).toBe(10)
   checks++;console.log('PASS session context sent to screen API')
+
+  await page.evaluate(()=>{window.frameChanged=false});await open.click();await expect(dialog).toBeVisible()
+  const beforePolicy=screens.length
+  session={...session,hideAnswers:true};await policyEvent('settings')
+  await expect(dialog).toHaveCount(0);await expect(open).toHaveCount(0)
+  expect(screens.length).toBe(beforePolicy)
+  checks++;console.log('PASS unchanged frame policy notification clears open detail without extra AI')
+
+  await page.evaluate(()=>window.fireContext());await expect(open).toBeVisible()
+  session={...session,myRole:'TEACHER'}
+  await open.click();await expect(dialog).toHaveCount(0);await expect(open).toHaveCount(0)
+  checks++;console.log('PASS role change is rechecked before reopening cached detail')
+
+  await page.evaluate(()=>window.fireContext());await expect(open).toBeVisible();await open.click()
+  socket.close();await expect(dialog).toHaveCount(0);await expect(open).toHaveCount(0)
+  await expect.poll(()=>connections).toBe(2)
+  await expect.poll(()=>!!subscription).toBe(true)
+  checks++;console.log('PASS policy notification connection loss invalidates displayed detail')
+
+  await page.evaluate(()=>window.fireContext());await expect(open).toBeVisible()
+  sessionFailure=503;await open.click();await expect(dialog).toHaveCount(0);await expect(open).toHaveCount(0)
+  checks++;console.log('PASS policy lookup failure never reopens stale detail')
+  sessionFailure=0
+
+  await page.evaluate(()=>window.fireContext());await expect(open).toBeVisible()
+  session={...session,ended:true};await open.click();await expect(dialog).toHaveCount(0);await expect(open).toHaveCount(0)
+  checks++;console.log('PASS ended session cache is rejected before display')
+  session={...session,ended:false}
+  await page.evaluate(()=>{window.frameChanged=true;window.fireSettings()});await expect(open).toBeVisible()
   invalid=true;await page.evaluate(()=>window.fireContext());await expect(open).toHaveCount(0)
   await expect(page.getByText('화면 분석 결과를 확인하지 못했어요. 잠시 후 다시 시도해 주세요.')).toBeVisible()
   checks++;console.log('PASS invalid response clears full result')
@@ -130,7 +175,7 @@ try {
   await expect(page.getByText('수업이 종료됐어요',{exact:true})).toBeVisible()
   checks++;console.log('PASS access loss stops analysis and clears modal without personal fallback')
   expect(errors).toEqual([])
-  console.log(JSON.stringify({started,ended:new Date().toISOString(),scenarios:10,passed:checks,failed:0,rendererErrors:errors}))
+  console.log(JSON.stringify({started,ended:new Date().toISOString(),scenarios:15,passed:checks,failed:0,rendererErrors:errors}))
 } finally {
   gate?.resolve();screenGate?.resolve()
   await app?.close();await server.close()

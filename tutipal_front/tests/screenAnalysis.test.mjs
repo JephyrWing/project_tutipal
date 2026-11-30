@@ -4,6 +4,34 @@ import { createScreenAnalysis } from '../src/utils/screenAnalysis.js'
 
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r }); return { promise, resolve } }
 
+for (const access of ['resultForDisplay', 'summaryForChat', 'look']) test(`policy changes discard unchanged-frame cache via ${access}`, async () => {
+  let policy = 'student:visible'; const results = []
+  const { engine, seen } = setup({ checkPolicy: async () => policy, onResult: r => results.push(r) })
+  await engine.look(); policy = 'student:hidden'
+  await engine[access]()
+  assert.equal(await engine.resultForDisplay(), undefined)
+  assert.equal(await engine.summaryForChat(), undefined)
+  assert.equal(results.at(-1), null)
+  assert.equal(seen.descriptions, 1)
+})
+test('policy lookup failure clears cached detail and never attaches stale summary', async () => {
+  let failed = false
+  const { engine } = setup({ checkPolicy: async () => { if (failed) throw Error('offline'); return 'student' } })
+  await engine.look(); failed = true
+  await assert.rejects(engine.resultForDisplay(), /offline/)
+  failed = false
+  assert.equal(await engine.resultForDisplay(), undefined)
+})
+test('policy changes during generation reject late results and recordings', async () => {
+  let policy = 'visible'; const pending = deferred()
+  const { engine, seen } = setup({ checkPolicy: async () => policy, describe: () => pending.promise })
+  const work = engine.look()
+  await new Promise(r => setImmediate(r)); policy = 'hidden'; pending.resolve('old detail')
+  await work
+  assert.deepEqual(seen.answers, []); assert.deepEqual(seen.records, [])
+  assert.equal(await engine.resultForDisplay(), undefined)
+})
+
 test('display result is cleared before a changed frame fails, never replaced by an error', async () => {
   const results = []; let calls = 0
   const { engine } = setup({ onResult: value => results.push(value),

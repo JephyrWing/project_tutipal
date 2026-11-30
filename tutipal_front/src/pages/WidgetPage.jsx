@@ -5,6 +5,8 @@ import { sessions } from '../api/sessions'
 import { createConversation, sendMessage } from '../api/conversations'
 import { reviewApi } from '../api/review'
 import { screenApi } from '../api/screen'
+import { sessions } from '../api/sessions'
+import { useSessionEvents } from '../api/realtime'
 import { streamChat } from '../api/tutor'
 import { createScreenAnalysis } from '../utils/screenAnalysis'
 import { createWidgetChat } from '../utils/widgetChat'
@@ -61,6 +63,7 @@ export default function WidgetPage() {
   }
 
   const analysis = useRef(null)
+  const [policySessionId, setPolicySessionId] = useState(null)
   /** 화면 요약 한도(429)로 멈춘 동안 보여 줄 다시 시작 시각 (표시용). */
   const autoQuotaAt = useRef(null)
   const showAutoPaused = () => {
@@ -78,6 +81,20 @@ export default function WidgetPage() {
       return screenApi.describe(image, undefined, signal, context.sessionId)
     },
     checkTarget: (sourceId) => desktop.getScreenTargetStatus(sourceId),
+    checkPolicy: async () => {
+      const context = await desktop.getWidgetChatContext()
+      if (!context || (context.sessionId !== undefined && (!Number.isSafeInteger(context.sessionId) || context.sessionId < 1))) {
+        throw new Error('학습 화면의 수업을 다시 확인해 주세요.')
+      }
+      setPolicySessionId(context.sessionId ?? null)
+      if (context.sessionId === undefined) return 'personal'
+      const current = await sessions.get(context.sessionId)
+      if (current?.ended) throw new ApiRequestError({ status: 410, message: '수업이 종료됐어요' })
+      if (current?.id !== context.sessionId || !['STUDENT', 'TEACHER'].includes(current.myRole) || typeof current.hideAnswers !== 'boolean') {
+        throw new Error('수업의 화면 분석 권한을 확인하지 못했어요.')
+      }
+      return JSON.stringify([current.id, current.myRole, current.hideAnswers])
+    },
     onResult: result => {
       setAnalysisResult(result)
     },
@@ -342,6 +359,7 @@ export default function WidgetPage() {
 
   return (
     <div className="widget">
+      {policySessionId && <ScreenPolicyEvents sessionId={policySessionId} invalidate={() => analysis.current.reset()} />}
       <div className="widget-bubble">
         {suggestion && !asking ? (
           <div className="widget-suggest">
@@ -385,4 +403,19 @@ export default function WidgetPage() {
       </ScreenAnalysisDialog>
     </div>
   )
+}
+
+/** Notifications invalidate immediately; REST is authoritative on the next use/tick. */
+function ScreenPolicyEvents({ sessionId, invalidate }) {
+  const callback = useRef(invalidate)
+  callback.current = invalidate
+  const connected = useSessionEvents(sessionId, false, event => {
+    if (['settings', 'ended', 'removed', 'reconnect'].includes(event.type)) callback.current()
+  })
+  const wasConnected = useRef(false)
+  useEffect(() => {
+    if (wasConnected.current && !connected) callback.current()
+    wasConnected.current = connected
+  }, [connected])
+  return null
 }
