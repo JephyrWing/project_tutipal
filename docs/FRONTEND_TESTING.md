@@ -2,6 +2,17 @@
 
 이 검사는 빌드한 React 화면, 실제 Electron Main/Preload/loopback 브리지와 실제 Spring HTTP 서버를 사용한다. API를 모의 응답으로 바꾸지 않는다. `@playwright/test`는 `1.65.1`로 고정하며 브라우저 대신 저장소의 Electron 바이너리를 실행한다.
 
+## 시작 창 선택 회귀 (PT-156)
+
+위젯의 시작 중 URL이 잠시 루트처럼 보여도 창 객체나 URL만으로 메인을 선택하지 않는다.
+공통 fixture는 위젯·오버레이를 제외하고 로그인 버튼이 준비된 안정된 URL의 메인 창을
+최대 15초 동안 찾는다. 탐색 중 닫힌 창은 건너뛰며 예상하지 못한 오류는 실패로 남긴다.
+기한 안에 준비되지 않으면 검사 시작은 실패한다. Electron 보안 설정과 제품 동작은 바꾸지 않는다.
+
+`npm run test:e2e`는 먼저 `node --test tests/helpers/loginReadyMainWindow.test.mjs`를 실행한다.
+이 Node 회귀는 시작 순서·URL 이동·창 종료를 제어한 도구 검사이며 실제 Electron UI 검사 수와 구분한다.
+Playwright CLI를 직접 호출하는 경우 이 Node 명령을 별도로 실행한다.
+
 ## 실행 환경
 
 - Node와 Java는 `.nvmrc`와 `AGENTS.md` 기준을 따른다.

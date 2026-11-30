@@ -6,6 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { cleanupElectronItems, withDeadline } from '../helpers/electronCleanup.mjs'
+import { loginReadyMainWindow } from '../helpers/loginReadyMainWindow.mjs'
 
 const front = fileURLToPath(new URL('../../', import.meta.url))
 export { expect }
@@ -24,14 +25,10 @@ export const test = base.extend({
       const item = { application, profile, page: null }
       opened.push(item)
       // Electron may report the widget target before the main window finishes loading.
-      await expect.poll(() => {
-        item.page = application.windows().find(page => {
-          const url = new URL(page.url())
-          return url.protocol === 'http:' && !['/widget', '/overlay'].includes(url.pathname)
-        })
-        return !!item.page
-      }).toBe(true)
-      await expect(item.page.getByRole('button', { name: '개발용 로그인 (내 PC 전용)', exact: true })).toBeVisible()
+      await expect.poll(async () => {
+        item.page = await loginReadyMainWindow(application)
+        return item.page !== null
+      }, { timeout: 15_000, message: '로그인 화면이 준비된 메인 창을 기다립니다.' }).toBe(true)
       return item
     }
     try {
