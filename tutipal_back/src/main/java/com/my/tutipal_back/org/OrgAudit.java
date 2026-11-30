@@ -21,6 +21,9 @@ final class OrgAudit {
     /** PT-146 담당 선생님이 없어져 유예 시작 / 연결된 담당 선생님이 정해져 유예 끝. */
     static final String COURSE_TEACHER_MISSING = "COURSE_TEACHER_MISSING";
     static final String COURSE_TEACHER_ASSIGNED = "COURSE_TEACHER_ASSIGNED";
+    /** PT-136: 파일 가져오기로 이름을 바꾼 명단 행 · 반영한 가져오기 (target ORG). */
+    static final String MEMBER_UPDATED = "MEMBER_UPDATED";
+    static final String IMPORT_COMMITTED = "IMPORT_COMMITTED";
 
     static final String ORG = "ORG";
     static final String MEMBER = "MEMBER";
