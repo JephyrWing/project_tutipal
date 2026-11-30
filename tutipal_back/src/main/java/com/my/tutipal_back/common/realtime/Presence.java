@@ -17,7 +17,8 @@ import org.springframework.web.socket.messaging.SessionUnsubscribeEvent;
 
 /**
  * 접속 중 표시(목업 20 초록 점): 세션 events 토픽을 구독 중인 사람 = 접속 중.
- * PT-135: 구독 표가 바뀐 뒤 {@link PresenceChanged} 를 발행한다 (출석 기록이 받는다).
+ * PT-135: 구독 표가 바뀐 뒤 {@link PresenceChanged} 를 발행한다 (출석 기록이 같은 스레드에서 받는다). 교사 화면의 presence
+ * 알림은 그다음에 보내, 알림을 받고 출석을 다시 읽을 때 갱신된 기록이 보이게 한다.
  * ponytail: 서버 1대 메모리 기준, 세션 · 사람 수가 적어 전체 훑기. 서버 여러 대 지원은 별도 설계
  */
 @Component
@@ -73,8 +74,8 @@ public class Presence {
         }
         Long userId = Long.valueOf(event.getUser().getName());
         subscriptions.put(h.getSessionId() + "/" + h.getSubscriptionId(), new Entry(sessionId, userId));
-        events.toTeacher(sessionId, "presence", userId);
         publisher.publishEvent(new PresenceChanged(sessionId, userId));
+        events.toTeacher(sessionId, "presence", userId);
     }
 
     @EventListener
@@ -82,8 +83,8 @@ public class Presence {
         StompHeaderAccessor h = StompHeaderAccessor.wrap(event.getMessage());
         Entry gone = subscriptions.remove(h.getSessionId() + "/" + h.getSubscriptionId());
         if (gone != null) {
-            events.toTeacher(gone.sessionId(), "presence", gone.userId());
             publisher.publishEvent(new PresenceChanged(gone.sessionId(), gone.userId()));
+            events.toTeacher(gone.sessionId(), "presence", gone.userId());
         }
     }
 
@@ -100,8 +101,8 @@ public class Presence {
         });
         // 표에서 지운 다음에 알린다 (받는 쪽이 isOnline 으로 다시 읽을 때 지운 구독이 보이지 않게)
         for (Entry e : gone) {
-            events.toTeacher(e.sessionId(), "presence", e.userId());
             publisher.publishEvent(new PresenceChanged(e.sessionId(), e.userId()));
+            events.toTeacher(e.sessionId(), "presence", e.userId());
         }
     }
 }

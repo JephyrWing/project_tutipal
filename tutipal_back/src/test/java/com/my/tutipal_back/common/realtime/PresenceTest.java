@@ -1,6 +1,9 @@
 package com.my.tutipal_back.common.realtime;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 
 import java.security.Principal;
@@ -28,6 +31,8 @@ class PresenceTest {
     }
 
     private final List<Seen> seen = new ArrayList<>();
+    /** "attendance" when PresenceChanged is published, "teacher" when the teacher presence alert goes out. */
+    private final List<String> order = new ArrayList<>();
     private Presence presence;
     private final Principal student = () -> "42";
 
@@ -35,8 +40,11 @@ class PresenceTest {
         ApplicationEventPublisher publisher = event -> {
             PresenceChanged changed = (PresenceChanged) event;
             seen.add(new Seen(changed, presence.isOnline(changed.sessionId(), changed.userId())));
+            order.add("attendance");
         };
-        presence = new Presence(mock(SessionEvents.class), publisher);
+        SessionEvents events = mock(SessionEvents.class);
+        doAnswer(inv -> order.add("teacher")).when(events).toTeacher(anyLong(), eq("presence"), anyLong());
+        presence = new Presence(events, publisher);
     }
 
     private static Message<byte[]> frame(StompCommand command, String socket, String subscription, String dest) {
@@ -65,6 +73,8 @@ class PresenceTest {
         assertThat(seen).containsExactly(new Seen(new PresenceChanged(7L, 42L), true),
                 new Seen(new PresenceChanged(7L, 42L), false));
         assertThat(presence.isOnline(7L, 42L)).isFalse();
+        // attendance is updated (synchronously) before the teacher screen is told to re-read it
+        assertThat(order).containsExactly("attendance", "teacher", "attendance", "teacher");
     }
 
     @Test
