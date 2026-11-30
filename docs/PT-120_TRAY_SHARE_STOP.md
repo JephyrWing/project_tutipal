@@ -17,7 +17,9 @@ controller로 실제 트랙을 중지하고 게시를 해제한다. Main은 대�
 
 `tests/helpShareTray.test.mjs`는 소유자·ticket·입력·대상 수명 경계를 검사한다.
 `tests/livekit/help-share-tray.spec.js`는 실제 Main/Preload/React·Spring·LiveKit과
-일회용 DB, 합성 대상 메타/영상으로 주창 최소화 상태의 실제 트레이 메뉴를 호출한다.
+일회용 DB, 합성 대상 메타/영상으로 주창을 숨긴 상태의 실제 트레이 메뉴를 호출한다.
+Linux CI는 창 최소화를 요청해도 실제 최소화되지 않을 수 있어 관측한 minimized/visible 값을
+증거에 남기고, 숨김과 Windows의 실제 최소화·외부 앱 사용 인수를 구분한다.
 대상 표시·수신 프레임·중지 후 캡처/영상 회수·새 선택과 동의 요구를 확인한다.
 실제 사용자 창·모니터의 픽셀은 취득하지 않는다. 실제 Windows 외부 앱/혼합 DPI·
 외부 네트워크 장비·운영 설치본은 별도 인수다. 최종 실행 수·SHA·시각은 Jira에 기록한다.
