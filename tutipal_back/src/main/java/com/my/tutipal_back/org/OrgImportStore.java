@@ -5,6 +5,7 @@ import java.sql.SQLException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -140,6 +141,25 @@ class OrgImportStore {
                 DELETE FROM import_batches WHERE id IN (
                     SELECT id FROM import_batches WHERE expires_at <= ? ORDER BY id LIMIT ? FOR UPDATE SKIP LOCKED)
                 """, utc(now), limit);
+    }
+
+    // ---- 반영 전 잠금 (OrgStore 와 같은 순서: 명단 행 → 강좌 행, 각각 id 순) ----
+
+    /** 이 번호들의 명단 행을 잠근다. 잠근 뒤 다시 분류하므로 그 사이 다른 관리자의 수정과 겹치지 않는다. */
+    void lockMembersByExternalId(long orgId, Collection<String> externalIds) {
+        if (externalIds.isEmpty()) {
+            return;
+        }
+        jdbc.queryForList("SELECT id FROM org_members WHERE org_id = ? AND external_id = ANY (?) ORDER BY id"
+                + " FOR UPDATE", Long.class, orgId, externalIds.toArray(String[]::new));
+    }
+
+    void lockCoursesByExternalId(long orgId, Collection<String> externalIds) {
+        if (externalIds.isEmpty()) {
+            return;
+        }
+        jdbc.queryForList("SELECT id FROM courses WHERE org_id = ? AND external_id = ANY (?) ORDER BY id FOR UPDATE",
+                Long.class, orgId, externalIds.toArray(String[]::new));
     }
 
     // ---- 명단 · 강좌의 가져오기 전용 열 ----

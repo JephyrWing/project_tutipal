@@ -313,7 +313,7 @@ final class OrgImportPlanner {
                 String message = "새 강좌" + (studentIds.isEmpty() ? "" : ", 학생 " + studentIds.size() + "명");
                 planned.add(new Planned(row.rowNumber(), externalId, title, ImportAction.CREATE, message, c, null,
                         new CourseChange(null, externalId, request, true, studentIds),
-                        fingerprint("course:new|teacher=" + teacherId + "|students=" + studentIds)));
+                        fingerprint("course:new|" + referenced(c, members))));
                 continue;
             }
             List<String> changes = new ArrayList<>();
@@ -334,8 +334,8 @@ final class OrgImportPlanner {
             CourseRequest request = new CourseRequest(title, topic, teacherId, weekday, startTime, durationMinutes,
                     periodStart, periodEnd, existing.aiRetentionDays());
             CourseChange change = new CourseChange(courseId, externalId, request, fieldsChanged, add);
-            String base = fingerprint("course:" + existing + "|members=" + new TreeSet<>(already) + "|teacher="
-                    + teacherId + "|students=" + studentIds);
+            String base = fingerprint("course:" + existing + "|members=" + new TreeSet<>(already) + "|"
+                    + referenced(c, members));
             if (changes.isEmpty()) {
                 planned.add(new Planned(row.rowNumber(), externalId, title, ImportAction.SKIP_UNCHANGED, null, c,
                         null, change, base));
@@ -412,13 +412,7 @@ final class OrgImportPlanner {
     }
 
     private List<Long> students(String raw, Map<String, MemberRow> members, List<String> errors) {
-        Set<String> ids = new LinkedHashSet<>();
-        for (String part : raw.split(";", -1)) {
-            String id = part.strip();
-            if (!id.isEmpty()) {
-                ids.add(id);
-            }
-        }
+        Set<String> ids = studentIds(raw);
         if (ids.size() > properties.maxStudentsPerCourse()) {
             errors.add("강좌 한 줄에 학생은 " + properties.maxStudentsPerCourse() + "명까지 적을 수 있어요");
             return List.of();
@@ -523,6 +517,27 @@ final class OrgImportPlanner {
     private static Planned error(SourceRow row, String externalId, String label, List<String> errors) {
         return new Planned(row.rowNumber(), clipOrNull(externalId, 64), clipOrNull(label, 50), ImportAction.ERROR,
                 clip(String.join(" / ", errors), MESSAGE_MAX), row.cells(), null, null, null);
+    }
+
+    /** 강좌 줄이 가리키는 선생님 · 학생 명단 행 전체 (상태 · 계정 연결 포함). 하나라도 바뀌면 지문이 달라진다. */
+    private static String referenced(List<String> c, Map<String, MemberRow> members) {
+        StringBuilder sb = new StringBuilder("teacher=").append(members.get(c.get(3))).append("|students=");
+        for (String id : studentIds(c.get(4))) {
+            sb.append(members.get(id)).append(';');
+        }
+        return sb.toString();
+    }
+
+    /** student_external_ids 칸: ; 로 나누고 앞뒤 공백을 떼고 빈 것 · 중복은 뺀다 (순서 유지). */
+    static Set<String> studentIds(String raw) {
+        Set<String> ids = new LinkedHashSet<>();
+        for (String part : raw.split(";", -1)) {
+            String id = part.strip();
+            if (!id.isEmpty()) {
+                ids.add(id);
+            }
+        }
+        return ids;
     }
 
     private static String memberState(MemberRow m) {

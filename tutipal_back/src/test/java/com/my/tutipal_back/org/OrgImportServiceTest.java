@@ -239,6 +239,34 @@ class OrgImportServiceTest {
         verifyNoInteractions(roster);
     }
 
+    @Test
+    void aTeacherWhoLinkedTheirAccountAfterThePreviewChangesTheCourseFingerprint() {
+        MemberRow invited = new MemberRow(200, ORG, null, OrgRole.ORG_TEACHER, "T-1", "선생님",
+                OrgMemberStatus.INVITED, null, null, NOW);
+        when(store.members(ORG, null, null)).thenReturn(List.of(invited));
+        storedBatch(ImportKind.COURSES, false, NOW.plusSeconds(60), 0,
+                stored(2, "C-1,수학 A,수학,T-1,,1,19:00,50,2026-12-01,2026-12-31", ImportAction.CREATE, "새 강좌"));
+        when(store.members(ORG, null, null)).thenReturn(List.of(new MemberRow(200, ORG, 20L, OrgRole.ORG_TEACHER,
+                "T-1", "선생님", OrgMemberStatus.ACTIVE, null, NOW, NOW)));
+        assertConflict("미리보기와 달라짐");
+        verifyNoInteractions(roster);
+    }
+
+    @Test
+    void commitLocksTheReferencedMemberAndCourseRowsBeforeReclassifying() {
+        storedBatch(ImportKind.COURSES, false, NOW.plusSeconds(60), 0,
+                stored(2, "C-9,강좌,수학,,,,,,,", ImportAction.CREATE, "새 강좌"));
+        // an unknown teacher / student at commit time is an ERROR -> 409, but the locks were taken first
+        when(store.members(ORG, null, null)).thenReturn(List.of());
+        StoredRow row = stored(2, "C-9,강좌,수학,T-1,S-2; S-1 ;S-2,,,,,", ImportAction.CREATE, "새 강좌");
+        when(importStore.rows(BATCH)).thenReturn(List.of(row));
+        assertConflict("미리보기 뒤에");
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(importStore, store);
+        order.verify(importStore).lockMembersByExternalId(ORG, new java.util.TreeSet<>(List.of("S-1", "S-2", "T-1")));
+        order.verify(importStore).lockCoursesByExternalId(ORG, new java.util.TreeSet<>(List.of("C-9")));
+        order.verify(store).members(ORG, null, null);
+    }
+
     private void assertConflict(String message) {
         assertThatThrownBy(() -> service.commit(ADMIN, ORG, BATCH))
                 .isInstanceOfSatisfying(ApiException.class, e -> {

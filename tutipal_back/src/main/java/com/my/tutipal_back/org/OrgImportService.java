@@ -6,6 +6,8 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
+import java.util.TreeSet;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
@@ -152,6 +154,7 @@ public class OrgImportService {
         List<StoredRow> previewRows = importStore.rows(batchId);
         List<SourceRow> sources = previewRows.stream()
                 .map(r -> new SourceRow(r.rowNumber(), OrgCsv.parseRow(r.cells()), null)).toList();
+        lockReferencedRows(orgId, batch.kind(), sources);
         List<Planned> planned = planner.plan(orgId, batch.kind(), sources);
         // 관리자가 본 미리보기와 다른 변경은 하지 않는다: 다시 분류한 결과(종류 · 바뀌는 내용)나 분류할 때 본 DB 상태가
         // 하나라도 다르면 409 (예: 미리보기 뒤 다른 관리자가 같은 강좌 이름을 고침)
@@ -196,6 +199,29 @@ public class OrgImportService {
     }
 
     // ---- 반영 ----
+
+    /**
+     * 다시 분류하기 전에 이 파일이 가리키는 기존 명단 행 · 강좌 행을 잠근다 (명단 → 강좌 순, OrgRosterService 와 같은 순서).
+     * 그래서 지문 비교와 쓰기 사이에 다른 관리자가 같은 행을 고쳐 덮어쓰이는 일이 없다 (그 요청은 이 반영이 끝날 때까지 기다림).
+     */
+    private void lockReferencedRows(long orgId, ImportKind kind, List<SourceRow> sources) {
+        Set<String> memberIds = new TreeSet<>();
+        Set<String> courseIds = new TreeSet<>();
+        for (SourceRow row : sources) {
+            List<String> c = row.cells();
+            if (kind == ImportKind.MEMBERS) {
+                memberIds.add(c.get(0));
+            } else {
+                courseIds.add(c.get(0));
+                memberIds.add(c.get(3));
+                memberIds.addAll(OrgImportPlanner.studentIds(c.get(4)));
+            }
+        }
+        memberIds.remove("");
+        courseIds.remove("");
+        importStore.lockMembersByExternalId(orgId, memberIds);
+        importStore.lockCoursesByExternalId(orgId, courseIds);
+    }
 
     private void applyMember(long actorId, long orgId, long batchId, Planned p, List<IssuedCode> codes,
                              Instant now) {
