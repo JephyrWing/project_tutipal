@@ -9,10 +9,14 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Repository;
@@ -28,7 +32,8 @@ import com.my.tutipal_back.sessions.entity.SessionStatus;
 import com.my.tutipal_back.users.entity.User;
 
 /**
- * PT-134 기관 SQL (V29). study_sessions · session_participants 는 읽기만 한다 (쓰기는 StudySessionService).
+ * PT-134 기관 SQL (V29; PT-146 V34 courses.teacher_missing_since). study_sessions · session_participants 는 읽기만
+ * 한다 (쓰기는 StudySessionService).
  * 잠금 순서: users 행(FOR SHARE) → org_members 행 → courses 행(id 순) → study_sessions 행(id 순).
  */
 @Repository
@@ -59,7 +64,19 @@ class OrgStore {
     record Membership(long orgId, String orgName, OrgRole orgRole) {
     }
 
-    record OwnedRoom(long sessionId, long orgId) {
+    /** courseId 는 강좌 회차가 아니면 null (앱으로는 생기지 않음). */
+    record OwnedRoom(long sessionId, long orgId, Long courseId) {
+    }
+
+    record CourseRef(long id, long orgId) {
+    }
+
+    /** PT-146 스케줄러가 다시 확인할 회차 정보. courseId 는 강좌 회차가 아니면 null. */
+    record RoomRef(long sessionId, long orgId, Long courseId, Instant scheduledEndAt) {
+    }
+
+    /** PT-146 담당 선생님 미지정 경고 한 줄 (affected = 남아 있는 SCHEDULED 회차 수, nextAt = 그중 가장 이른 시작). */
+    record TeacherMissingRow(long courseId, String title, Instant missingSince, long affected, Instant nextAt) {
     }
 
     private static final String MEMBER_COLUMNS = "id, org_id, user_id, org_role, external_id, display_name, status,"
@@ -288,6 +305,74 @@ class OrgStore {
                 utc(now), memberId);
     }
 
+    /**
+     * PT-146 유예 시작: 연결된 담당 선생님(ACTIVE · 탈퇴하지 않은 계정)이 없는 강좌에 지금 시각을 적는다. 이미 적힌 강좌는
+     * 처음 시각을 그대로 둔다. 새로 적힌 강좌만 돌려준다. 호출하는 쪽이 강좌 행을 잠갔다.
+     */
+    List<CourseRef> markTeacherMissing(List<Long> courseIds, Instant now) {
+        if (courseIds.isEmpty()) {
+            return List.of();
+        }
+        return jdbc.query("""
+                UPDATE courses c SET teacher_missing_since = ?, updated_at = ?
+                WHERE c.id = ANY (?) AND c.teacher_missing_since IS NULL
+                  AND NOT EXISTS (SELECT 1 FROM org_members m JOIN users u ON u.id = m.user_id
+                                  WHERE m.id = c.teacher_member_id AND m.status = 'ACTIVE' AND u.provider <> ?)
+                RETURNING c.id, c.org_id
+                """, (row, i) -> new CourseRef(row.getLong("id"), row.getLong("org_id")), utc(now), utc(now),
+                courseIds.toArray(Long[]::new), User.WITHDRAWN_PROVIDER);
+    }
+
+    /** PT-146 유예 끝 (연결된 담당 선생님이 정해짐). 실제로 지운 강좌만 돌려준다. */
+    List<CourseRef> clearTeacherMissing(List<Long> courseIds, Instant now) {
+        if (courseIds.isEmpty()) {
+            return List.of();
+        }
+        return jdbc.query("""
+                UPDATE courses SET teacher_missing_since = NULL, updated_at = ?
+                WHERE id = ANY (?) AND teacher_missing_since IS NOT NULL
+                RETURNING id, org_id
+                """, (row, i) -> new CourseRef(row.getLong("id"), row.getLong("org_id")), utc(now),
+                courseIds.toArray(Long[]::new));
+    }
+
+    /** PT-146 강좌 행을 잠그고(FOR UPDATE, share 면 FOR SHARE) 유예 시작 시각을 읽는다. 없는 강좌 · 유예 아님 = null. */
+    Instant lockTeacherMissingSince(long courseId, boolean share) {
+        return jdbc.query("SELECT teacher_missing_since FROM courses WHERE id = ?"
+                        + (share ? " FOR SHARE" : " FOR UPDATE"), (row, i) -> instant(row, "teacher_missing_since"),
+                courseId).stream().filter(Objects::nonNull).findFirst().orElse(null);
+    }
+
+    /** PT-146 기관 관리자 경고: 담당 선생님이 없고 열리지 않은 회차가 남은 (보관하지 않은) 강좌, 오래된 순. */
+    List<TeacherMissingRow> teacherMissingCourses(long orgId) {
+        return jdbc.query("""
+                SELECT c.id, c.title, c.teacher_missing_since, count(s.id) AS affected, min(s.scheduled_at) AS next_at
+                FROM courses c JOIN study_sessions s ON s.course_id = c.id
+                WHERE c.org_id = ? AND c.teacher_missing_since IS NOT NULL AND c.archived_at IS NULL
+                  AND s.status = 'SCHEDULED' AND s.ended_at IS NULL
+                GROUP BY c.id, c.title, c.teacher_missing_since
+                ORDER BY c.teacher_missing_since, c.id
+                """, (row, i) -> new TeacherMissingRow(row.getLong("id"), row.getString("title"),
+                instant(row, "teacher_missing_since"), row.getLong("affected"), instant(row, "next_at")), orgId);
+    }
+
+    /** PT-146 기관별 경고 수 ({@link #teacherMissingCourses} 의 줄 수). 경고가 없는 기관은 빠진다. */
+    Map<Long, Long> teacherMissingCounts(List<Long> orgIds) {
+        if (orgIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, Long> counts = new HashMap<>();
+        jdbc.query("""
+                SELECT c.org_id, count(DISTINCT c.id) AS alerts
+                FROM courses c JOIN study_sessions s ON s.course_id = c.id
+                WHERE c.org_id = ANY (?) AND c.teacher_missing_since IS NOT NULL AND c.archived_at IS NULL
+                  AND s.status = 'SCHEDULED' AND s.ended_at IS NULL
+                GROUP BY c.org_id
+                """, (RowCallbackHandler) row -> counts.put(row.getLong("org_id"), row.getLong("alerts")),
+                (Object) orgIds.toArray(Long[]::new));
+        return counts;
+    }
+
     /** 이 학생 명단 행이 속한 강좌 id (보관 포함). */
     List<Long> coursesOfMember(long memberId) {
         return jdbc.queryForList("SELECT course_id FROM course_members WHERE member_id = ? ORDER BY course_id",
@@ -340,10 +425,32 @@ class OrgStore {
     /** 회원 탈퇴: 이 계정이 방장인 아직 열리지 않은(SCHEDULED) 기관 수업. */
     List<OwnedRoom> scheduledOrgRoomsOwnedBy(long userId) {
         return jdbc.query("""
-                SELECT id, org_id FROM study_sessions
+                SELECT id, org_id, course_id FROM study_sessions
                 WHERE owner_id = ? AND org_id IS NOT NULL AND ended_at IS NULL AND status = 'SCHEDULED'
                 ORDER BY id
-                """, (row, i) -> new OwnedRoom(row.getLong("id"), row.getLong("org_id")), userId);
+                """, (row, i) -> new OwnedRoom(row.getLong("id"), row.getLong("org_id"),
+                nullableLong(row, "course_id")), userId);
+    }
+
+    /** PT-146 유예 중인(teacher_missing_since 가 있는) 강좌의 아직 열리지 않은 회차. */
+    List<Long> teacherlessScheduledSessions(List<Long> courseIds) {
+        if (courseIds.isEmpty()) {
+            return List.of();
+        }
+        return jdbc.queryForList("""
+                SELECT s.id FROM study_sessions s JOIN courses c ON c.id = s.course_id
+                WHERE s.course_id = ANY (?) AND c.teacher_missing_since IS NOT NULL
+                  AND s.status = 'SCHEDULED' AND s.ended_at IS NULL
+                ORDER BY s.id
+                """, Long.class, (Object) courseIds.toArray(Long[]::new));
+    }
+
+    /** PT-146 기관 수업 한 개 (스케줄러가 강좌 행을 잠그기 전에 읽는다). */
+    Optional<RoomRef> room(long sessionId) {
+        return jdbc.query("SELECT id, org_id, course_id, scheduled_end_at FROM study_sessions"
+                        + " WHERE id = ? AND org_id IS NOT NULL", (row, i) -> new RoomRef(row.getLong("id"),
+                        row.getLong("org_id"), nullableLong(row, "course_id"), instant(row, "scheduled_end_at")),
+                sessionId).stream().findFirst();
     }
 
     boolean occurrenceExists(long courseId, Instant scheduledAt) {
@@ -386,22 +493,40 @@ class OrgStore {
                 userId, limit);
     }
 
-    /** 스케줄러: 열 시각이 된 SCHEDULED 수업. */
+    /** 스케줄러: 열 시각이 된 SCHEDULED 수업. 담당 선생님이 없는(유예 중인) 강좌의 회차는 열지 않는다 (PT-146). */
     List<Long> dueToOpen(Instant openThreshold, int limit) {
         return jdbc.queryForList("""
-                SELECT id FROM study_sessions
-                WHERE status = 'SCHEDULED' AND ended_at IS NULL AND scheduled_at <= ?
-                ORDER BY scheduled_at, id LIMIT ?
+                SELECT s.id FROM study_sessions s LEFT JOIN courses c ON c.id = s.course_id
+                WHERE s.status = 'SCHEDULED' AND s.ended_at IS NULL AND s.scheduled_at <= ?
+                  AND c.teacher_missing_since IS NULL
+                ORDER BY s.scheduled_at, s.id LIMIT ?
                 """, Long.class, utc(openThreshold), limit);
     }
 
-    /** 스케줄러: 종료 예정 시각이 지난 끝나지 않은 기관 수업. */
+    /**
+     * 스케줄러: 종료 예정 시각이 지난 끝나지 않은 기관 수업. 유예 중인 강좌의 열리지 않은 회차는 빼고
+     * {@link #teacherlessDueToCancel} 이 CANCELLED 로 닫는다 (PT-146).
+     */
     List<Long> dueToEnd(Instant now, int limit) {
         return jdbc.queryForList("""
-                SELECT id FROM study_sessions
-                WHERE org_id IS NOT NULL AND ended_at IS NULL AND scheduled_end_at <= ?
-                ORDER BY scheduled_end_at, id LIMIT ?
+                SELECT s.id FROM study_sessions s LEFT JOIN courses c ON c.id = s.course_id
+                WHERE s.org_id IS NOT NULL AND s.ended_at IS NULL AND s.scheduled_end_at <= ?
+                  AND NOT (s.status = 'SCHEDULED' AND c.teacher_missing_since IS NOT NULL)
+                ORDER BY s.scheduled_end_at, s.id LIMIT ?
                 """, Long.class, utc(now), limit);
+    }
+
+    /**
+     * PT-146 스케줄러: 유예 중인 강좌의 열리지 않은 회차 중 유예가 끝났거나(teacher_missing_since <= graceStartedBy)
+     * 끝 예정 시각이 지난 것.
+     */
+    List<Long> teacherlessDueToCancel(Instant graceStartedBy, Instant now, int limit) {
+        return jdbc.queryForList("""
+                SELECT s.id FROM study_sessions s JOIN courses c ON c.id = s.course_id
+                WHERE s.status = 'SCHEDULED' AND s.ended_at IS NULL AND c.teacher_missing_since IS NOT NULL
+                  AND (c.teacher_missing_since <= ? OR s.scheduled_end_at <= ?)
+                ORDER BY s.id LIMIT ?
+                """, Long.class, utc(graceStartedBy), utc(now), limit);
     }
 
     // ---- audit ----

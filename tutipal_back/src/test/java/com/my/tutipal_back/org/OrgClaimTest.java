@@ -17,6 +17,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -27,6 +28,7 @@ import org.springframework.http.HttpStatus;
 import com.my.tutipal_back.common.exception.ApiException;
 import com.my.tutipal_back.org.OrgDtos.ClaimResult;
 import com.my.tutipal_back.org.OrgDtos.MyOrgs;
+import com.my.tutipal_back.org.OrgStore.CourseRef;
 import com.my.tutipal_back.org.OrgStore.MemberRow;
 import com.my.tutipal_back.org.OrgStore.Membership;
 import com.my.tutipal_back.org.OrgStore.OrgRow;
@@ -61,7 +63,8 @@ class OrgClaimTest {
         users = mock(UserService.class);
         Clock clock = mock(Clock.class);
         when(clock.instant()).thenAnswer(i -> now.get());
-        membership = new OrgMembershipService(store, new OrgRooms(store, sessions), users, clock);
+        membership = new OrgMembershipService(store, new OrgRooms(store, sessions),
+                new OrgTeacherGrace(store, sessions, OrgProperties.defaults()), users, clock);
         claims = new OrgClaimService(new ClaimAttemptLimiter(clock), membership);
         when(store.org(ORG)).thenReturn(Optional.of(new OrgRow(ORG, "수학 학원", "Asia/Seoul")));
     }
@@ -95,11 +98,16 @@ class OrgClaimTest {
         when(store.coursesTaughtBy(MEMBER)).thenReturn(List.of(COURSE));
         when(store.liveSessionsOfCourses(List.of(COURSE))).thenReturn(List.of(41L));
         when(sessions.transferOrgOwner(41L, USER)).thenReturn(true);
+        // PT-146: the course was waiting for a teacher (assigned to this not-yet-linked teacher); the claim ends it
+        when(store.clearTeacherMissing(List.of(COURSE), NOW)).thenReturn(List.of(new CourseRef(COURSE, ORG)));
 
         claims.claim(USER, CODE);
 
         verify(sessions).transferOrgOwner(41L, USER);
         verify(store).audit(eq(ORG), eq(USER), eq(OrgAudit.SESSION_OWNER_TRANSFERRED), eq(OrgAudit.SESSION), eq(41L),
+                anyString(), eq(NOW));
+        verify(store).clearTeacherMissing(List.of(COURSE), NOW);
+        verify(store).audit(eq(ORG), eq(USER), eq(OrgAudit.COURSE_TEACHER_ASSIGNED), eq(OrgAudit.COURSE), eq(COURSE),
                 anyString(), eq(NOW));
     }
 
@@ -177,7 +185,23 @@ class OrgClaimTest {
 
         assertThat(mine.orgs()).hasSize(2);
         assertThat(mine.orgs().getFirst().roles()).containsExactly(OrgRole.ORG_TEACHER, OrgRole.ORG_STUDENT);
+        assertThat(mine.orgs()).extracting(OrgDtos.MyOrg::alertCount).containsExactly(0L, 0L);
         verify(store, times(1)).upcoming(USER, 50);
+    }
+
+    @Test
+    void alertCountIsShownOnlyForOrgsWhereIAmTheOrgAdmin() {
+        when(store.activeMemberships(USER)).thenReturn(List.of(
+                new Membership(ORG, "수학 학원", OrgRole.ORG_ADMIN),
+                new Membership(2L, "영어 학원", OrgRole.ORG_TEACHER),
+                new Membership(3L, "과학 학원", OrgRole.ORG_ADMIN)));
+        when(store.teacherMissingCounts(List.of(ORG, 3L))).thenReturn(Map.of(ORG, 2L, 2L, 5L));
+
+        MyOrgs mine = membership.me(USER);
+
+        // org 2 is not mine to administer (even if the store had a number for it); org 3 has no alert
+        assertThat(mine.orgs()).extracting(OrgDtos.MyOrg::alertCount).containsExactly(2L, 0L, 0L);
+        verify(store).teacherMissingCounts(List.of(ORG, 3L));
     }
 
     private ApiException claimError(String code) {

@@ -17,6 +17,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 
 import jakarta.servlet.Filter;
@@ -147,6 +148,35 @@ class OrgWebSecurityTest {
                 .thenThrow(new ApiException(HttpStatus.FORBIDDEN, "이 기관의 관리자만 할 수 있어요"));
         mvc.perform(get("/api/orgs/2/admin/members").session(login(1L, Role.ADMIN)))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void alertsAnswerTheExactShapeAndCrossOrgIsForbidden() throws Exception {
+        Instant since = Instant.parse("2026-11-28T18:00:00Z");
+        when(roster.alerts(7L, 1L)).thenReturn(List.of(new OrgDtos.OrgAlert(
+                OrgDtos.OrgAlertType.COURSE_TEACHER_MISSING, 5L, "수학 A", since, since.plus(Duration.ofDays(3)), 2,
+                Instant.parse("2026-12-01T10:00:00Z"))));
+        mvc.perform(get("/api/orgs/1/admin/alerts").session(login(7L, Role.USER)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].type").value("COURSE_TEACHER_MISSING"))
+                .andExpect(jsonPath("$[0].courseId").value(5))
+                .andExpect(jsonPath("$[0].courseTitle").value("수학 A"))
+                .andExpect(jsonPath("$[0].missingSince").value("2026-11-28T18:00:00Z"))
+                .andExpect(jsonPath("$[0].deleteAt").value("2026-12-01T18:00:00Z"))
+                .andExpect(jsonPath("$[0].affectedOccurrences").value(2))
+                .andExpect(jsonPath("$[0].nextOccurrenceAt").value("2026-12-01T10:00:00Z"));
+        when(roster.alerts(7L, 2L)).thenThrow(new ApiException(HttpStatus.FORBIDDEN, "이 기관의 관리자만 할 수 있어요"));
+        mvc.perform(get("/api/orgs/2/admin/alerts").session(login(7L, Role.USER))).andExpect(status().isForbidden());
+        mvc.perform(get("/api/orgs/1/admin/alerts")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void myOrgsCarriesTheAlertCount() throws Exception {
+        when(membership.me(7L)).thenReturn(new OrgDtos.MyOrgs(List.of(new OrgDtos.MyOrg(1L, "학원",
+                List.of(OrgRole.ORG_ADMIN), 3)), List.of()));
+        mvc.perform(get("/api/orgs/me").session(login(7L, Role.USER)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.orgs[0].alertCount").value(3));
     }
 
     @Test

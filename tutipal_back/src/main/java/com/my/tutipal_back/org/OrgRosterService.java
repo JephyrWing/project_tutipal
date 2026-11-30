@@ -29,6 +29,8 @@ import com.my.tutipal_back.org.OrgDtos.Member;
 import com.my.tutipal_back.org.OrgDtos.NewMember;
 import com.my.tutipal_back.org.OrgDtos.Occurrence;
 import com.my.tutipal_back.org.OrgDtos.OccurrenceRequest;
+import com.my.tutipal_back.org.OrgDtos.OrgAlert;
+import com.my.tutipal_back.org.OrgDtos.OrgAlertType;
 import com.my.tutipal_back.org.OrgStore.CourseFields;
 import com.my.tutipal_back.org.OrgStore.CourseRow;
 import com.my.tutipal_back.org.OrgStore.MemberRow;
@@ -57,22 +59,24 @@ public class OrgRosterService {
     private final OrgStore store;
     private final OrgAccess access;
     private final OrgRooms rooms;
+    private final OrgTeacherGrace grace;
     private final StudySessionService sessions;
     private final UserService users;
     private final OrgProperties properties;
     private final Clock clock;
 
     @Autowired
-    public OrgRosterService(OrgStore store, OrgAccess access, OrgRooms rooms, StudySessionService sessions,
-                            UserService users, OrgProperties properties) {
-        this(store, access, rooms, sessions, users, properties, Clock.systemUTC());
+    public OrgRosterService(OrgStore store, OrgAccess access, OrgRooms rooms, OrgTeacherGrace grace,
+                            StudySessionService sessions, UserService users, OrgProperties properties) {
+        this(store, access, rooms, grace, sessions, users, properties, Clock.systemUTC());
     }
 
-    OrgRosterService(OrgStore store, OrgAccess access, OrgRooms rooms, StudySessionService sessions,
-                     UserService users, OrgProperties properties, Clock clock) {
+    OrgRosterService(OrgStore store, OrgAccess access, OrgRooms rooms, OrgTeacherGrace grace,
+                     StudySessionService sessions, UserService users, OrgProperties properties, Clock clock) {
         this.store = store;
         this.access = access;
         this.rooms = rooms;
+        this.grace = grace;
         this.sessions = sessions;
         this.users = users;
         this.properties = properties;
@@ -138,8 +142,9 @@ public class OrgRosterService {
     }
 
     /**
-     * 명단에서 빼기 (REMOVED, 강좌 명단에서도 빠짐). 선생님이면 담당 강좌의 아직 열리지 않은 회차를 CANCELLED 로 닫고
-     * (감사 기록) 강좌 담당을 비운다. 열린 수업은 방장을 그대로 두고, 기관 관리자에게 넘기지 않는다 (PM 2026-11-30).
+     * 명단에서 빼기 (REMOVED, 강좌 명단에서도 빠짐). 선생님이면 담당 강좌의 담당을 비우고 유예를 시작한다 (PT-146: 아직 열리지
+     * 않은 회차는 app.org.teacher-grace 동안 열지 않고 남겨 두었다가, 그때까지 담당이 정해지지 않으면 스케줄러가 취소).
+     * 열린 수업은 방장을 그대로 두고, 기관 관리자에게 넘기지 않는다 (PM 2026-11-30).
      * 학생이면 아직 열리지 않은 수업에서 뺀다. 끝난 수업은 그대로. 이미 빠진 사람이면 아무것도 하지 않는다.
      */
     @Transactional
@@ -155,8 +160,8 @@ public class OrgRosterService {
         if (member.orgRole() == OrgRole.ORG_TEACHER) {
             List<Long> courseIds = store.coursesTaughtBy(memberId);
             store.lockCourses(courseIds);
-            rooms.cancelScheduledRooms(orgId, courseIds, actorId, "teacherMemberId=" + memberId + " removed", now);
             store.clearTeacher(memberId, now);
+            grace.start(courseIds, actorId, "teacherMemberId=" + memberId + " removed", now);
         } else if (member.userId() != null) {
             List<Long> courseIds = store.coursesOfMember(memberId);
             store.lockCourses(courseIds);
@@ -186,9 +191,9 @@ public class OrgRosterService {
     }
 
     /**
-     * 강좌 수정. 담당 선생님이 계정을 연결한 다른 선생님으로 바뀌면 끝나지 않은 회차의 방장을 그 선생님에게 넘긴다.
-     * 담당을 비우거나 아직 연결하지 않은 선생님으로 바꾸면 아직 열리지 않은 회차는 CANCELLED, 열린 수업은 방장 그대로
-     * (기관 관리자는 방장이 되지 않는다, PM 2026-11-30).
+     * 강좌 수정. 담당 선생님이 계정을 연결한 다른 선생님으로 바뀌면 끝나지 않은 회차의 방장을 그 선생님에게 넘기고 유예를
+     * 끝낸다. 담당을 비우거나 아직 연결하지 않은 선생님으로 바꾸면 유예를 시작한다 (PT-146: 열리지 않은 회차는 남겨 두고
+     * 열지 않음), 열린 수업은 방장 그대로 (기관 관리자는 방장이 되지 않는다, PM 2026-11-30).
      * 이미 만든 회차의 시각 · 제목은 바꾸지 않는다 (회차를 취소하고 다시 만든다).
      */
     @Transactional
@@ -204,13 +209,14 @@ public class OrgRosterService {
         store.updateCourse(courseId, fields, now);
         Long newTeacher = fields.teacherMemberId();
         if (!Objects.equals(newTeacher, current.fields().teacherMemberId())) {
-            Long teacherUser = newTeacher == null ? null : requireMember(orgId, newTeacher).userId();
+            Long teacherUser = newTeacher == null ? null : linkedTeacherUser(requireMember(orgId, newTeacher));
             String reason = "course teacher changed to memberId=" + newTeacher;
             if (teacherUser != null) {
                 rooms.transferRooms(orgId, store.liveSessionsOfCourses(List.of(courseId)), teacherUser, actorId,
                         reason, now);
+                grace.end(List.of(courseId), actorId, reason, now);
             } else {
-                rooms.cancelScheduledRooms(orgId, List.of(courseId), actorId, reason, now);
+                grace.start(List.of(courseId), actorId, reason, now);
             }
         }
         store.audit(orgId, actorId, OrgAudit.COURSE_UPDATED, OrgAudit.COURSE, courseId, null, now);
@@ -381,6 +387,20 @@ public class OrgRosterService {
         store.audit(orgId, actorId, OrgAudit.OCCURRENCE_CANCELLED, OrgAudit.SESSION, sessionId, null, now());
     }
 
+    // ---- 경고 (PT-146) ----
+
+    /**
+     * 기관 관리자 경고: 담당 선생님이 없어 열리지 않은 회차가 곧 취소될 강좌 (유예 시작이 오래된 순). deleteAt 이 지나면
+     * 스케줄러가 남은 SCHEDULED 회차를 취소하고, 그러면 이 목록에서 빠진다.
+     */
+    public List<OrgAlert> alerts(long actorId, long orgId) {
+        access.requireOrgRole(actorId, orgId, OrgRole.ORG_ADMIN);
+        return store.teacherMissingCourses(orgId).stream()
+                .map(r -> new OrgAlert(OrgAlertType.COURSE_TEACHER_MISSING, r.courseId(), r.title(), r.missingSince(),
+                        grace.deleteAt(r.missingSince()), r.affected(), r.nextAt()))
+                .toList();
+    }
+
     // ---- 감사 기록 ----
 
     public AuditPage audit(long actorId, long orgId, Long before) {
@@ -447,6 +467,11 @@ public class OrgRosterService {
             throw new ApiException(HttpStatus.CONFLICT, "담당 선생님 계정이 탈퇴했어요. 담당 선생님을 바꿔 주세요");
         }
         return teacher.userId();
+    }
+
+    /** 계정을 연결한(ACTIVE) 선생님이면 그 계정, 아니면 null. */
+    private static Long linkedTeacherUser(MemberRow teacher) {
+        return teacher.status() == OrgMemberStatus.ACTIVE ? teacher.userId() : null;
     }
 
     private CourseFields courseFields(long orgId, CourseRequest r) {
