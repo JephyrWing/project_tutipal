@@ -294,18 +294,40 @@ jobs:
             sleep 1
           done
           test "$ready" = true
+      - name: Start disposable PostgreSQL for material recovery checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          password=$(openssl rand -hex 24)
+          echo "::add-mask::$password"
+          echo "MATERIAL_TEST_DB_PASSWORD=$password" >> "$GITHUB_ENV"
+          echo 'MATERIAL_TEST_DB_URL=jdbc:postgresql://127.0.0.1:25462/tutipal_pt107_e2e' >> "$GITHUB_ENV"
+          echo 'MATERIAL_TEST_DB_ALLOW_RESET=disposable' >> "$GITHUB_ENV"
+          docker run --detach --rm --name "tutipal-material-${GITHUB_RUN_ID}" \
+            -p 127.0.0.1:25462:5432 \
+            -e POSTGRES_DB=tutipal_pt107_e2e -e POSTGRES_USER=tutipal_pt107_e2e \
+            -e POSTGRES_PASSWORD="$password" tutipal-review-postgres
+          ready=false
+          for attempt in $(seq 1 30); do
+            if docker exec "tutipal-material-${GITHUB_RUN_ID}" pg_isready -h 127.0.0.1 -U tutipal_pt107_e2e -d tutipal_pt107_e2e; then
+              ready=true
+              break
+            fi
+            sleep 1
+          done
+          test "$ready" = true
       - name: Run real database checks
         working-directory: tutipal_back
         run: |
           chmod +x gradlew
-          ./gradlew reviewDbTest ragDbTest insightsDbTest focusDbTest conversationDbTest seedDbTest adminUsersDbTest orgDbTest attendanceDbTest schemaDbTest orgImportDbTest predraftDbTest --no-daemon --continue
+          ./gradlew reviewDbTest ragDbTest insightsDbTest focusDbTest conversationDbTest seedDbTest adminUsersDbTest orgDbTest attendanceDbTest schemaDbTest orgImportDbTest predraftDbTest materialDbTest --no-daemon --continue
       - name: Publish actual database test counts
         if: always()
         run: |
           python3 - <<'PY'
           import glob, os, sys, xml.etree.ElementTree as ET
           bad = False
-          for label, task in (('Review DB', 'reviewDbTest'), ('RAG DB', 'ragDbTest'), ('Insights DB', 'insightsDbTest'), ('Focus DB', 'focusDbTest'), ('Conversation DB', 'conversationDbTest'), ('Demo seed DB', 'seedDbTest'), ('Admin users DB', 'adminUsersDbTest'), ('Organization DB', 'orgDbTest'), ('Attendance DB', 'attendanceDbTest'), ('Schema DB', 'schemaDbTest'), ('Org import DB', 'orgImportDbTest'), ('Quiz pre-draft DB', 'predraftDbTest')):
+          for label, task in (('Review DB', 'reviewDbTest'), ('RAG DB', 'ragDbTest'), ('Insights DB', 'insightsDbTest'), ('Focus DB', 'focusDbTest'), ('Conversation DB', 'conversationDbTest'), ('Demo seed DB', 'seedDbTest'), ('Admin users DB', 'adminUsersDbTest'), ('Organization DB', 'orgDbTest'), ('Attendance DB', 'attendanceDbTest'), ('Schema DB', 'schemaDbTest'), ('Org import DB', 'orgImportDbTest'), ('Quiz pre-draft DB', 'predraftDbTest'), ('Material DB', 'materialDbTest')):
               total = failed = skipped = 0
               for path in glob.glob(f'tutipal_back/build/test-results/{task}/TEST-*.xml'):
                   root = ET.parse(path).getroot()
@@ -350,6 +372,8 @@ jobs:
             tutipal_back/build/reports/tests/schemaDbTest
             tutipal_back/build/test-results/predraftDbTest
             tutipal_back/build/reports/tests/predraftDbTest
+            tutipal_back/build/test-results/materialDbTest
+            tutipal_back/build/reports/tests/materialDbTest
           retention-days: 14
       - name: Stop this run's disposable databases
         if: always()
@@ -366,3 +390,4 @@ jobs:
           docker stop "tutipal-attendance-${GITHUB_RUN_ID}" || true
           docker stop "tutipal-schema-${GITHUB_RUN_ID}" || true
           docker stop "tutipal-predraft-${GITHUB_RUN_ID}" || true
+          docker stop "tutipal-material-${GITHUB_RUN_ID}" || true
