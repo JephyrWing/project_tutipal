@@ -61,6 +61,10 @@ function setHelpShareVideoSize(owner, sourceId, width, height) {
   targets.setVideoSize(owner, sourceId, width, height)
 }
 
+function ownsHelpShareTarget(owner, sourceId) {
+  return targets.owns(owner) && targets.sourceId === sourceId
+}
+
 /** 화면이 다음 getDisplayMedia 에서 공유할 창/화면 id (빈 값 = 주 모니터) */
 function chooseShareSource(id) {
   selectionVersion++
@@ -143,4 +147,4 @@ function forwardDraw(message) {
 }
 
 module.exports = { chooseShareSource, installDisplayMediaHandler, showOverlay, forwardDraw,
-  helpShareSources, prepareHelpShare, setHelpShareVideoSize }
+  helpShareSources, prepareHelpShare, setHelpShareVideoSize, ownsHelpShareTarget }
