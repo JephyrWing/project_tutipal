@@ -191,3 +191,54 @@ test('invalidated retry is not automatically restarted in a new context', async 
   await m.ask('질문'); d.context = { ...d.context, windowId: 'window:2' }
   assert.equal(await m.retry(), false); assert.equal(d.creates.length, 1); assert.equal(m.canRetry(), false)
 })
+
+for (const sessionId of [undefined, null]) {
+  test(`student without sessionId (${sessionId}) rejects before summary/create/send`, async () => {
+    let summaries = 0
+    const { data: d, manager: m } = fixture({ getSummary: async () => { summaries++; return 'private summary' } })
+    d.context = { ...d.context, role: 'STUDENT', sessionId }
+    assert.equal(await m.ask('question'), false)
+    assert.equal(summaries, 0); assert.equal(d.creates.length, 0); assert.equal(d.sends.length, 0)
+    assert.equal(m.conversationId(), null); assert.equal(m.canRetry(), false); assert.equal(m.busy(), false)
+    assert.equal(d.errors.length, 1)
+    assert.equal(await m.retry(), false)
+  })
+  test(`student retry loses sessionId (${sessionId}) without personal fallback`, async () => {
+    const { data: d, manager: m } = fixture({ sendMessage: async (...args) => { d.sends.push(args); throw new Error('offline') } })
+    d.context = { ...d.context, role: 'STUDENT', sessionId: 5 }
+    await m.ask('question')
+    assert.equal(m.canRetry(), true); assert.equal(m.conversationId(), '31')
+    d.context = { ...d.context, sessionId }
+    assert.equal(await m.retry(), false)
+    assert.equal(d.creates.length, 1); assert.equal(d.sends.length, 1)
+    assert.deepEqual(d.creates[0][0], { sessionId: 5 })
+    assert.equal(m.conversationId(), null); assert.equal(m.canRetry(), false)
+  })
+}
+
+test('student session disappears during pending creation: late ID cannot send or retry', async () => {
+  const gate = deferred()
+  const { data: d, manager: m } = fixture({ createConversation: () => gate.promise })
+  d.context = { ...d.context, role: 'STUDENT', sessionId: 5 }
+  const pending = m.ask('question'); await tick()
+  delete d.context.sessionId
+  gate.resolve({ id: '99' })
+  assert.equal(await pending, false)
+  assert.equal(d.sends.length, 0); assert.equal(m.conversationId(), null); assert.equal(m.canRetry(), false)
+  assert.equal(d.errors.length, 1)
+})
+
+test('personal admin stays personal; missing-session student needs an explicit valid ask to recover', async () => {
+  const { data: d, manager: m } = fixture()
+  d.context = { ...d.context, role: 'ADMIN' }
+  assert.equal(await m.ask('personal question'), true)
+  assert.deepEqual(d.creates[0][0], { topic: d.context.topic })
+  d.context = { ...d.context, role: 'STUDENT' }
+  assert.equal(await m.ask('student question'), false)
+  assert.equal(d.creates.length, 1); assert.equal(d.sends.length, 1)
+  d.context.sessionId = 5
+  assert.equal(await m.retry(), false)
+  assert.equal(d.creates.length, 1)
+  assert.equal(await m.ask('student question'), true)
+  assert.deepEqual(d.creates[1][0], { sessionId: 5 })
+})
