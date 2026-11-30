@@ -64,25 +64,48 @@ public class ReviewStore {
     }
 
     public Long insert(Long userId, String summary, String vector, String model, int seconds, Instant now) {
-        return jdbc.queryForObject("INSERT INTO review_items (user_id, summary, embedding, embedding_model, seen_count, seen_seconds, first_seen, last_seen) "
-                + "VALUES (?, ?, ?::vector, ?, 1, ?, ?, ?) RETURNING id", Long.class, userId, summary, vector, model, seconds, Timestamp.from(now), Timestamp.from(now));
+        return jdbc.queryForObject("INSERT INTO review_items (user_id, summary, embedding, embedding_model, seen_count, seen_seconds, first_seen, last_seen, visit_window_start, visit_last_seen) "
+                + "VALUES (?, ?, ?::vector, ?, 1, ?, ?, ?, ?, ?) RETURNING id", Long.class, userId, summary, vector, model, seconds, Timestamp.from(now), Timestamp.from(now), Timestamp.from(now), Timestamp.from(now));
+    }
+
+    /** Called under the user's mutation lock. UUIDs contain no screen content; retries do not reapply counters. */
+    public boolean claimObservation(Long userId, java.util.UUID observationId, Instant now) {
+        if (observationId == null) return true; // Legacy clients retain the previous optional-field contract.
+        jdbc.update("DELETE FROM review_observations WHERE user_id = ? AND created_at < ?",
+                userId, Timestamp.from(now.minus(java.time.Duration.ofDays(30))));
+        return jdbc.update("INSERT INTO review_observations(user_id, observation_id, created_at) VALUES (?, ?, ?) "
+                + "ON CONFLICT DO NOTHING", userId, observationId, Timestamp.from(now)) == 1;
+    }
+
+    public boolean hasVisit(Long id) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT visit_last_seen IS NOT NULL FROM review_items WHERE id = ?", Boolean.class, id));
     }
 
     /**
-     * 다시 봄: 횟수 +countDelta, 시간 +seconds. 묶음의 세기 시작(first_seen)이 windowStart 보다 오래됐으면
-     * 그 창은 끝난 것 → 이번 것부터 새로 센다 ("최근 7일 안 3번 · 10분" 을 지키려고).
-     * ponytail: 본 시각을 하나하나 저장하지 않는 근사 (창이 묶음마다 이어서 7일씩). 정확히 하려면 본 기록 테이블을 따로
+     * PT-129: per-bundle inactivity >=180s starts a visit. A 30-day approximate window resets aggregates,
+     * independently of the visit boundary. First/last historical timestamps and the last suggestion survive.
+     * Only confirmed, bounded time since this bundle's last observation is added; long gaps add zero.
+     * The caller holds the user's row lock, shared with deletion and other observations.
      */
-    public void touch(Long id, int countDelta, int seconds, Instant now, Instant windowStart) {
-        Timestamp start = Timestamp.from(windowStart);
+    public void observeVisit(Long id, int seconds, Instant now, Instant windowStart) {
+        var state = jdbc.queryForMap("SELECT visit_window_start, visit_last_seen FROM review_items WHERE id = ?", id);
+        Timestamp previous = (Timestamp) state.get("visit_last_seen");
+        Timestamp start = (Timestamp) state.get("visit_window_start");
+        boolean expired = start == null || start.toInstant().isBefore(windowStart);
+        long gap = previous == null ? Long.MAX_VALUE : java.time.Duration.between(previous.toInstant(), now).getSeconds();
+        if (gap < 0) return; // A delayed request may never move the observation clock backwards.
+        int count = previous == null || gap >= 180 ? 1 : 0;
+        int confirmed = gap < 180 ? (int) Math.min(Math.clamp(seconds, 0, 120), gap) : 0;
         jdbc.update("""
                 UPDATE review_items SET
-                  seen_count   = CASE WHEN first_seen < ? THEN GREATEST(?, 1) ELSE seen_count + ? END,
-                  seen_seconds = CASE WHEN first_seen < ? THEN ? ELSE seen_seconds + ? END,
-                  first_seen   = CASE WHEN first_seen < ? THEN ? ELSE first_seen END,
-                  last_seen    = ?
-                WHERE id = ?""",
-                start, countDelta, countDelta, start, seconds, seconds, start, Timestamp.from(now), Timestamp.from(now), id);
+                  seen_count = CASE WHEN ? THEN ? ELSE seen_count + ? END,
+                  seen_seconds = CASE WHEN ? THEN ? ELSE seen_seconds + ? END,
+                  visit_window_start = CASE WHEN ? THEN ? ELSE visit_window_start END,
+                  visit_last_seen = ?, last_seen = GREATEST(last_seen, ?)
+                WHERE id = ?
+                """, expired, count, count, expired, confirmed, confirmed, expired,
+                Timestamp.from(now), Timestamp.from(now), Timestamp.from(now), id);
     }
 
     public Item get(Long id) {

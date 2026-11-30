@@ -39,12 +39,13 @@ class ReviewServiceTest {
         when(store.recordIfCurrent(anyLong(), anyLong(), any(), any())).thenAnswer(invocation ->
                 ((java.util.function.Supplier<?>) invocation.getArgument(2)).get());
 
+        when(store.claimObservation(userId, null, now)).thenReturn(true);
         when(ai.embedWithModel(List.of(summary)))
                 .thenReturn(new AiClient.EmbedResponse("test-model", List.of(embedding)));
         when(store.nearest(userId, vector, "test-model", now.minus(ReviewService.WINDOW), ReviewService.SIMILAR))
                 .thenReturn(Optional.empty());
-        when(store.insert(userId, summary, vector, "test-model", 40, now)).thenReturn(itemId);
-        when(store.get(itemId)).thenReturn(new ReviewStore.Item(itemId, summary, 1, 40, now, now, null));
+        when(store.insert(userId, summary, vector, "test-model", 0, now)).thenReturn(itemId);
+        when(store.get(itemId)).thenReturn(new ReviewStore.Item(itemId, summary, 1, 0, now, now, null));
 
         assertThat(service.observe(userId, summary, 40)).isEqualTo(new ReviewService.Observed(true, null));
     }
