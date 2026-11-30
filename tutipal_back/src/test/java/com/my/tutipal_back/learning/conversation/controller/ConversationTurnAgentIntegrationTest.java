@@ -23,6 +23,9 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -46,7 +49,6 @@ import com.my.tutipal_back.ai.quota.MutableClock;
 import com.my.tutipal_back.learning.conversation.ConversationTestSupport;
 import com.my.tutipal_back.learning.conversation.repository.ConversationStore;
 import com.my.tutipal_back.learning.conversation.repository.FakeConversationStore;
-import com.my.tutipal_back.learning.conversation.service.ConversationBinding;
 import com.my.tutipal_back.learning.conversation.service.ConversationService;
 import com.my.tutipal_back.learning.conversation.service.ConversationSummarizer;
 import com.my.tutipal_back.learning.conversation.service.ConversationTurnService;
@@ -54,6 +56,7 @@ import com.my.tutipal_back.learning.conversation.service.StoredConversationMemor
 import com.my.tutipal_back.learning.quiz.service.QuizVariantAccess;
 import com.my.tutipal_back.learning.tutor.controller.TutorController;
 import com.my.tutipal_back.learning.tutor.service.AgentContextAssembler;
+import com.my.tutipal_back.learning.tutor.service.ConversationMemory;
 import com.my.tutipal_back.learning.tutor.service.TutorService;
 import com.my.tutipal_back.rag.service.RagSearchService;
 import com.my.tutipal_back.sessions.dto.ChatSettings;
@@ -61,10 +64,11 @@ import com.my.tutipal_back.sessions.entity.SessionRole;
 import com.my.tutipal_back.sessions.service.StudySessionService;
 
 /**
- * PT-106 contract test for the ThreadLocal binding: the REAL TutorService (agentEnabled=true, only AiClient and the
- * other collaborators mocked) with the real AgentContextAssembler, StoredConversationMemory and ConversationBinding.
+ * PT-106 contract test for the stored conversation passed explicitly (ConversationTurnService -> TutorService ->
+ * AgentContextAssembler -> StoredConversationMemory): the REAL TutorService (agentEnabled=true, only AiClient and the
+ * other collaborators mocked) with the real AgentContextAssembler and StoredConversationMemory.
  * Bound recall (AC-2), unbound /api/tutor/chat (AC-3), legacy path (AC-5), scope isolation (AC-7),
- * long conversation (AC-19). This is the only guard that TutorService assembles on the caller thread.
+ * long conversation (AC-19), and recall on another thread with nothing left on a reused thread.
  */
 class ConversationTurnAgentIntegrationTest {
 
@@ -88,7 +92,6 @@ class ConversationTurnAgentIntegrationTest {
     private final AiQuota quota = AiQuotaFixtures.quota(20, Duration.ofHours(1), clock);
     private final List<AgentDtos.AgentChatRequest> sent = Collections.synchronizedList(new ArrayList<>());
     private final List<List<AiClient.Message>> legacySent = Collections.synchronizedList(new ArrayList<>());
-    private ConversationBinding binding;
     private MockMvc mvc;
 
     @BeforeEach
@@ -118,13 +121,14 @@ class ConversationTurnAgentIntegrationTest {
     }
 
     private void build(boolean agentEnabled) {
-        binding = new ConversationBinding();
-        StoredConversationMemory memory = new StoredConversationMemory(store, binding);
+        build(agentEnabled, new StoredConversationMemory(store));
+    }
+
+    private void build(boolean agentEnabled, ConversationMemory memory) {
         TutorService tutor = new TutorService(ai, sessions, rag, slots, quota, variants,
                 new AgentContextAssembler(memory), agentEnabled);
         ConversationService conversations = new ConversationService(store, sessions, clock);
-        ConversationTurnService turns = new ConversationTurnService(conversations, tutor, sessions, binding,
-                summarizer);
+        ConversationTurnService turns = new ConversationTurnService(conversations, tutor, sessions, summarizer);
         mvc = ConversationTestSupport.mvc(new ConversationTurnController(turns), new TutorController(tutor));
     }
 
@@ -221,11 +225,14 @@ class ConversationTurnAgentIntegrationTest {
         });
     }
 
-    /** Runs the change once, on the turn's thread, between binding and assemble (chatSettings is called there). */
+    /**
+     * Runs the change once, inside tutor.chat between prepareTurn and assemble: in a conversation turn chatSettings
+     * is only called by TutorService.prepare, right before the context is assembled.
+     */
     private void duringTurn(Runnable change) {
         AtomicBoolean done = new AtomicBoolean(false);
         when(sessions.chatSettings(ME, SESSION)).thenAnswer(inv -> {
-            if (binding.current().isPresent() && done.compareAndSet(false, true)) {
+            if (done.compareAndSet(false, true)) {
                 change.run();
             }
             return new ChatSettings("파이썬", 2, true, true);
@@ -264,13 +271,89 @@ class ConversationTurnAgentIntegrationTest {
         assertThat(sent.getFirst().context().summary()).isNull();
     }
 
+    /**
+     * A port that runs every recall on one dedicated thread, never the thread that runs tutor.chat: stands in for the
+     * SSE stream continuing on a different (or reused pooled) thread than the one that prepared the turn.
+     */
+    private static final class OtherThreadMemory implements ConversationMemory {
+
+        private final ConversationMemory delegate;
+        private final ExecutorService thread = Executors.newSingleThreadExecutor(r -> new Thread(r, "recall-thread"));
+        private final List<String> recallThreads = Collections.synchronizedList(new ArrayList<>());
+        private final List<String> callerThreads = Collections.synchronizedList(new ArrayList<>());
+
+        OtherThreadMemory(ConversationMemory delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public Recall recall(Long userId, AgentDtos.Scope scope, String question,
+                             List<AgentDtos.ContextMessage> screenHistory) {
+            return onRecallThread(() -> delegate.recall(userId, scope, question, screenHistory));
+        }
+
+        @Override
+        public Recall recall(Long userId, AgentDtos.Scope scope, String question,
+                             List<AgentDtos.ContextMessage> screenHistory, StoredConversation conversation) {
+            return onRecallThread(() -> delegate.recall(userId, scope, question, screenHistory, conversation));
+        }
+
+        private Recall onRecallThread(Supplier<Recall> work) {
+            callerThreads.add(Thread.currentThread().getName());
+            try {
+                return thread.submit(() -> {
+                    recallThreads.add(Thread.currentThread().getName());
+                    return work.get();
+                }).get(5, TimeUnit.SECONDS);
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        }
+    }
+
     @Test
-    void bindingIsReleasedAfterTheTurn() throws Exception {
+    void storedConversationReachesTheMemoryWhenRecallRunsOnAnotherThread() throws Exception {
+        OtherThreadMemory memory = new OtherThreadMemory(new StoredConversationMemory(store));
+        build(true, memory);
         Seeded s = seedSession();
 
-        turn(s.conversation().id(), "질문");
+        try {
+            turn(s.conversation().id(), "질문");
+        } finally {
+            memory.thread.shutdownNow();
+        }
 
-        assertThat(binding.current()).isEmpty();
+        assertThat(memory.recallThreads).containsExactly("recall-thread");
+        assertThat(memory.callerThreads).doesNotContain("recall-thread");
+        AgentDtos.Context context = sent.getFirst().context();
+        assertThat(contents(context.messages())).containsExactlyElementsOf(contentsOf(s.messages().subList(11, 50)));
+        assertThat(context.summary().id()).isEqualTo("s_" + s.summary().id());
+        assertThat(context.memories()).hasSize(20);
+    }
+
+    @Test
+    void nothingIsLeftOnTheThreadAfterTheTurn() throws Exception {
+        OtherThreadMemory memory = new OtherThreadMemory(new StoredConversationMemory(store));
+        build(true, memory);
+        Seeded s = seedSession();
+
+        try {
+            turn(s.conversation().id(), "대화 질문");
+            int storedReads = store.memoryQueries.size();
+            // the same recall thread is reused for a plain /api/tutor/chat right after the conversation turn
+            stream("/api/tutor/chat", """
+                    {"topic":"수학","sessionId":10,"messages":[{"role":"user","content":"화면 질문"}]}
+                    """);
+
+            assertThat(memory.recallThreads).containsExactly("recall-thread", "recall-thread");
+            AgentDtos.Context context = sent.get(1).context();
+            assertThat(context.messages()).isEmpty();
+            assertThat(context.summary()).isNull();
+            assertThat(context.memories()).isEmpty();
+            assertThat(store.memoryQueries).hasSize(storedReads);
+        } finally {
+            memory.thread.shutdownNow();
+        }
     }
 
     // ------------------------------------------------------------------ AC-7 scope

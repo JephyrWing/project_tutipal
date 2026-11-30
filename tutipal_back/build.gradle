@@ -50,6 +50,16 @@ tasks.named('test') {
     exclude '**/FocusStorePostgresTest.class'
     exclude '**/ConceptInsightsPostgresTest.class'
     exclude '**/ConversationRetentionPostgresTest.class'
+    exclude '**/MaterialReconciliationPostgresTest.class'
+    exclude '**/DemoSeedPostgresTest.class'
+}
+
+tasks.register('materialDbTest', Test) {
+    description = 'Runs PT-107 object reconciliation against disposable PostgreSQL/pgvector and loopback S3'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform()
+    include '**/MaterialReconciliationPostgresTest.class'
 }
 
 // PT-53: 실제 DB 검사는 별도 일회용 DB/CI에서 실행한다. env 누락은 skip 대신 실패한다.
@@ -99,6 +109,18 @@ tasks.register('conversationDbTest', Test) {
     classpath = sourceSets.test.runtimeClasspath
     useJUnitPlatform()
     include '**/ConversationRetentionPostgresTest.class'
+}
+
+// PT-56: 시연 시드(infra/seed/demo-seed.sql · demo-seed-reset.sql)를 일회용 PostgreSQL 에서 컨테이너의 psql 로 실행해
+// 신규 적재 · 재실행 멱등 · 기존 dev 계정 보존 · 리셋 후 재적재 · 실패 시 롤백 · 로컬 가드를 확인한다.
+// SEED_TEST_DB_URL=jdbc:postgresql://127.0.0.1:PORT/tutipal_seed_e2e, SEED_TEST_DB_ALLOW_RESET=disposable,
+// SEED_TEST_DB_PASSWORD, SEED_TEST_DB_CONTAINER=tutipal-seed-*. 테스트마다 Flyway clean 을 먼저 한다.
+tasks.register('seedDbTest', Test) {
+    description = 'Runs PT-56 demo seed and reset scripts against disposable PostgreSQL'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform()
+    include '**/DemoSeedPostgresTest.class'
 }
 
 // PT-86: RAG 평가 하네스 (src/ragEval). test · build 에 포함되지 않는다. 사용법은 docs/PT-86_RAG_EVAL.md

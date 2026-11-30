@@ -34,7 +34,6 @@ import com.my.tutipal_back.ai.quota.MutableClock;
 import com.my.tutipal_back.learning.conversation.ConversationTestSupport;
 import com.my.tutipal_back.learning.conversation.repository.ConversationStore;
 import com.my.tutipal_back.learning.conversation.repository.FakeConversationStore;
-import com.my.tutipal_back.learning.conversation.service.ConversationBinding;
 import com.my.tutipal_back.learning.conversation.service.ConversationService;
 import com.my.tutipal_back.learning.conversation.service.ConversationSummarizer;
 import com.my.tutipal_back.learning.conversation.service.ConversationTurnService;
@@ -59,7 +58,7 @@ class ConversationTurnEmptyAnswerTest {
         when(tutor.openChat(anyLong(), any())).thenReturn(mock(OpenedChat.class));
         ConversationService conversations = new ConversationService(store, sessions, new MutableClock(NOW));
         mvc = ConversationTestSupport.mvc(new ConversationTurnController(new ConversationTurnService(conversations,
-                tutor, sessions, new ConversationBinding(), summarizer)));
+                tutor, sessions, summarizer)));
     }
 
     @AfterEach

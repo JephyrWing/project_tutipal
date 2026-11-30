@@ -36,7 +36,7 @@ Spring 상태는 `http://127.0.0.1:8080/actuator/health`로 확인한다. 서버
 
 개발용 로그인은 `.env.local`에 `DEV_LOGIN=true`를 설정한 개인 PC에서만 사용한다. 운영 Compose는 이를 false로 고정한다. Google/Naver/Kakao는 설정된 공급자만 표시하며 미설정 상태에서도 서버가 기동한다.
 
-Ollama는 호스트에서 실행한다. 이 PC는 `gemma4-ally:latest`와 `bge-m3`를 사용한다. 모델 파일은 저장소나 이미지에 넣지 않는다. `MODEL_PROVIDER=auto`는 설치된 로컬 모델을 우선하고, 없거나 Ollama가 응답하지 않으면 설정된 OpenAI API를 사용한다. 키가 없으면 조용히 가짜 답을 만들지 않고 준비 실패를 반환한다.
+Ollama는 호스트에서 실행한다. 기본 모델은 PC AI 노드와 같은 `qwen3.5:4b`(채팅·비전)와 `bge-m3`(임베딩)다. 모델 파일은 저장소나 이미지에 넣지 않는다. `MODEL_PROVIDER=auto`는 설치된 로컬 모델을 우선하고, 없거나 Ollama가 응답하지 않으면 설정된 OpenAI API를 사용한다. 키가 없으면 조용히 가짜 답을 만들지 않고 준비 실패를 반환한다.
 
 | 환경변수 | 용도 |
 | --- | --- |
@@ -59,6 +59,25 @@ docker compose --env-file infra/.env.local -f infra/docker-compose.local.yml dow
 ```
 
 로컬과 운영 Compose는 프로젝트 이름과 DB 볼륨이 분리된다. 운영 데이터에 개발용 스키마를 덮어쓰지 않도록 구분한다.
+
+### 시연용 더미 데이터 (PT-56 · WBS-TUT-0048)
+
+로컬 Compose가 떠 있고 백엔드가 한 번 기동해 Flyway가 끝난 뒤에 실행한다. 로컬 DB(`tutipal-db`)에만 넣으며 운영 DB에는 쓰지 않는다.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File infra/seed/seed-demo.ps1
+# 시연 방이 망가졌을 때: 시연 방 3개만 지우고 다시 넣는다
+powershell -ExecutionPolicy Bypass -File infra/seed/seed-demo.ps1 -Reset
+```
+
+- 원본은 `infra/seed/demo-seed.sql`이다. 다시 실행해도 안전하다(행 수 그대로). 시연 방은 초대 코드(`DEMJAV`·`DEMENG`·`DEMMTH`)로 방마다 확인해 없는 방만 그 방의 데이터와 함께 만든다. 파일 전체가 한 트랜잭션이라 중간에 실패하면 아무것도 남지 않는다.
+- 안전장치: 스크립트는 `infra/.env.local`의 `COMPOSE_PROJECT_NAME`이 `-local`로 끝날 때만 실행하고(운영은 `tutipal`), 그 이름을 `docker compose -p`로 고정해 셸 환경변수로 대상이 바뀌지 않게 한다. SQL은 연결 설정 `tutipal.seed_target=local`이 없으면 아무것도 바꾸지 않고 멈춘다. 이 설정은 `seed-demo.ps1`만 로컬 DB 연결에 붙인다.
+- 계정은 개발 로그인 계정(`dev-1`~`dev-9`)과 같다. `DEV_LOGIN=true`에서 `POST /dev/login?n=1~9`로 들어간다. 계정이 없을 때만 1 김선생(코딩·수학 선생님), 2 이선생(영어 선생님), 3~8 학생, 9 운영 관리자(ADMIN)로 만든다.
+- **이미 있는 계정은 이름·권한을 바꾸지 않는다.** 개발 로그인을 먼저 썼다면 이름이 `개발 사용자 N` 그대로이고, 기존 `dev-9`는 ADMIN으로 올라가지 않는다(NOTICE로 알림). 시연 이름·관리자 계정이 필요하면 시연용 DB에서 개발 로그인 전에 시드를 먼저 넣는다.
+- 방 안의 일부 데이터만 지웠다면 그냥 다시 실행해서는 채워지지 않는다. `-Reset`을 쓴다. `infra/seed/demo-seed-reset.sql`이 초대 코드와 방장이 시드와 같은 방(`DEMJAV`·`DEMMTH` = `dev-1`, `DEMENG` = `dev-2`)과 그 방 안의 행(질문·답안·도움 요청·채팅·공지·게시글·댓글·참가자·개념·학생 질문·집중도·AI 대화 등)만 FK 순서대로 지우고, 이어서 시드를 다시 넣는다. 정리와 재적재는 한 트랜잭션(`psql -1`)이라 재적재가 실패하면 정리도 되돌아가 기존 시연 방이 그대로 남는다. 계정과 다른 방은 건드리지 않는다. 시연 방에 자료(PDF)가 있으면 저장소 파일이 남지 않게 멈추므로 앱의 자료 화면에서 먼저 삭제한다.
+- 검사: `DemoSeedPostgresTest`(Gradle `seedDbTest`, CI `Review PostgreSQL checks`)가 일회용 PostgreSQL에서 신규 적재·재실행·기존 계정 보존·리셋 후 재적재·실패 시 롤백·로컬 가드를 확인한다.
+- 넣는 데이터: 방 3개(진행 중 2, 종료 1), 이해도 질문 7개(마감)와 답안 23개(자동·AI·선생님 판정), 개념 태그 3개와 학생 질문 9개(이해도 대시보드·질문 군집화), 도움 요청 2건(대기 1), 공지 3개, 게시글 4개와 댓글 5개.
+- 자료(PDF·RAG 조각)와 AI 대화 기록은 넣지 않는다. 임베딩이 필요해 실제 업로드 흐름으로 만든다.
 
 ## 4. Electron 실행과 패키징
 
@@ -196,5 +215,22 @@ Windows 설치 파일은 미서명이며 설치 마법사를 PC에 적용하지 
 ## 12. AI 채팅·화면 위젯 개발 기준
 
 기존 개발 경로는 `POST /api/tutor/chat`의 Spring SSE와 `POST /api/screen`의 요약·화면 질문이다. Electron에서 자동 요약을 켜면 40초 간격으로 선택한 화면의 변경을 확인한다. 위 10장의 로컬 채팅·임베딩 확인은 당시 구현에 해당한다.
+
+### PT-45 선택 창 캡처 보완 · 2026-11-26
+
+창 목록은 창 이름/ID만 조회하며 썸네일·모니터 이미지를 읽지 않는다. 사용자가 `선택 창 미리보기`를 누르면 해당 창 한 장만 표시하고, 이 단계에서는 AI·복습 API에 보내지 않는다. 성공한 미리보기의 같은 창과 일회 토큰으로만 `분석 시작`을 허용한다. 목록 새로고침·선택 변경·이탈은 미리보기 권한을 취소한다. 앱 재실행 뒤에는 자동 분석을 재개하지 않고 다시 미리보기·시작한다.
+
+선택 창의 픽셀은 별도 비영속 Electron session의 단일 display-media 소스로 취득한다. 도움 화면공유의 기본 session handler는 변경하지 않는다. 샌드박스·격리·webSecurity를 유지하며 한 프레임 후 track과 캡처 창을 정리한다. 중지/일시정지 때 진행 중 캡처를 취소하고 이전 요청의 결과를 폐기한다. 창 종료 후 동명 창이나 모니터로 대체하지 않는다. 원본 이미지 파일·로그를 만들지 않는다.
+
+추가 설치 없이 `tutipal_front`에서 다음 검사를 실행한다.
+
+```powershell
+node --test tests/screenTarget.test.mjs tests/screenAnalysis.test.mjs
+node tests/run-native-analysis.mjs
+npm run build
+node tests/analysis-consent-ui.mjs
+```
+
+실제 창 검사는 별도 프로필의 무해한 창 두 개를 사용하며 전체 소스 열거가 항상 0x0 썸네일임을 검사한다. UI 검사는 실제 Main/Preload/React 및 선택 창을 사용하지만 인증·화면 분석 API 응답은 모의다. OCR·실모델·교육 품질·실서비스 종단 검증과 PT-45 전체 인수는 별도다. 실행 SHA·결과·PR 및 미통합 상태는 PT-45와 PT-17의 최신 Jira 증거를 따른다.
 
 수업 학생과 개인 학습의 Agent 채팅, 두 모드에서 사용하는 화면 분석 상세 모달과 직접 질문 연결은 [설계서 11~12장](TUTIPAL_DESIGN.md#11-ai와-학습-지원-기능)과 [AI 워크플로 계약](AI_WORKFLOW_CONTRACT.md)의 구현 대상이다. Agent 분기와 자료 권한은 Spring에서 확인하고, FastAPI는 전달받은 입력으로 LangGraph와 도구를 실행한다. 새 흐름 구현 후에는 역할 분기, 수업 범위, 화면 동의와 분석 중지, 질문 없는 자동 요약, 직접 질문 SSE를 각각 확인한다.

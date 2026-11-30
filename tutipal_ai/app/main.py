@@ -12,7 +12,7 @@ from app.controllers.inference_controller import router as inference_router
 from app.controllers.insights_controller import router as insights_router
 from app.controllers.rerank_controller import router as rerank_router
 from app.core.body_limit import InferenceBodyLimit
-from app.core.settings import require_tracing_disabled
+from app.core.settings import require_tracing_disabled, validate_think_setting
 from app.services import focus_service, rerank_service
 
 
@@ -20,6 +20,8 @@ from app.services import focus_service, rerank_service
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     # LangSmith 추적이 켜져 있으면 요청 본문이 외부로 나갈 수 있으므로 시작하지 않는다 (PT-85).
     require_tracing_disabled()
+    # MODEL_THINK가 잘못되면 요청마다 500이 나기 전에 시작 단계에서 멈춘다. 다른 모델 설정은 기존처럼 요청별로 검사한다.
+    validate_think_setting()
     # PT-86: 재순위화 모델을 시작할 때 한 번 읽는다. 없거나 꺼져 있어도 앱은 뜬다 (/v1/rerank만 503).
     await rerank_service.startup()
     # PT-90: 집중도 모델(LightGBM 텍스트)을 해시 확인 뒤 한 번 읽는다. 없거나 검사에 실패해도 앱은 뜬다 (/v1/focus/predict만 503).

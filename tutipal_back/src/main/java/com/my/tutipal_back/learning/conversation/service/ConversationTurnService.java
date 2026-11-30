@@ -31,8 +31,9 @@ import com.my.tutipal_back.sessions.service.StudySessionService;
  *       session participant / active / student (404 / 410 / 403), a question already saved under the same
  *       clientMessageId (replay, or 409 for a different text), then tutor.openChat (CHAT quota 429).
  *       Every rejection happens before the SSE stream opens and releases the guard.</li>
- *   <li>{@link #run} on the streaming thread: tutor.chat inside the conversation binding, so the Agent context gets
- *       the stored history / summary / memories. The pair is saved only when the answer completed.</li>
+ *   <li>{@link #run} on the streaming thread: tutor.chat with the stored conversation as an explicit argument, so
+ *       the Agent context gets the stored history / summary / memories whichever thread assembles it. The pair is
+ *       saved only when the answer completed.</li>
  *   <li>{@link #finish} always: releases the quota reservation and the guard, then (if saved) the summary runs
  *       on the same thread, after the response is complete.</li>
  * </ol>
@@ -48,18 +49,15 @@ public class ConversationTurnService {
     private final ConversationService conversations;
     private final TutorService tutor;
     private final StudySessionService sessions;
-    private final ConversationBinding binding;
     private final ConversationSummarizer summarizer;
     /** Users with a conversation turn in progress (one per user, like TutorService's Agent turn guard). */
     private final Set<Long> running = ConcurrentHashMap.newKeySet();
 
     public ConversationTurnService(ConversationService conversations, TutorService tutor,
-                                   StudySessionService sessions, ConversationBinding binding,
-                                   ConversationSummarizer summarizer) {
+                                   StudySessionService sessions, ConversationSummarizer summarizer) {
         this.conversations = conversations;
         this.tutor = tutor;
         this.sessions = sessions;
-        this.binding = binding;
         this.summarizer = summarizer;
     }
 
@@ -112,6 +110,15 @@ public class ConversationTurnService {
      * still come first, so someone else's conversation is 404 whatever the key.
      */
     public OpenedTurn open(long userId, long conversationId, String content, UUID clientMessageId) {
+        return open(userId, conversationId, content, clientMessageId, null);
+    }
+
+    /** The summary is request-scoped input; it is not part of the replay key or saved pair. */
+    public OpenedTurn open(long userId, long conversationId, String content, UUID clientMessageId,
+                           String screenSummary) {
+        if (screenSummary != null && screenSummary.length() > 4000) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "화면 요약은 4000자까지 보낼 수 있어요");
+        }
         String question = content == null ? "" : content.strip();
         if (question.isEmpty() || question.length() > ConversationService.MAX_QUESTION_LENGTH) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "질문은 1~8000자로 써 주세요");
@@ -121,7 +128,7 @@ public class ConversationTurnService {
             throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, TURN_IN_PROGRESS);
         }
         try {
-            ConversationService.PreparedTurn prepared = conversations.prepareTurn(userId, conversationId, question);
+            ConversationService.PreparedTurn prepared = conversations.prepareTurn(userId, conversationId, question, screenSummary);
             Long sessionId = prepared.request().sessionId();
             if (sessionId != null && sessions.requireActiveRole(userId, sessionId) == SessionRole.TEACHER) {
                 throw new ApiException(HttpStatus.FORBIDDEN, "수업 AI 대화는 학생만 쓸 수 있어요");
@@ -160,11 +167,10 @@ public class ConversationTurnService {
             return saved(pair);
         }
         StringBuilder answer = new StringBuilder();
-        binding.run(turn.prepared.bound(), () -> tutor.chat(turn.userId, turn.prepared.request(), turn.opened,
-                onSources, delta -> {
-                    onDelta.accept(delta);
-                    append(answer, delta);
-                }, onAgent, heartbeat));
+        tutor.chat(turn.userId, turn.prepared.request(), turn.opened, onSources, delta -> {
+            onDelta.accept(delta);
+            append(answer, delta);
+        }, onAgent, heartbeat, turn.prepared.conversation());
         // Stop / disconnect right after the last delta trips nothing inside tutor.chat: check once more before
         // saving, so a stopped turn is never stored (the heartbeat throws when the screen has gone).
         heartbeat.run();

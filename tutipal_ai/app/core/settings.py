@@ -8,7 +8,9 @@ _log = logging.getLogger(__name__)
 @dataclass(frozen=True)
 class ModelSettings:
     provider: str = "auto"
-    name: str = "gemma4-ally:latest"
+    name: str = "qwen3.5:4b"
+    # PT-88: Ollama model used only for subjective-answer grading (/v1/chat purpose="grade"). Empty = name.
+    grade_name: str = ""
     base_url: str = "http://host.docker.internal:11434"
     embedding_model: str = "bge-m3"
     embedding_dimensions: int = 1024
@@ -16,9 +18,16 @@ class ModelSettings:
     openai_embedding_model: str = "text-embedding-3-small"
     openai_base_url: str = "https://api.openai.com/v1"
     openai_max_completion_tokens: int = 4096
+    # Ollama `think` for every non-grading call (chat, agent answer, variants, summaries). Grading always sends false.
+    think: bool = False
     api_key: str = field(default="", repr=False)
     openai_api_key: str = field(default="", repr=False)
     internal_key: str = field(default="", repr=False)
+
+    @property
+    def grade_model(self) -> str:
+        """Model for grading requests. Server setting only; a request can never pick a model."""
+        return self.grade_name or self.name
 
 
 def _setting(*names: str, default: str = "") -> str:
@@ -27,6 +36,19 @@ def _setting(*names: str, default: str = "") -> str:
         if value:
             return value
     return default
+
+
+def parse_think(raw: str) -> bool:
+    """MODEL_THINK: only "true" or "false" (letter case ignored); anything else is a configuration error."""
+    value = raw.strip().lower()
+    if value not in {"true", "false"}:
+        raise ValueError('MODEL_THINK must be "true" or "false"')
+    return value == "true"
+
+
+def validate_think_setting() -> None:
+    """Startup check of MODEL_THINK only; the other model settings stay checked per request."""
+    parse_think(_setting("MODEL_THINK", default="false"))
 
 
 def load_model_settings() -> ModelSettings:
@@ -38,7 +60,8 @@ def load_model_settings() -> ModelSettings:
         raise ValueError("OPENAI_MAX_COMPLETION_TOKENS must be between 64 and 16384")
     return ModelSettings(
         provider=_setting("MODEL_PROVIDER", "LLM_PROVIDER", default="auto").lower(),
-        name=_setting("MODEL_NAME", "OLLAMA_MODEL", default="gemma4-ally:latest"),
+        name=_setting("MODEL_NAME", "OLLAMA_MODEL", default="qwen3.5:4b"),
+        grade_name=_setting("GRADE_MODEL_NAME"),
         base_url=_setting("MODEL_BASE_URL", "OLLAMA_BASE_URL", default="http://host.docker.internal:11434").rstrip("/"),
         embedding_model=_setting("EMBEDDING_MODEL", default="bge-m3"),
         embedding_dimensions=dimensions,
@@ -46,6 +69,7 @@ def load_model_settings() -> ModelSettings:
         openai_embedding_model=_setting("OPENAI_EMBEDDING_MODEL", default="text-embedding-3-small"),
         openai_base_url=_setting("OPENAI_BASE_URL", default="https://api.openai.com/v1").rstrip("/"),
         openai_max_completion_tokens=output_limit,
+        think=parse_think(_setting("MODEL_THINK", default="false")),
         api_key=_setting("MODEL_API_KEY"),
         openai_api_key=_setting("OPENAI_API_KEY"),
         internal_key=_setting("AI_INTERNAL_KEY"),

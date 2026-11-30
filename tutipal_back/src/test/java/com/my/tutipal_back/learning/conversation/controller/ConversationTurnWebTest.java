@@ -51,7 +51,6 @@ import com.my.tutipal_back.common.exception.ApiException;
 import com.my.tutipal_back.learning.conversation.ConversationTestSupport;
 import com.my.tutipal_back.learning.conversation.repository.ConversationStore;
 import com.my.tutipal_back.learning.conversation.repository.FakeConversationStore;
-import com.my.tutipal_back.learning.conversation.service.ConversationBinding;
 import com.my.tutipal_back.learning.conversation.service.ConversationService;
 import com.my.tutipal_back.learning.conversation.service.ConversationSummarizer;
 import com.my.tutipal_back.learning.conversation.service.ConversationTurnService;
@@ -92,7 +91,7 @@ class ConversationTurnWebTest {
         when(tutor.openChat(anyLong(), any())).thenReturn(opened);
         scriptTutor(tutor, (request, onDelta) -> onDelta.accept("답"));
         ConversationService conversations = new ConversationService(store, sessions, clock);
-        turns = new ConversationTurnService(conversations, tutor, sessions, new ConversationBinding(), summarizer);
+        turns = new ConversationTurnService(conversations, tutor, sessions, summarizer);
         mvc = ConversationTestSupport.mvc(new ConversationTurnController(turns));
     }
 
