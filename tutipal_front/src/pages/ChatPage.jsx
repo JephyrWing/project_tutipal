@@ -1,3 +1,4 @@
+import AnswerMarkdown from '../components/AnswerMarkdown'
 import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { formatRetryTime, isQuotaError } from '../api/client'
@@ -210,7 +211,7 @@ export function ChatPanel({ topic, onTopicChange, sessionId, initialAsk, onAsked
                 />
               </span>
               <div className={`bubble bubble-ai${b.error ? ' bubble-error' : ''}`}>
-                {b.content || <span className="typing">답변을 생각하는 중…</span>}
+                {b.content ? (b.error ? b.content : <AnswerMarkdown>{b.content}</AnswerMarkdown>) : <span className="typing">답변을 생각하는 중…</span>}
                 {b.sources && <span className="sources">📎 참고한 수업 자료: {b.sources.join(', ')}</span>}
                 {onRequestHelp && b.helpDraft && !(streaming && b === last) && (
                   <div>

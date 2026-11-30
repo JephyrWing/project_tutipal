@@ -1,3 +1,4 @@
+import AnswerMarkdown from '../components/AnswerMarkdown'
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { formatRetryTime, isQuotaError } from '../api/client'
@@ -570,7 +571,7 @@ const MessageRow = memo(function MessageRow({ message: m }) {
         <Mascot size={46} mood={m.streaming ? (m.content ? 'talk' : 'think') : 'idle'} />
       </span>
       <div className="bubble bubble-ai">
-        {m.content || <span className="typing">답변을 생각하는 중…</span>}
+        {m.content ? <AnswerMarkdown>{m.content}</AnswerMarkdown> : <span className="typing">답변을 생각하는 중…</span>}
       </div>
     </div>
   )

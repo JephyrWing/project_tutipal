@@ -1,0 +1,14 @@
+.answer-markdown { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.answer-markdown > :first-child { margin-top: 0; }
+.answer-markdown > :last-child { margin-bottom: 0; }
+.answer-markdown p { margin: .65em 0; }
+.answer-markdown :is(h1,h2,h3,h4,h5,h6) { margin: 1em 0 .45em; line-height: 1.4; font-size: 1.05em; }
+.answer-markdown h1 { font-size: 1.25em; }
+.answer-markdown h2 { font-size: 1.15em; }
+.answer-markdown :is(ul,ol) { margin: .65em 0; padding-left: 1.6em; }
+.answer-markdown li + li { margin-top: .25em; }
+.answer-markdown code { font-family: Consolas, monospace; font-size: .9em; background: #0000000a; border-radius: 4px; padding: .1em .3em; }
+.answer-markdown pre { max-width: 100%; overflow-x: auto; white-space: pre; background: #0000000a; padding: 12px; border-radius: 8px; }
+.answer-markdown pre code { background: none; padding: 0; white-space: pre; }
+.answer-markdown blockquote { margin: .65em 0; padding-left: 1em; border-left: 3px solid currentColor; }
+.answer-markdown a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }

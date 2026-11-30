@@ -1,3 +1,4 @@
+import AnswerMarkdown from '../components/AnswerMarkdown'
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { createConversation, sendMessage } from '../api/conversations'
@@ -92,7 +93,7 @@ export default function PersonalStoredChat({ topic, onTopicChange, initialAsk, o
     <div className="chat-list" aria-live="polite">
       {!messages.length && <p>무엇이든 물어보세요. {topic} 주제로 대화를 시작해요.</p>}
       {messages.map(m => <div key={m.id} className={`msg ${m.role === 'user' ? 'msg-user' : 'msg-ai'}`}>
-        <div className={`bubble ${m.role === 'user' ? 'bubble-user' : 'bubble-ai'}`}>{m.content || '답변을 생각하는 중…'}</div>
+        <div className={`bubble ${m.role === 'user' ? 'bubble-user' : 'bubble-ai'}`}>{m.content ? (m.role === 'user' ? m.content : <AnswerMarkdown>{m.content}</AnswerMarkdown>) : '답변을 생각하는 중…'}</div>
       </div>)}
     </div>
     {state.notice && <p role="alert">{state.notice.message ?? state.notice.text ?? String(state.notice)}</p>}
