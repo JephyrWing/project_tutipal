@@ -23,6 +23,7 @@ import org.springframework.security.web.csrf.CsrfFilter;
 import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import com.my.tutipal_back.common.auth.service.AppLoginSuccessHandler;
+import com.my.tutipal_back.common.auth.service.SocialLoginFailureHandler;
 import com.my.tutipal_back.users.service.SocialOAuth2UserService;
 
 /**
@@ -65,7 +66,8 @@ public class SecurityConfig {
             .exceptionHandling(ex -> ex.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
             .logout(logout -> logout.logoutSuccessHandler(new HttpStatusReturningLogoutSuccessHandler(HttpStatus.NO_CONTENT)));
         if (registrations.getIfAvailable() != null) {
-            http.oauth2Login(oauth -> oauth.userInfoEndpoint(info -> info.userService(users)).successHandler(success));
+            http.oauth2Login(oauth -> oauth.userInfoEndpoint(info -> info.userService(users)).successHandler(success)
+                    .failureHandler(new SocialLoginFailureHandler()));
         }
         return http.build();
     }
