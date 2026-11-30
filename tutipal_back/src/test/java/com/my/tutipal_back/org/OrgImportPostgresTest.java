@@ -111,7 +111,7 @@ class OrgImportPostgresTest {
 
     private ImportBatch upload(long actor, long orgId, ImportKind kind, String csv) {
         return tx.execute(s -> service.upload(actor, orgId, kind, new MockMultipartFile("file", "f.csv", "text/csv",
-                ("﻿" + csv).getBytes(StandardCharsets.UTF_8))));
+                ("\uFEFF" + csv).getBytes(StandardCharsets.UTF_8))));
     }
 
     private CommitResult commit(long batchId) {

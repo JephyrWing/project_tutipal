@@ -92,7 +92,7 @@ class OrgImportPlannerTest {
 
     @Test
     void headerMayBeReorderedPaddedAndCaseInsensitiveAndCellsAreTrimmed() {
-        List<SourceRow> rows = read(ImportKind.MEMBERS, "﻿ Role ,EXTERNAL_ID,display_name\n student , S-5 , 새 학생 \n");
+        List<SourceRow> rows = read(ImportKind.MEMBERS, "\uFEFF Role ,EXTERNAL_ID,display_name\n student , S-5 , 새 학생 \n");
         assertThat(rows).singleElement().satisfies(r -> {
             assertThat(r.rowNumber()).isEqualTo(2);
             assertThat(r.cells()).containsExactly("S-5", "새 학생", "student");
@@ -122,6 +122,12 @@ class OrgImportPlannerTest {
                 (header + "S-1,a,STUDENT\n\n,,\nS-2,b,STUDENT\n").getBytes(StandardCharsets.UTF_8), 2)).hasSize(2);
         assertThat(readError(ImportKind.MEMBERS, header + "S-1,a,STUDENT\nS-2,b,STUDENT\nS-3,c,STUDENT\n", 2)
                 .getMessage()).contains("2줄까지");
+        // a row hidden behind thousands of blank lines is still seen (and counted)
+        assertThat(readError(ImportKind.MEMBERS, header + "S-1,a,STUDENT\n" + "\n".repeat(10_000)
+                + "S-2,b,STUDENT\nS-3,c,STUDENT\n", 2).getMessage()).contains("2줄까지");
+        assertThat(OrgImportPlanner.read(ImportKind.MEMBERS, (header + "S-1,a,STUDENT\n" + "\n".repeat(10_000)
+                + "S-2,b,STUDENT\n").getBytes(StandardCharsets.UTF_8), 2)).extracting(SourceRow::rowNumber)
+                .containsExactly(2, 10_003);
     }
 
     @Test

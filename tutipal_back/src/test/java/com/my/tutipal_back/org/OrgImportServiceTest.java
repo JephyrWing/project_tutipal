@@ -104,8 +104,9 @@ class OrgImportServiceTest {
         when(importStore.rows(BATCH)).thenReturn(List.of(rows));
     }
 
-    private static StoredRow stored(int line, String cells) {
-        return new StoredRow(line, null, null, ImportAction.CREATE, null, cells);
+    /** a stored preview row: what the admin saw (action + message) and the cells to re-classify at commit. */
+    private static StoredRow stored(int line, String cells, ImportAction action, String message) {
+        return new StoredRow(line, null, null, action, message, cells);
     }
 
     // ---- upload ----
@@ -181,12 +182,25 @@ class OrgImportServiceTest {
 
     @Test
     void rosterChangedAfterPreviewIs409AndWritesNothing() {
-        storedBatch(ImportKind.MEMBERS, false, NOW.plusSeconds(60), 0, stored(2, "S-1,학생,STUDENT"));
+        storedBatch(ImportKind.MEMBERS, false, NOW.plusSeconds(60), 0,
+                stored(2, "S-1,학생,STUDENT", ImportAction.CREATE, "학생 초대 (연결 코드 발급)"));
         // meanwhile someone added S-1 as a teacher
         when(store.members(ORG, null, null)).thenReturn(List.of(new MemberRow(5, ORG, null, OrgRole.ORG_TEACHER,
                 "S-1", "선생님", OrgMemberStatus.INVITED, null, null, NOW)));
         assertConflict("미리보기 뒤에");
         verifyNoInteractions(roster);
+    }
+
+    @Test
+    void aRowThatWasUnchangedInThePreviewButChangedSinceIs409() {
+        // the admin saw SKIP_UNCHANGED; meanwhile someone renamed S-2, so committing would silently revert that edit
+        storedBatch(ImportKind.MEMBERS, false, NOW.plusSeconds(60), 0,
+                stored(2, "S-2,옛 이름,STUDENT", ImportAction.SKIP_UNCHANGED, null));
+        when(store.members(ORG, null, null)).thenReturn(List.of(new MemberRow(301, ORG, null, OrgRole.ORG_STUDENT,
+                "S-2", "다른 관리자가 고친 이름", OrgMemberStatus.INVITED, null, null, NOW)));
+        assertConflict("미리보기와 달라짐");
+        verify(importStore, never()).updateMemberName(anyLong(), any(), any());
+        verify(importStore, never()).markCommitted(anyLong(), any(), any(), anyLong(), any(), any());
     }
 
     private void assertConflict(String message) {
@@ -202,9 +216,10 @@ class OrgImportServiceTest {
     @Test
     void commitInvitesUpdatesAndReturnsCodesOnce() {
         storedBatch(ImportKind.MEMBERS, false, NOW.plusSeconds(60), 0,
-                stored(2, OrgCsv.formatRow(List.of("S-1", "=HYPERLINK(\"x\")", "STUDENT"), false)),
-                stored(3, "S-2,새 이름,STUDENT"),
-                stored(4, "T-1,선생님,TEACHER"));
+                stored(2, OrgCsv.formatRow(List.of("S-1", "=HYPERLINK(\"x\")", "STUDENT"), false),
+                        ImportAction.CREATE, "학생 초대 (연결 코드 발급)"),
+                stored(3, "S-2,새 이름,STUDENT", ImportAction.UPDATE, "이름: 옛 이름 → 새 이름"),
+                stored(4, "T-1,선생님,TEACHER", ImportAction.SKIP_UNCHANGED, null));
         MemberRow s2 = new MemberRow(301, ORG, null, OrgRole.ORG_STUDENT, "S-2", "옛 이름", OrgMemberStatus.INVITED,
                 null, null, NOW);
         MemberRow t1 = new MemberRow(200, ORG, 20L, OrgRole.ORG_TEACHER, "T-1", "선생님", OrgMemberStatus.ACTIVE,
@@ -236,7 +251,8 @@ class OrgImportServiceTest {
 
     @Test
     void noNewMembersMeansNoCsv() {
-        storedBatch(ImportKind.MEMBERS, false, NOW.plusSeconds(60), 0, stored(2, "S-2,옛 이름,STUDENT"));
+        storedBatch(ImportKind.MEMBERS, false, NOW.plusSeconds(60), 0,
+                stored(2, "S-2,옛 이름,STUDENT", ImportAction.SKIP_UNCHANGED, null));
         when(store.members(ORG, null, null)).thenReturn(List.of(new MemberRow(301, ORG, null, OrgRole.ORG_STUDENT,
                 "S-2", "옛 이름", OrgMemberStatus.INVITED, null, null, NOW)));
         CommitResult result = service.commit(ADMIN, ORG, BATCH);
@@ -247,7 +263,8 @@ class OrgImportServiceTest {
 
     @Test
     void failureInsideTheRosterServicePropagatesSoTheWholeCommitRollsBack() {
-        storedBatch(ImportKind.MEMBERS, false, NOW.plusSeconds(60), 0, stored(2, "S-1,학생,STUDENT"));
+        storedBatch(ImportKind.MEMBERS, false, NOW.plusSeconds(60), 0,
+                stored(2, "S-1,학생,STUDENT", ImportAction.CREATE, "학생 초대 (연결 코드 발급)"));
         doThrow(new ApiException(HttpStatus.CONFLICT, "같은 번호의 사람이 이미 명단에 있어요")).when(roster)
                 .inviteMember(anyLong(), anyLong(), any());
         assertConflict("같은 번호");
@@ -259,9 +276,10 @@ class OrgImportServiceTest {
     @Test
     void commitCreatesCoursesAddsStudentsAndGeneratesOnlyForAnActiveTeacher() {
         storedBatch(ImportKind.COURSES, false, NOW.plusSeconds(60), 0,
-                stored(2, "C-1,수학 A,수학,T-1,S-1,1,19:00,50,2026-12-01,2026-12-31"),
-                stored(3, "C-2,영어 B,영어,T-2,,2,18:00,,2026-12-01,2026-12-31"),
-                stored(4, "C-3,과학,과학,,,,,,,"));
+                stored(2, "C-1,수학 A,수학,T-1,S-1,1,19:00,50,2026-12-01,2026-12-31", ImportAction.CREATE,
+                        "새 강좌, 학생 1명"),
+                stored(3, "C-2,영어 B,영어,T-2,,2,18:00,,2026-12-01,2026-12-31", ImportAction.CREATE, "새 강좌"),
+                stored(4, "C-3,과학,과학,,,,,,,", ImportAction.CREATE, "새 강좌"));
         MemberRow t1 = new MemberRow(200, ORG, 20L, OrgRole.ORG_TEACHER, "T-1", "선생님", OrgMemberStatus.ACTIVE,
                 null, null, NOW);
         MemberRow t2 = new MemberRow(201, ORG, null, OrgRole.ORG_TEACHER, "T-2", "새 선생님",
@@ -301,7 +319,8 @@ class OrgImportServiceTest {
     @Test
     void unchangedCourseIsNotRewrittenButMissingOccurrencesAreStillGenerated() {
         storedBatch(ImportKind.COURSES, false, NOW.plusSeconds(60), 0,
-                stored(2, "C-1,수학 A,수학,T-1,,1,19:00,50,2026-12-01,2026-12-31"));
+                stored(2, "C-1,수학 A,수학,T-1,,1,19:00,50,2026-12-01,2026-12-31", ImportAction.SKIP_UNCHANGED,
+                        null));
         MemberRow t1 = new MemberRow(200, ORG, 20L, OrgRole.ORG_TEACHER, "T-1", "선생님", OrgMemberStatus.ACTIVE,
                 null, null, NOW);
         when(store.members(ORG, null, null)).thenReturn(List.of(t1));

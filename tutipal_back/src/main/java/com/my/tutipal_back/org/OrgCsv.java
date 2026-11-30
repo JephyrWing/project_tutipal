@@ -26,10 +26,18 @@ final class OrgCsv {
         }
     }
 
-    static final class CsvException extends Exception {
+    static class CsvException extends Exception {
 
         CsvException(String message) {
             super(message);
+        }
+    }
+
+    /** 빈 줄이 아닌 레코드가 상한을 넘음 (파일 뒤쪽을 조용히 버리지 않으려고 실패로 알린다). */
+    static final class TooManyRecords extends CsvException {
+
+        TooManyRecords() {
+            super("too many records");
         }
     }
 
@@ -47,7 +55,7 @@ final class OrgCsv {
         } catch (CharacterCodingException e) {
             throw new CsvException("UTF-8 로 저장한 CSV 파일만 올릴 수 있어요 (엑셀: CSV UTF-8 형식으로 저장)");
         }
-        if (text.startsWith("﻿")) {
+        if (text.startsWith("\uFEFF")) {
             text = text.substring(1);
         }
         if (text.indexOf('\u0000') >= 0) {
@@ -56,7 +64,10 @@ final class OrgCsv {
         return text;
     }
 
-    /** 전체 글을 레코드로. 마지막 줄 끝의 줄바꿈은 있어도 없어도 된다. maxRecords 를 넘으면 그 자리에서 멈춘다(+1 개까지 반환). */
+    /**
+     * 전체 글을 레코드로. 마지막 줄 끝의 줄바꿈은 있어도 없어도 된다. 모든 칸이 비어 있는 레코드(빈 줄 · ",,,")는 담지 않는다
+     * (줄 번호는 계속 센다). 담을 레코드가 maxRecords 를 넘으면 {@link TooManyRecords}.
+     */
     static List<CsvRecord> parse(String text, int maxRecords) throws CsvException {
         List<CsvRecord> records = new ArrayList<>();
         List<String> cells = new ArrayList<>();
@@ -115,15 +126,12 @@ final class OrgCsv {
             if (c == '\r' || c == '\n') {
                 cells.add(cell.toString());
                 cell.setLength(0);
-                records.add(new CsvRecord(recordLine, List.copyOf(cells)));
+                add(records, new CsvRecord(recordLine, List.copyOf(cells)), maxRecords);
                 cells.clear();
                 any = false;
                 i += (c == '\r' && i + 1 < n && text.charAt(i + 1) == '\n') ? 2 : 1;
                 line++;
                 recordLine = line;
-                if (records.size() > maxRecords) {
-                    return records;
-                }
                 continue;
             }
             if (c == '"') {
@@ -135,9 +143,19 @@ final class OrgCsv {
         }
         if (any || !cell.isEmpty()) {
             cells.add(cell.toString());
-            records.add(new CsvRecord(recordLine, List.copyOf(cells)));
+            add(records, new CsvRecord(recordLine, List.copyOf(cells)), maxRecords);
         }
         return records;
+    }
+
+    private static void add(List<CsvRecord> records, CsvRecord record, int maxRecords) throws TooManyRecords {
+        if (record.blank()) {
+            return;
+        }
+        if (records.size() >= maxRecords) {
+            throw new TooManyRecords();
+        }
+        records.add(record);
     }
 
     /** 한 줄(줄바꿈 없이). neutralize = true 면 수식 주입을 막는다 (사람에게 내려 주는 파일). */

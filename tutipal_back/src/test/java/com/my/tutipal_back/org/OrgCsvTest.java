@@ -28,13 +28,14 @@ class OrgCsvTest {
     }
 
     @Test
-    void trailingNewlineIsOptionalAndBlankLinesAreRecords() throws Exception {
+    void trailingNewlineIsOptionalAndBlankRecordsAreSkippedButCounted() throws Exception {
         assertThat(OrgCsv.parse("a,b\n", 10)).hasSize(1);
         assertThat(OrgCsv.parse("a,b", 10)).hasSize(1);
         List<CsvRecord> withBlank = OrgCsv.parse("a\n\n,\nb", 10);
-        assertThat(withBlank).extracting(CsvRecord::blank).containsExactly(false, true, true, false);
+        assertThat(withBlank).extracting(CsvRecord::cells).containsExactly(List.of("a"), List.of("b"));
+        assertThat(withBlank).extracting(CsvRecord::line).containsExactly(1, 4);
         assertThat(OrgCsv.parse("", 10)).isEmpty();
-        assertThat(OrgCsv.parse("\"\"", 10)).extracting(CsvRecord::cells).containsExactly(List.of(""));
+        assertThat(OrgCsv.parse("\"\"", 10)).isEmpty();
     }
 
     @Test
@@ -48,14 +49,17 @@ class OrgCsvTest {
     }
 
     @Test
-    void stopsEarlyPastTheRecordLimit() throws Exception {
-        assertThat(OrgCsv.parse("1\n2\n3\n4\n5\n", 2)).hasSize(3);
+    void failsPastTheRecordLimitInsteadOfDroppingTheRest() throws Exception {
+        assertThatThrownBy(() -> OrgCsv.parse("1\n2\n3\n", 2)).isInstanceOf(OrgCsv.TooManyRecords.class);
+        // many blank lines do not count and do not hide later rows
+        assertThat(OrgCsv.parse("1\n" + "\n".repeat(5000) + ",,\n2\n", 2)).extracting(CsvRecord::line)
+                .containsExactly(1, 5003);
     }
 
     @Test
     void decodesStrictUtf8WithOrWithoutBom() throws Exception {
         byte[] plain = "번호,이름".getBytes(StandardCharsets.UTF_8);
-        byte[] bom = ("﻿" + "번호,이름").getBytes(StandardCharsets.UTF_8);
+        byte[] bom = ("\uFEFF" + "번호,이름").getBytes(StandardCharsets.UTF_8);
         assertThat(OrgCsv.decodeUtf8(plain)).isEqualTo("번호,이름");
         assertThat(OrgCsv.decodeUtf8(bom)).isEqualTo("번호,이름");
         // CP949 / EUC-KR bytes for "학생" are not valid UTF-8

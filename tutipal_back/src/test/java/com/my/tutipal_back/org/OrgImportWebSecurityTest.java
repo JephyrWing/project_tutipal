@@ -181,13 +181,13 @@ class OrgImportWebSecurityTest {
 
     @Test
     void templateIsACsvAttachment() throws Exception {
-        when(service.template(7L, 1L, ImportKind.COURSES)).thenReturn("﻿external_id,title\r\n");
+        when(service.template(7L, 1L, ImportKind.COURSES)).thenReturn("\uFEFFexternal_id,title\r\n");
         mvc.perform(get("/api/orgs/1/admin/imports/template").param("kind", "COURSES")
                         .session(login(7L, Role.USER)))
                 .andExpect(status().isOk())
                 .andExpect(header().string("Content-Type", "text/csv;charset=UTF-8"))
                 .andExpect(header().string("Content-Disposition",
                         "attachment; filename=\"tutipal-courses-template.csv\""))
-                .andExpect(content().bytes("﻿external_id,title\r\n".getBytes(StandardCharsets.UTF_8)));
+                .andExpect(content().bytes("\uFEFFexternal_id,title\r\n".getBytes(StandardCharsets.UTF_8)));
     }
 }

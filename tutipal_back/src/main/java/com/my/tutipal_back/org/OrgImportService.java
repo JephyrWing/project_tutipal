@@ -5,6 +5,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
@@ -148,13 +149,20 @@ public class OrgImportService {
             throw new ApiException(HttpStatus.CONFLICT,
                     "오류가 있는 줄 " + batch.counts().error() + "개를 고친 뒤 파일을 다시 올려 주세요");
         }
-        List<SourceRow> sources = importStore.rows(batchId).stream()
+        List<StoredRow> previewRows = importStore.rows(batchId);
+        List<SourceRow> sources = previewRows.stream()
                 .map(r -> new SourceRow(r.rowNumber(), OrgCsv.parseRow(r.cells()), null)).toList();
         List<Planned> planned = planner.plan(orgId, batch.kind(), sources);
-        planned.stream().filter(p -> p.action() == ImportAction.ERROR).findFirst().ifPresent(p -> {
-            throw new ApiException(HttpStatus.CONFLICT, OrgImportPlanner.clip("미리보기 뒤에 명단이나 강좌가 바뀌었어요. "
-                    + "파일을 다시 올려 주세요 (" + p.rowNumber() + "행: " + p.message() + ")", 300));
-        });
+        // 관리자가 본 미리보기와 다른 변경은 하지 않는다: 다시 분류한 결과(종류 · 바뀌는 내용)가 하나라도 다르면 409
+        for (int i = 0; i < planned.size(); i++) {
+            Planned p = planned.get(i);
+            StoredRow seen = previewRows.get(i);
+            if (p.action() != seen.action() || !Objects.equals(p.message(), seen.message())) {
+                String reason = p.action() == ImportAction.ERROR ? p.message() : "미리보기와 달라짐";
+                throw new ApiException(HttpStatus.CONFLICT, OrgImportPlanner.clip("미리보기 뒤에 명단이나 강좌가 "
+                        + "바뀌었어요. 파일을 다시 올려 주세요 (" + p.rowNumber() + "행: " + reason + ")", 300));
+            }
+        }
 
         List<IssuedCode> codes = new ArrayList<>();
         List<CourseResult> courses = new ArrayList<>();
@@ -182,7 +190,7 @@ public class OrgImportService {
     /** 빈 양식: UTF-8 BOM + 머리글 한 줄. */
     public String template(long actorId, long orgId, ImportKind kind) {
         access.requireOrgRole(actorId, orgId, OrgRole.ORG_ADMIN);
-        return "﻿" + OrgCsv.formatRow(OrgImportPlanner.columns(kind), false) + "\r\n";
+        return "\uFEFF" + OrgCsv.formatRow(OrgImportPlanner.columns(kind), false) + "\r\n";
     }
 
     // ---- 반영 ----
@@ -290,7 +298,7 @@ public class OrgImportService {
 
     /** 연결 코드 CSV (UTF-8 BOM, CRLF). 이름 · 번호는 사람이 적은 값이라 수식 주입을 막는다. */
     static String claimCsv(List<IssuedCode> codes) {
-        StringBuilder sb = new StringBuilder("﻿").append(OrgCsv.formatRow(CLAIM_CSV_COLUMNS, true))
+        StringBuilder sb = new StringBuilder("\uFEFF").append(OrgCsv.formatRow(CLAIM_CSV_COLUMNS, true))
                 .append("\r\n");
         for (IssuedCode code : codes) {
             sb.append(OrgCsv.formatRow(List.of(nullToEmpty(code.externalId()), code.displayName(),

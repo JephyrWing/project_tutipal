@@ -92,7 +92,9 @@ final class OrgImportPlanner {
     static List<SourceRow> read(ImportKind kind, byte[] bytes, int maxRows) {
         List<CsvRecord> records;
         try {
-            records = OrgCsv.parse(OrgCsv.decodeUtf8(bytes), (maxRows + 1) * 2 + 10);
+            records = OrgCsv.parse(OrgCsv.decodeUtf8(bytes), maxRows + 1);
+        } catch (OrgCsv.TooManyRecords e) {
+            throw tooManyRows(maxRows);
         } catch (CsvException e) {
             throw new ApiException(HttpStatus.BAD_REQUEST, e.getMessage());
         }
@@ -113,7 +115,7 @@ final class OrgImportPlanner {
                 continue;
             }
             if (rows.size() >= maxRows) {
-                throw new ApiException(HttpStatus.BAD_REQUEST, "한 번에 올릴 수 있는 줄은 " + maxRows + "줄까지예요");
+                throw tooManyRows(maxRows);
             }
             rows.add(toSource(record, header.cells().size(), positions));
         }
@@ -121,6 +123,10 @@ final class OrgImportPlanner {
             throw new ApiException(HttpStatus.BAD_REQUEST, "머리글 아래에 가져올 줄이 없어요");
         }
         return rows;
+    }
+
+    private static ApiException tooManyRows(int maxRows) {
+        return new ApiException(HttpStatus.BAD_REQUEST, "한 번에 올릴 수 있는 줄은 " + maxRows + "줄까지예요");
     }
 
     private static int[] headerPositions(List<String> header, List<String> expected) {
