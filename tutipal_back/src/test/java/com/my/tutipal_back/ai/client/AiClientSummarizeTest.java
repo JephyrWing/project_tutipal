@@ -100,6 +100,17 @@ class AiClientSummarizeTest {
     }
 
     @Test
+    void requestedModeSendsAnExplicitFlagAndUnabridgedMessagesWithNoPreviousSummary() throws IOException {
+        AiClient ai = serving(200, "{\"summary\":\"사용자 요청 요약\"}");
+        assertThat(ai.summarizeRequested(AgentDtos.Scope.personal(), MESSAGES)).isEqualTo("사용자 요청 요약");
+        JsonNode body = JSON.readTree(sentBody.get());
+        assertThat(body.get("requested").asBoolean()).isTrue();
+        assertThat(body.get("previousSummary")).isNull();
+        assertThat(body.get("messages").get(0).get("content").asString()).isEqualTo(MESSAGES.getFirst().content());
+        assertThat(sentKey.get()).isEqualTo("test-key");
+    }
+
+    @Test
     void emptySummaryErrorIsUnavailable() throws IOException {
         AiClient ai = serving(502, "{\"detail\":\"empty_summary\"}");
 

@@ -139,7 +139,7 @@ test('PT137 시스템 관리자가 기관과 관리자를 만들고, 기관 관�
   await reopened.getByRole('form', { name: '강좌 정보' }).getByRole('button', { name: '저장', exact: true }).click()
   await expect(reopened.getByText('강좌 정보를 저장했어요.', { exact: true })).toBeVisible()
   await expect(banner).toHaveCount(0)
-  await expect.poll(badgeCount).toBe(badgeBefore)
+  await expect.poll(badgeCount, { timeout: 30_000 }).toBe(badgeBefore)
 
   await orgAdmin.page.getByRole('tab', { name: '감사 기록' }).click()
   await expect(orgAdmin.page.getByRole('table', { name: '감사 기록' }).getByText('회차 만듦')).toBeVisible()

@@ -9,11 +9,13 @@ import java.util.concurrent.Semaphore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
 import com.my.tutipal_back.ai.client.AiClient;
 import com.my.tutipal_back.ai.client.AiSlots;
 import com.my.tutipal_back.ai.dto.AgentDtos;
+import com.my.tutipal_back.common.exception.ApiException;
 import com.my.tutipal_back.learning.conversation.ConversationProperties;
 import com.my.tutipal_back.learning.conversation.repository.ConversationStore;
 
@@ -75,6 +77,28 @@ public class ConversationSummarizer {
                     e.getClass().getSimpleName());
         } finally {
             running.remove(conversationId);
+        }
+    }
+
+    /** PT-130 uses the same provider/summary seat, with an unabridged input and no automatic-summary write. */
+    public boolean tryStartRequested(long conversationId) { return running.add(conversationId); }
+    public void finishRequested(long conversationId) { running.remove(conversationId); }
+
+    /** Reuses inference only; the caller holds the conversation guard until its response finishes. */
+    public String summarizeRequested(AgentDtos.Scope scope, List<AgentDtos.ContextMessage> messages,
+                                     Runnable beforeCall, Runnable afterCall) {
+        if (!seats.tryAcquire()) {
+            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "요약 요청이 많아요. 잠시 후 다시 시도해 주세요");
+        }
+        try {
+            return slots.run(properties.summary().slotWait(), () -> {
+                beforeCall.run();
+                String text = ai.summarizeRequested(scope, messages);
+                afterCall.run();
+                return ConversationService.cut(text.strip(), 1000);
+            });
+        } finally {
+            seats.release();
         }
     }
 
