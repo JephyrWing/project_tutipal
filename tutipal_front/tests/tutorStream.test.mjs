@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { streamChat } from '../src/api/tutor.js'
+import { streamChat, tutorCapabilities } from '../src/api/tutor.js'
 import { advanceAuthGeneration } from '../src/api/client.js'
 
 const sse = (...events) => events.map(([name, data]) => `event:${name}\ndata:${JSON.stringify(data)}\n\n`).join('')
@@ -24,6 +24,38 @@ function stubFetch(body) {
 
 const AGENT = { route: 'code_debug', suggestHelp: true, variant: null, answerHidden: true, retryable: false,
   helpDraft: '[AI 조교 요약] 질문 종류: 코드 오류' }
+
+test('explicit variant sends only its IDs and prompt with CSRF', async () => {
+  advanceAuthGeneration()
+  const calls = stubFetch(sse(['done', {}]))
+  const messages = [{ role: 'user', content: '연습 문제' }]
+  await streamChat('복습', messages, () => {}, undefined, 7, undefined, undefined, { variantQuizId: 18 })
+  const post = calls.find((c) => c.url === '/api/tutor/chat')
+  assert.equal(post.init.headers['X-XSRF-TOKEN'], 't')
+  assert.deepEqual(JSON.parse(post.init.body), { topic: '복습', messages, sessionId: 7, variantQuizId: 18 })
+})
+
+test('HTTP failure retains the specific variant-disabled code', async () => {
+  for (const code of ['VARIANT_DISABLED', undefined, 503]) {
+    advanceAuthGeneration()
+    globalThis.fetch = async (url) => url === '/api/auth/csrf'
+      ? Response.json({ headerName: 'X-XSRF-TOKEN', token: 't' })
+      : Response.json({ message: '사용할 수 없어요', code }, { status: 503 })
+    await assert.rejects(streamChat('복습', [], () => {}, undefined, 7, undefined, undefined, { variantQuizId: 18 }),
+      (error) => error.status === 503 && error.code === (typeof code === 'string' ? code : undefined))
+  }
+})
+
+test('capabilities are uncached and require boolean flags', async () => {
+  globalThis.fetch = async (url, options) => {
+    assert.equal(url, '/api/tutor/capabilities')
+    assert.equal(options.cache, 'no-store')
+    return Response.json({ agent: true, variant: false })
+  }
+  assert.deepEqual(await tutorCapabilities(), { agent: true, variant: false })
+  globalThis.fetch = async () => Response.json({ variant: 'yes' })
+  await assert.rejects(tutorCapabilities(), /확인하지 못했어요/)
+})
 
 test('agent event is passed to onAgent once and unknown events are still ignored', async () => {
   const calls = stubFetch(sse(['delta', { t: '힌트' }], ['foo', { x: 1 }], ['agent', AGENT], ['done', {}]))
