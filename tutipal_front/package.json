@@ -17,6 +17,7 @@
     "dev": "node scripts/dev.mjs",
     "build": "vite build",
     "start": "electron .",
+    "pretest:e2e": "node --test tests/helpers/loginReadyMainWindow.test.mjs",
     "test:e2e": "playwright test",
     "test:e2e:list": "playwright test --list",
     "test:desktop-lifecycle": "playwright test --config=playwright.desktop.config.js",
