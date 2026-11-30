@@ -75,7 +75,7 @@ export default function HomePage() {
       <Link to="/stats" className="card review-strip">
         <span className="review-icon"><Icon name="chart" size={30} /></span>
         <strong>내 제출 기록</strong>
-        <span className="muted">진행 중인 참여 수업의 내 답안과 판정을 모아 봐요</span>
+        <span className="muted">참여 중인 수업과 종료한 수업의 내 답안·판정을 모아 봐요</span>
       </Link>
 
       {mineFailed ? (

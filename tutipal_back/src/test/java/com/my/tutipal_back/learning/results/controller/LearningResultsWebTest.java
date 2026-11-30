@@ -28,6 +28,7 @@ import com.my.tutipal_back.common.config.SecurityConfig;
 import com.my.tutipal_back.common.exception.GlobalExceptionHandler;
 import com.my.tutipal_back.learning.results.dto.LearningResultsPage.Item;
 import com.my.tutipal_back.learning.results.repository.LearningResultsStore;
+import com.my.tutipal_back.learning.results.repository.LearningResultsStore.HistoryRow;
 import com.my.tutipal_back.learning.results.service.LearningResultsService;
 import com.my.tutipal_back.learning.quiz.service.QuizVariantAccess;
 import com.my.tutipal_back.learning.quiz.service.QuizVariantAccess.Eligibility;
@@ -74,18 +75,23 @@ class LearningResultsWebTest {
     }
     @Test void principalCannotBeSpoofedAndOnlyAllowListedFieldsAreReturned() throws Exception {
         when(store.count(7L,null,"ALL")).thenReturn(21L);
-        when(store.list(7L,null,"ALL",20,0L)).thenReturn(List.of(new Item(1,2,3,"수업","수학","CHOICE",
-            "질문",List.of("가","나"),0,null,Instant.parse("2026-11-25T00:00:00Z"),"CORRECT")));
+        when(store.list(7L,null,"ALL",20,0L)).thenReturn(List.of(new HistoryRow(new Item(1,2,3,"수업","수학","CHOICE",
+            "질문",List.of("가","나"),0,null,Instant.parse("2026-11-25T00:00:00Z"),"CORRECT"), true)));
         mvc.perform(get("/api/learning-results?userId=99").session(login()))
             .andExpect(status().isOk()).andExpect(jsonPath("$.totalCount").value(21))
             .andExpect(jsonPath("$.totalPages").value(2)).andExpect(jsonPath("$.items[0].choiceIndex").value(0))
             .andExpect(jsonPath("$.items[0].verdict").value("CORRECT"))
+            .andExpect(jsonPath("$.items[0].practiceEligibility.eligible").value(false))
+            .andExpect(jsonPath("$.items[0].practiceEligibility.reason").value("SESSION_ENDED"))
+            .andExpect(jsonPath("$.items[0].sessionEnded").doesNotExist())
             .andExpect(jsonPath("$.items[0].answerIndex").doesNotExist())
             .andExpect(jsonPath("$.items[0].modelAnswer").doesNotExist())
+            .andExpect(jsonPath("$.items[0].explanation").doesNotExist())
             .andExpect(jsonPath("$.items[0].feedback").doesNotExist())
             .andExpect(jsonPath("$.items[0].userId").doesNotExist());
         verify(store).count(7L,null,"ALL"); verify(store).list(7L,null,"ALL",20,0L); verify(store).sessions(7L);
         verifyNoMoreInteractions(store);
+        verifyNoInteractions(variants);
     }
     @Test void invalidFiltersAndPaginationAreRejected() throws Exception {
         for(String query:List.of("page=-1","size=0","size=101","page=abc","page=2147483648",
@@ -107,8 +113,8 @@ class LearningResultsWebTest {
     @EnumSource(Reason.class)
     void eligibilityComesFromSharedCheckForTheAuthenticatedOwner(Reason reason) throws Exception {
         when(store.count(7L,null,"ALL")).thenReturn(1L);
-        when(store.list(7L,null,"ALL",20,0L)).thenReturn(List.of(new Item(101,202,303,"수업","수학","TEXT",
-                "문제",List.of(),null,"내 답안",Instant.parse("2026-11-25T00:00:00Z"),"INCORRECT")));
+        when(store.list(7L,null,"ALL",20,0L)).thenReturn(List.of(new HistoryRow(new Item(101,202,303,"수업","수학","TEXT",
+                "문제",List.of(),null,"내 답안",Instant.parse("2026-11-25T00:00:00Z"),"INCORRECT"), false)));
         when(variants.check(7L,303L,202L)).thenReturn(new Eligibility(reason == null, reason));
         var result=mvc.perform(get("/api/learning-results?userId=99").session(login()))
                 .andExpect(status().isOk())

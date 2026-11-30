@@ -1,5 +1,23 @@
 # PT-101 U1 — 진행 중인 참여 수업의 내 제출 기록
 
+## 현행 확장 — PT-154 정상 종료 수업
+
+[PT-128 결정](https://gad03302.atlassian.net/browse/PT-128?focusedCommentId=10962)에 따라 학생 참가 행이 남은
+정상 종료 수업의 본인 제출 기록을 읽기 전용으로 제공합니다. 아래 U1 설명은 최초 구현 이력입니다.
+취소 회차(`CANCELLED`)는 제외하며, 종료 시각이 있는 구형 행도 정상 종료로 처리합니다.
+목록·건수·수업 옵션에 같은 접근 조건을 사용합니다.
+
+응답 필드 구조는 유지합니다. 종료 항목의 기존 `practiceEligibility`에는
+`{ eligible: false, reason: "SESSION_ENDED" }`가 들어가고, 화면에는 읽기 전용 안내를 표시합니다.
+진행 중 항목과 실제 변형 연습 실행은 기존 조건으로 확인합니다. 조회 범위는 수업 활동 권한을 바꾸지 않습니다.
+정답·모범답안·해설·피드백은 노출하지 않으며, 참가 행이 삭제되는 자진·강제퇴장 이력은 후속입니다.
+
+Spring 조회 검사와 실제 PostgreSQL·Electron 조회·연습 회귀에
+정상 종료 전후 조회, 같은 수업의 타인 답안 격리, 취소 회차 제외, 종료 수업의 직접 연습 요청 410을 포함합니다.
+실행 결과는 [PT-154](https://gad03302.atlassian.net/browse/PT-154)에 연결합니다.
+
+## 최초 구현 이력 — U1
+
 요구 FR-MY-03 / FR-QZ-06, TUTIPAL-baseline-v2, jira_drive-v3.
 착수: https://gad03302.atlassian.net/browse/PT-101?focusedCommentId=10452
 사용자 2026-11-25 지시의 최소 구현이며 전체 과거 기록 정책 승인이 아니다.

@@ -12,6 +12,8 @@ import com.my.tutipal_back.learning.quiz.service.QuizVariantAccess;
 
 @Service
 public class LearningResultsService {
+    private static final LearningResultsPage.PracticeEligibility ENDED_SESSION =
+            new LearningResultsPage.PracticeEligibility(false, "SESSION_ENDED");
     private final LearningResultsStore store;
     private final QuizVariantAccess variants;
     public LearningResultsService(LearningResultsStore store, QuizVariantAccess variants) {
@@ -26,9 +28,12 @@ public class LearningResultsService {
             throw new ApiException(HttpStatus.BAD_REQUEST,"조회 조건을 확인해 주세요");
         }
         long count = store.count(userId,sessionId,verdict);
-        // Enrich only the authorized page, never the full history. Share execution's current eligibility rule.
-        // Permission/existence failures must propagate rather than becoming an eligibility reason.
-        var items = store.list(userId,sessionId,verdict,size,(long)page*size).stream().map(item -> {
+        // Viewing a closed class's submitted answers does not grant access to active class actions.
+        var items = store.list(userId,sessionId,verdict,size,(long)page*size).stream().map(row -> {
+            var item = row.item();
+            if (row.sessionEnded()) {
+                return item.withPracticeEligibility(ENDED_SESSION);
+            }
             var eligibility = variants.check(userId, item.sessionId(), item.quizId());
             return item.withPracticeEligibility(new LearningResultsPage.PracticeEligibility(eligibility.eligible(),
                     eligibility.reason() == null ? null : eligibility.reason().name()));
