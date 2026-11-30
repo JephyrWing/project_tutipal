@@ -77,6 +77,14 @@ def _encode(fields: dict[str, str], key: str) -> str:
 
 def _data_messages(request: SummarizeRequest) -> list[Message]:
     """JSON lines packed into user messages of at most 8000 characters, within INPUT_TOKEN_BUDGET."""
+    if request.requested:
+        # Never use the automatic-summary token fitter for an explicit request. JSON can expand
+        # escaping-heavy text: split the encoded data into chunks, without dropping a character.
+        transcript = json.dumps([
+            {"transcript": SPEAKERS[m.role], "text": m.content} for m in request.messages
+        ], ensure_ascii=False)
+        return [Message(role="user", content=transcript[i:i + MESSAGE_MAX_CHARS])
+                for i in range(0, len(transcript), MESSAGE_MAX_CHARS)]
     lines: list[str] = []
     budget = INPUT_TOKEN_BUDGET
     if request.previousSummary:
@@ -100,7 +108,8 @@ def _data_messages(request: SummarizeRequest) -> list[Message]:
 
 
 async def summarize(request: SummarizeRequest) -> str:
-    chat = ChatRequest(system=SYSTEM, messages=_data_messages(request))
+    system = SYSTEM + (" 사용자에게 보여 줄 요약을 한국어 최대 1000자로 쓴다." if request.requested else "")
+    chat = ChatRequest(system=system, messages=_data_messages(request))
     parts: list[str] = []
     try:
         async for line in stream_chat(chat):
@@ -118,7 +127,7 @@ async def summarize(request: SummarizeRequest) -> str:
     except Exception as error:  # noqa: BLE001 - any model / stream failure is a 503 for Spring, never a 500
         log.warning("summary unavailable: %s", type(error).__name__)
         raise SummaryUnavailable() from error
-    summary = "".join(parts).strip()[:SUMMARY_MAX_CHARS].strip()
+    summary = "".join(parts).strip()[:1000 if request.requested else SUMMARY_MAX_CHARS].strip()
     if not summary:
         log.warning("summary empty")
         raise EmptySummary()

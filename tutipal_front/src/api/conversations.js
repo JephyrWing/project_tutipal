@@ -57,6 +57,24 @@ export function deleteMemory(id, memoryId) {
   return request(`${path(id)}/memories/${encodeURIComponent(memoryId)}`, { method: 'DELETE' })
 }
 
+/** PT-130: ephemeral complete summary, never a stored chat turn or an automatic summary. */
+export async function requestConversationSummary(id, signal) {
+  signal?.throwIfAborted()
+  const headers = { Accept: 'text/event-stream', ...await csrfHeader(signal) }
+  signal?.throwIfAborted()
+  const res = await fetch(`${path(id)}/requested-summary`, { method: 'POST', headers, signal })
+  if (!res.ok || !res.body) throw await toApiError(res)
+  let text = ''
+  await readSse(res.body, { onDelta: (part) => {
+    signal?.throwIfAborted()
+    if (typeof part !== 'string') throw new Error('요약 응답을 읽지 못했어요')
+    text += part
+  } })
+  signal?.throwIfAborted()
+  if (!text.trim() || text.length > 1000) throw new Error('요약 응답을 읽지 못했어요')
+  return text
+}
+
 /**
  * Continues a conversation. Resolves with { text, saved } once the server stored the pair (saved event): normally
  * at done, but also when the stream is cut or stopped after saved (the pair is already stored, resending would

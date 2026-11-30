@@ -1,4 +1,5 @@
 import AnswerMarkdown from '../components/AnswerMarkdown'
+import RequestedConversationSummary from '../components/RequestedConversationSummary'
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { formatRetryTime, isQuotaError } from '../api/client'
@@ -514,6 +515,8 @@ function ConversationDetail({ id }) {
       </section>
 
       <aside className="card conversation-side">
+        <RequestedConversationSummary id={id} disabled={locked || deleting || memoryBusy}
+          onMemory={setMemoryText} />
         <h2 className="section-title">대화 요약</h2>
         {conversation?.summary ? (
           <>
