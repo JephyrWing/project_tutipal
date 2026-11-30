@@ -10,15 +10,14 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-import com.my.tutipal_back.sessions.service.StudySessionService;
-
 /**
  * PT-134 미리 만든 회차 수업의 자동 열기 · 닫기 (app.org.schedule-interval 마다).
  * <ul>
  *   <li>PT-146: 담당 선생님 미지정 유예 중인 강좌의 열리지 않은 회차 중 유예(app.org.teacher-grace)가 끝났거나 끝 예정
  *       시각이 지난 것 → CANCELLED ({@link OrgTeacherGrace#expire}, 같은 시각에 다시 만들 수 있다).</li>
  *   <li>scheduled_end_at 이 지난 끝나지 않은 기관 수업 → 선생님 "수업 종료"와 같은 처리로 닫는다 (SessionEnded 이벤트 ·
- *       ended 알림 · ended_at 기준 보관 기간). 서버가 꺼져 있다 켜지면 열기 전 수업도 바로 닫힌다.</li>
+ *       ended 알림 · ended_at 기준 보관 기간). 서버가 꺼져 있다 켜지면 열기 전 수업도 바로 닫힌다. 강좌 행을 잠근 뒤 그사이
+ *       유예가 시작된 열리지 않은 회차면 CANCELLED ({@link OrgTeacherGrace#endDue}).</li>
  *   <li>시작 app.org.open-before 전이 된 SCHEDULED 수업 → OPEN. 유예 중인 강좌의 회차는 열지 않는다 (학생이 들어올 수
  *       없다).</li>
  * </ul>
@@ -32,20 +31,17 @@ class OrgScheduleJob {
     static final int BATCH = 200;
 
     private final OrgStore store;
-    private final StudySessionService sessions;
     private final OrgTeacherGrace grace;
     private final OrgProperties properties;
     private final Clock clock;
 
     @Autowired
-    OrgScheduleJob(OrgStore store, StudySessionService sessions, OrgTeacherGrace grace, OrgProperties properties) {
-        this(store, sessions, grace, properties, Clock.systemUTC());
+    OrgScheduleJob(OrgStore store, OrgTeacherGrace grace, OrgProperties properties) {
+        this(store, grace, properties, Clock.systemUTC());
     }
 
-    OrgScheduleJob(OrgStore store, StudySessionService sessions, OrgTeacherGrace grace, OrgProperties properties,
-                   Clock clock) {
+    OrgScheduleJob(OrgStore store, OrgTeacherGrace grace, OrgProperties properties, Clock clock) {
         this.store = store;
-        this.sessions = sessions;
         this.grace = grace;
         this.properties = properties;
         this.clock = clock;
@@ -74,7 +70,7 @@ class OrgScheduleJob {
         }
         int ended = 0;
         for (Long sessionId : store.dueToEnd(now, BATCH)) {
-            if (apply("end", sessionId, () -> sessions.endScheduled(sessionId))) {
+            if (apply("end", sessionId, () -> grace.endDue(sessionId, now))) {
                 ended++;
             }
         }

@@ -140,6 +140,36 @@ class OrgTeacherGraceTest {
     }
 
     @Test
+    void endingAnOverdueRoomWhoseCourseJustLostItsTeacherCancelsItInstead() {
+        room(NOW.minus(Duration.ofMinutes(1)));
+        when(store.lockTeacherMissingSince(COURSE, true)).thenReturn(NOW.minusSeconds(5));
+        when(sessions.cancelIfScheduled(ROOM)).thenReturn(true);
+
+        assertThat(grace.endDue(ROOM, NOW)).isTrue();
+
+        verify(store).audit(ORG, null, OrgAudit.OCCURRENCE_CANCELLED, OrgAudit.SESSION, ROOM,
+                OrgTeacherGrace.ENDED_REASON, NOW);
+        verify(sessions, never()).endScheduled(any());
+    }
+
+    @Test
+    void endingAnOverdueRoomOtherwiseUsesTheNormalEnd() {
+        room(NOW.minus(Duration.ofMinutes(1)));
+        when(sessions.endScheduled(ROOM)).thenReturn(true);
+        // taught course
+        assertThat(grace.endDue(ROOM, NOW)).isTrue();
+        // waiting course, but the room is already OPEN: it is ended like any open room
+        when(store.lockTeacherMissingSince(COURSE, true)).thenReturn(NOW.minusSeconds(5));
+        when(sessions.cancelIfScheduled(ROOM)).thenReturn(false);
+        assertThat(grace.endDue(ROOM, NOW)).isTrue();
+
+        InOrder order = inOrder(store, sessions);
+        order.verify(store).lockTeacherMissingSince(COURSE, true);
+        order.verify(sessions).endScheduled(ROOM);
+        verify(store, never()).audit(anyLong(), any(), anyString(), any(), anyLong(), any(), any());
+    }
+
+    @Test
     void deleteAtIsTheMarkPlusTheGrace() {
         assertThat(grace.deleteAt(NOW)).isEqualTo(NOW.plus(Duration.ofDays(3)));
         assertThat(grace.graceStartedBy(NOW)).isEqualTo(NOW.minus(Duration.ofDays(3)));

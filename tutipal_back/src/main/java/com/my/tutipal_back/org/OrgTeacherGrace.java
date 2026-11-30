@@ -80,6 +80,25 @@ class OrgTeacherGrace {
     }
 
     /**
+     * 스케줄러: 끝 예정 시각이 지난 기관 수업 닫기. 강좌 행을 FOR SHARE 로 잠근 뒤 다시 본다: 그사이 유예가 시작된 강좌의 아직
+     * 열리지 않은 회차면 ENDED 가 아니라 CANCELLED (같은 시각에 다시 만들 수 있게), 아니면 선생님 "수업 종료"와 같은 처리.
+     */
+    @Transactional
+    public boolean endDue(long sessionId, Instant now) {
+        RoomRef room = store.room(sessionId).orElse(null);
+        if (room == null) {
+            return false;
+        }
+        if (room.courseId() != null && store.lockTeacherMissingSince(room.courseId(), true) != null
+                && sessions.cancelIfScheduled(sessionId)) {
+            store.audit(room.orgId(), null, OrgAudit.OCCURRENCE_CANCELLED, OrgAudit.SESSION, sessionId, ENDED_REASON,
+                    now);
+            return true;
+        }
+        return sessions.endScheduled(sessionId);
+    }
+
+    /**
      * 스케줄러: 강좌 행을 잠근 뒤 아직 유예 중이고 유예가 끝났거나 끝 예정 시각이 지났는지 다시 보고, 그래도 SCHEDULED 면
      * CANCELLED (OCCURRENCE_CANCELLED 감사, actor 없음). 그사이 담당이 정해졌거나 열린 · 취소된 회차는 그대로.
      */

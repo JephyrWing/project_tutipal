@@ -15,8 +15,6 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
 
-import com.my.tutipal_back.sessions.service.StudySessionService;
-
 /**
  * PT-134 scheduler: cancels teacherless rooms whose grace (or end time) passed (PT-146), then ends overdue rooms, then
  * opens rooms starting within open-before through the grace check; one failure is isolated.
@@ -26,11 +24,10 @@ class OrgScheduleJobTest {
     private static final Instant NOW = Instant.parse("2026-11-30T10:00:00Z");
 
     private final OrgStore store = mock(OrgStore.class);
-    private final StudySessionService sessions = mock(StudySessionService.class);
     private final OrgTeacherGrace grace = mock(OrgTeacherGrace.class);
     private final OrgProperties properties = new OrgProperties(Duration.ofDays(14), Duration.ofMinutes(15),
             Duration.ofMinutes(1), 200, Duration.ofDays(3));
-    private final OrgScheduleJob job = new OrgScheduleJob(store, sessions, grace, properties,
+    private final OrgScheduleJob job = new OrgScheduleJob(store, grace, properties,
             Clock.fixed(NOW, ZoneOffset.UTC));
 
     @Test
@@ -42,19 +39,20 @@ class OrgScheduleJobTest {
         when(grace.expire(8L, NOW)).thenThrow(new IllegalStateException("db"));
         when(store.dueToEnd(NOW, OrgScheduleJob.BATCH)).thenReturn(List.of(1L, 2L));
         when(store.dueToOpen(NOW.plus(Duration.ofMinutes(15)), OrgScheduleJob.BATCH)).thenReturn(List.of(3L, 4L));
-        when(sessions.endScheduled(1L)).thenReturn(true);
-        when(sessions.endScheduled(2L)).thenThrow(new IllegalStateException("db"));
+        when(grace.endDue(1L, NOW)).thenReturn(true);
+        when(grace.endDue(2L, NOW)).thenThrow(new IllegalStateException("db"));
         when(grace.open(3L)).thenReturn(true);
         when(grace.open(4L)).thenReturn(false);
 
         int[] result = job.run();
 
         assertThat(result).containsExactly(1, 1, 1);
-        InOrder order = inOrder(sessions, grace);
+        InOrder order = inOrder(grace);
         order.verify(grace).expire(7L, NOW);
         order.verify(grace).expire(8L, NOW);
-        order.verify(sessions).endScheduled(1L);
-        order.verify(sessions).endScheduled(2L);
+        // ends go through the grace re-check (a room whose course just lost its teacher is cancelled instead)
+        order.verify(grace).endDue(1L, NOW);
+        order.verify(grace).endDue(2L, NOW);
         // rooms are opened only through the grace check (a teacherless course's room stays closed)
         order.verify(grace).open(3L);
         order.verify(grace).open(4L);
