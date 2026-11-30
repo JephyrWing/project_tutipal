@@ -110,7 +110,7 @@ public class OrgImportService {
         long batchId = importStore.insertBatch(orgId, kind, fileName(file.getOriginalFilename()), planned.size(),
                 counts, actorId, now, now.plus(properties.batchTtl()));
         importStore.insertRows(batchId, planned.stream().map(p -> new StoredRow(p.rowNumber(), p.externalId(),
-                p.label(), p.action(), p.message(), OrgCsv.formatRow(p.cells(), false))).toList());
+                p.label(), p.action(), p.message(), OrgCsv.formatRow(p.cells(), false), p.baseState())).toList());
         return batch(orgId, batchId);
     }
 
@@ -153,11 +153,13 @@ public class OrgImportService {
         List<SourceRow> sources = previewRows.stream()
                 .map(r -> new SourceRow(r.rowNumber(), OrgCsv.parseRow(r.cells()), null)).toList();
         List<Planned> planned = planner.plan(orgId, batch.kind(), sources);
-        // 관리자가 본 미리보기와 다른 변경은 하지 않는다: 다시 분류한 결과(종류 · 바뀌는 내용)가 하나라도 다르면 409
+        // 관리자가 본 미리보기와 다른 변경은 하지 않는다: 다시 분류한 결과(종류 · 바뀌는 내용)나 분류할 때 본 DB 상태가
+        // 하나라도 다르면 409 (예: 미리보기 뒤 다른 관리자가 같은 강좌 이름을 고침)
         for (int i = 0; i < planned.size(); i++) {
             Planned p = planned.get(i);
             StoredRow seen = previewRows.get(i);
-            if (p.action() != seen.action() || !Objects.equals(p.message(), seen.message())) {
+            if (p.action() != seen.action() || !Objects.equals(p.message(), seen.message())
+                    || !Objects.equals(p.baseState(), seen.baseState())) {
                 String reason = p.action() == ImportAction.ERROR ? p.message() : "미리보기와 달라짐";
                 throw new ApiException(HttpStatus.CONFLICT, OrgImportPlanner.clip("미리보기 뒤에 명단이나 강좌가 "
                         + "바뀌었어요. 파일을 다시 올려 주세요 (" + p.rowNumber() + "행: " + reason + ")", 300));
@@ -175,7 +177,7 @@ public class OrgImportService {
         }
         ImportCounts counts = counts(planned);
         boolean marked = importStore.markCommitted(batchId, planned.stream().map(p -> new StoredRow(p.rowNumber(),
-                p.externalId(), p.label(), p.action(), p.message(), null)).toList(), counts, actorId, now,
+                p.externalId(), p.label(), p.action(), p.message(), null, null)).toList(), counts, actorId, now,
                 now.plus(properties.batchTtl()));
         if (!marked) {
             throw new ApiException(HttpStatus.CONFLICT, "이미 반영한 가져오기예요");

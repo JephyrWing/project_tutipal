@@ -195,6 +195,14 @@ class OrgImportPostgresTest {
         long courseId = count("SELECT id FROM courses WHERE org_id = ? AND external_id = 'C-1'", org);
         assertThat(count("SELECT count(*) FROM course_members WHERE course_id = ?", courseId)).isEqualTo(2);
         assertThat(count("SELECT count(*) FROM courses WHERE org_id = ?", org)).isEqualTo(2);
+
+        // a rename previewed as A -> B must not overwrite another admin's edit made after the preview
+        ImportBatch rename = upload(ADMIN, org, ImportKind.COURSES, COURSES + "C-2,영어 심화,영어,,,,,,,\n");
+        assertThat(rename.rows().getFirst().action()).isEqualTo(ImportAction.UPDATE);
+        jdbc.update("UPDATE courses SET title = '다른 관리자가 고침' WHERE org_id = ? AND external_id = 'C-2'", org);
+        assertStatus(() -> commit(rename.id()), HttpStatus.CONFLICT);
+        assertThat(jdbc.queryForObject("SELECT title FROM courses WHERE org_id = ? AND external_id = 'C-2'",
+                String.class, org)).isEqualTo("다른 관리자가 고침");
     }
 
     @Test

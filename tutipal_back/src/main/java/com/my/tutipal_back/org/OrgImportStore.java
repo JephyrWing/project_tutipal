@@ -31,7 +31,7 @@ class OrgImportStore {
 
     /** cells = 기준 열 순서로 다시 쓴 CSV 한 줄 (반영 뒤 null). */
     record StoredRow(int rowNumber, String externalId, String label, ImportAction action, String message,
-                     String cells) {
+                     String cells, String baseState) {
     }
 
     private static final String BATCH_COLUMNS = "id, org_id, kind, status, file_name, total_rows, create_count,"
@@ -68,8 +68,8 @@ class OrgImportStore {
 
     void insertRows(long batchId, List<StoredRow> rows) {
         jdbc.batchUpdate("""
-                INSERT INTO import_rows(batch_id, row_number, external_id, label, action, message, cells)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO import_rows(batch_id, row_number, external_id, label, action, message, cells, base_state)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """, rows, 500, (statement, row) -> {
             statement.setLong(1, batchId);
             statement.setInt(2, row.rowNumber());
@@ -78,6 +78,7 @@ class OrgImportStore {
             statement.setString(5, row.action().name());
             statement.setString(6, row.message());
             statement.setString(7, row.cells());
+            statement.setString(8, row.baseState());
         });
     }
 
@@ -99,11 +100,11 @@ class OrgImportStore {
 
     List<StoredRow> rows(long batchId) {
         return jdbc.query("""
-                SELECT row_number, external_id, label, action, message, cells FROM import_rows
+                SELECT row_number, external_id, label, action, message, cells, base_state FROM import_rows
                 WHERE batch_id = ? ORDER BY row_number
                 """, (row, i) -> new StoredRow(row.getInt("row_number"), row.getString("external_id"),
                 row.getString("label"), ImportAction.valueOf(row.getString("action")), row.getString("message"),
-                row.getString("cells")), batchId);
+                row.getString("cells"), row.getString("base_state")), batchId);
     }
 
     /**
@@ -122,7 +123,8 @@ class OrgImportStore {
             return false;
         }
         jdbc.batchUpdate("""
-                UPDATE import_rows SET action = ?, message = ?, cells = NULL WHERE batch_id = ? AND row_number = ?
+                UPDATE import_rows SET action = ?, message = ?, cells = NULL, base_state = NULL
+                WHERE batch_id = ? AND row_number = ?
                 """, applied, 500, (statement, row) -> {
             statement.setString(1, row.action().name());
             statement.setString(2, row.message());

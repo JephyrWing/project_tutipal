@@ -42,5 +42,8 @@ CREATE TABLE import_rows (
     message     VARCHAR(500),
     -- the record re-encoded as one CSV line in canonical column order; NULL after commit
     cells       TEXT,
+    -- SHA-256 of the roster / course state the row was classified against; commit refuses if it changed. NULL for
+    -- ERROR rows and after commit
+    base_state  CHAR(64),
     PRIMARY KEY (batch_id, row_number)
 );

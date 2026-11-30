@@ -18,6 +18,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -42,6 +43,8 @@ import com.my.tutipal_back.org.OrgImportDtos.ImportBatch;
 import com.my.tutipal_back.org.OrgImportDtos.ImportCounts;
 import com.my.tutipal_back.org.OrgImportDtos.ImportKind;
 import com.my.tutipal_back.org.OrgImportDtos.ImportStatus;
+import com.my.tutipal_back.org.OrgImportPlanner.Planned;
+import com.my.tutipal_back.org.OrgImportPlanner.SourceRow;
 import com.my.tutipal_back.org.OrgImportStore.BatchRow;
 import com.my.tutipal_back.org.OrgImportStore.StoredRow;
 import com.my.tutipal_back.org.OrgStore.MemberRow;
@@ -97,16 +100,32 @@ class OrgImportServiceTest {
                 NOW.minusSeconds(60), expiresAt, committed ? NOW : null);
     }
 
+    /**
+     * Stores a preview made NOW from the current stubs: each row keeps what the admin saw (action + message) and the
+     * fingerprint of the DB state it was classified against. Stubs changed after this call = "changed meanwhile".
+     */
     private void storedBatch(ImportKind kind, boolean committed, Instant expiresAt, int errors, StoredRow... rows) {
         BatchRow row = batchRow(kind, committed, expiresAt, errors);
+        List<SourceRow> sources = new ArrayList<>();
+        for (StoredRow r : rows) {
+            sources.add(new SourceRow(r.rowNumber(), OrgCsv.parseRow(r.cells()), null));
+        }
+        List<Planned> planned = new OrgImportPlanner(store, importStore, OrgImportProperties.defaults(),
+                OrgProperties.defaults(), Clock.fixed(NOW, ZoneOffset.UTC)).plan(ORG, kind, sources);
+        List<StoredRow> withState = new ArrayList<>();
+        for (int i = 0; i < rows.length; i++) {
+            StoredRow r = rows[i];
+            withState.add(new StoredRow(r.rowNumber(), null, null, r.action(), r.message(), r.cells(),
+                    planned.get(i).baseState()));
+        }
         when(importStore.lockBatch(ORG, BATCH)).thenReturn(Optional.of(row));
         when(importStore.batch(ORG, BATCH)).thenReturn(Optional.of(row));
-        when(importStore.rows(BATCH)).thenReturn(List.of(rows));
+        when(importStore.rows(BATCH)).thenReturn(withState);
     }
 
     /** a stored preview row: what the admin saw (action + message) and the cells to re-classify at commit. */
     private static StoredRow stored(int line, String cells, ImportAction action, String message) {
-        return new StoredRow(line, null, null, action, message, cells);
+        return new StoredRow(line, null, null, action, message, cells, null);
     }
 
     // ---- upload ----
@@ -194,6 +213,8 @@ class OrgImportServiceTest {
     @Test
     void aRowThatWasUnchangedInThePreviewButChangedSinceIs409() {
         // the admin saw SKIP_UNCHANGED; meanwhile someone renamed S-2, so committing would silently revert that edit
+        when(store.members(ORG, null, null)).thenReturn(List.of(new MemberRow(301, ORG, null, OrgRole.ORG_STUDENT,
+                "S-2", "옛 이름", OrgMemberStatus.INVITED, null, null, NOW)));
         storedBatch(ImportKind.MEMBERS, false, NOW.plusSeconds(60), 0,
                 stored(2, "S-2,옛 이름,STUDENT", ImportAction.SKIP_UNCHANGED, null));
         when(store.members(ORG, null, null)).thenReturn(List.of(new MemberRow(301, ORG, null, OrgRole.ORG_STUDENT,
@@ -201,6 +222,21 @@ class OrgImportServiceTest {
         assertConflict("미리보기와 달라짐");
         verify(importStore, never()).updateMemberName(anyLong(), any(), any());
         verify(importStore, never()).markCommitted(anyLong(), any(), any(), anyLong(), any(), any());
+    }
+
+    @Test
+    void aCourseEditedByAnotherAdminAfterThePreviewIs409EvenWithTheSameSummary() {
+        // preview: title A -> B (UPDATE "바뀜: 강좌 이름"); meanwhile another admin renamed A to C. Re-classifying gives the
+        // same action and message, but the base state differs, so B must not overwrite C.
+        when(importStore.courseIdsByExternalId(ORG)).thenReturn(Map.of("C-1", 500L));
+        when(store.courses(ORG)).thenReturn(List.of(new Course(500, "A", "수학", null, null, null, null, 50, null,
+                null, 30, false, 0)));
+        storedBatch(ImportKind.COURSES, false, NOW.plusSeconds(60), 0,
+                stored(2, "C-1,B,수학,,,,,,,", ImportAction.UPDATE, "바뀜: 강좌 이름"));
+        when(store.courses(ORG)).thenReturn(List.of(new Course(500, "C", "수학", null, null, null, null, 50, null,
+                null, 30, false, 0)));
+        assertConflict("미리보기와 달라짐");
+        verifyNoInteractions(roster);
     }
 
     private void assertConflict(String message) {
@@ -215,16 +251,16 @@ class OrgImportServiceTest {
 
     @Test
     void commitInvitesUpdatesAndReturnsCodesOnce() {
-        storedBatch(ImportKind.MEMBERS, false, NOW.plusSeconds(60), 0,
-                stored(2, OrgCsv.formatRow(List.of("S-1", "=HYPERLINK(\"x\")", "STUDENT"), false),
-                        ImportAction.CREATE, "학생 초대 (연결 코드 발급)"),
-                stored(3, "S-2,새 이름,STUDENT", ImportAction.UPDATE, "이름: 옛 이름 → 새 이름"),
-                stored(4, "T-1,선생님,TEACHER", ImportAction.SKIP_UNCHANGED, null));
         MemberRow s2 = new MemberRow(301, ORG, null, OrgRole.ORG_STUDENT, "S-2", "옛 이름", OrgMemberStatus.INVITED,
                 null, null, NOW);
         MemberRow t1 = new MemberRow(200, ORG, 20L, OrgRole.ORG_TEACHER, "T-1", "선생님", OrgMemberStatus.ACTIVE,
                 null, null, NOW);
         when(store.members(ORG, null, null)).thenReturn(List.of(s2, t1));
+        storedBatch(ImportKind.MEMBERS, false, NOW.plusSeconds(60), 0,
+                stored(2, OrgCsv.formatRow(List.of("S-1", "=HYPERLINK(\"x\")", "STUDENT"), false),
+                        ImportAction.CREATE, "학생 초대 (연결 코드 발급)"),
+                stored(3, "S-2,새 이름,STUDENT", ImportAction.UPDATE, "이름: 옛 이름 → 새 이름"),
+                stored(4, "T-1,선생님,TEACHER", ImportAction.SKIP_UNCHANGED, null));
         when(store.lockMember(ORG, 301)).thenReturn(Optional.of(s2));
         Instant expires = NOW.plus(Duration.ofDays(14));
         when(roster.inviteMember(ADMIN, ORG, new NewMember("=HYPERLINK(\"x\")", OrgRole.ORG_STUDENT, "S-1")))
@@ -251,10 +287,10 @@ class OrgImportServiceTest {
 
     @Test
     void noNewMembersMeansNoCsv() {
-        storedBatch(ImportKind.MEMBERS, false, NOW.plusSeconds(60), 0,
-                stored(2, "S-2,옛 이름,STUDENT", ImportAction.SKIP_UNCHANGED, null));
         when(store.members(ORG, null, null)).thenReturn(List.of(new MemberRow(301, ORG, null, OrgRole.ORG_STUDENT,
                 "S-2", "옛 이름", OrgMemberStatus.INVITED, null, null, NOW)));
+        storedBatch(ImportKind.MEMBERS, false, NOW.plusSeconds(60), 0,
+                stored(2, "S-2,옛 이름,STUDENT", ImportAction.SKIP_UNCHANGED, null));
         CommitResult result = service.commit(ADMIN, ORG, BATCH);
         assertThat(result.claimCodes()).isEmpty();
         assertThat(result.claimCodesCsv()).isNull();
@@ -275,11 +311,6 @@ class OrgImportServiceTest {
 
     @Test
     void commitCreatesCoursesAddsStudentsAndGeneratesOnlyForAnActiveTeacher() {
-        storedBatch(ImportKind.COURSES, false, NOW.plusSeconds(60), 0,
-                stored(2, "C-1,수학 A,수학,T-1,S-1,1,19:00,50,2026-12-01,2026-12-31", ImportAction.CREATE,
-                        "새 강좌, 학생 1명"),
-                stored(3, "C-2,영어 B,영어,T-2,,2,18:00,,2026-12-01,2026-12-31", ImportAction.CREATE, "새 강좌"),
-                stored(4, "C-3,과학,과학,,,,,,,", ImportAction.CREATE, "새 강좌"));
         MemberRow t1 = new MemberRow(200, ORG, 20L, OrgRole.ORG_TEACHER, "T-1", "선생님", OrgMemberStatus.ACTIVE,
                 null, null, NOW);
         MemberRow t2 = new MemberRow(201, ORG, null, OrgRole.ORG_TEACHER, "T-2", "새 선생님",
@@ -290,6 +321,11 @@ class OrgImportServiceTest {
         when(store.member(ORG, 200)).thenReturn(Optional.of(t1));
         when(store.member(ORG, 201)).thenReturn(Optional.of(t2));
         when(store.accountActive(20L)).thenReturn(true);
+        storedBatch(ImportKind.COURSES, false, NOW.plusSeconds(60), 0,
+                stored(2, "C-1,수학 A,수학,T-1,S-1,1,19:00,50,2026-12-01,2026-12-31", ImportAction.CREATE,
+                        "새 강좌, 학생 1명"),
+                stored(3, "C-2,영어 B,영어,T-2,,2,18:00,,2026-12-01,2026-12-31", ImportAction.CREATE, "새 강좌"),
+                stored(4, "C-3,과학,과학,,,,,,,", ImportAction.CREATE, "새 강좌"));
         when(roster.createCourse(eq(ADMIN), eq(ORG), any())).thenAnswer(inv -> {
             CourseRequest r = inv.getArgument(2);
             long id = r.title().equals("수학 A") ? 500 : r.title().equals("영어 B") ? 501 : 502;
@@ -318,9 +354,6 @@ class OrgImportServiceTest {
 
     @Test
     void unchangedCourseIsNotRewrittenButMissingOccurrencesAreStillGenerated() {
-        storedBatch(ImportKind.COURSES, false, NOW.plusSeconds(60), 0,
-                stored(2, "C-1,수학 A,수학,T-1,,1,19:00,50,2026-12-01,2026-12-31", ImportAction.SKIP_UNCHANGED,
-                        null));
         MemberRow t1 = new MemberRow(200, ORG, 20L, OrgRole.ORG_TEACHER, "T-1", "선생님", OrgMemberStatus.ACTIVE,
                 null, null, NOW);
         when(store.members(ORG, null, null)).thenReturn(List.of(t1));
@@ -330,6 +363,9 @@ class OrgImportServiceTest {
                 java.time.LocalTime.of(19, 0), 50, LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 31), 30, false,
                 0)));
         when(importStore.courseIdsByExternalId(ORG)).thenReturn(Map.of("C-1", 500L));
+        storedBatch(ImportKind.COURSES, false, NOW.plusSeconds(60), 0,
+                stored(2, "C-1,수학 A,수학,T-1,,1,19:00,50,2026-12-01,2026-12-31", ImportAction.SKIP_UNCHANGED,
+                        null));
         when(roster.generateOccurrences(anyLong(), anyLong(), anyLong(), any())).thenReturn(List.of());
 
         CommitResult result = service.commit(ADMIN, ORG, BATCH);

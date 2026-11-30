@@ -1,5 +1,8 @@
 package com.my.tutipal_back.org;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.DayOfWeek;
 import java.time.Instant;
@@ -10,12 +13,14 @@ import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeSet;
 
 import org.springframework.http.HttpStatus;
 
@@ -63,8 +68,12 @@ final class OrgImportPlanner {
                         List<Long> addStudents) {
     }
 
+    /**
+     * baseState = 이 줄을 분류할 때 본 DB 상태(기존 명단 행 · 강좌 · 강좌 명단 · 찾은 선생님 · 학생 id)의 SHA-256. 반영 때 다시
+     * 계산해 하나라도 다르면 미리보기 뒤에 바뀐 것이다 (ERROR 줄은 null).
+     */
     record Planned(int rowNumber, String externalId, String label, ImportAction action, String message,
-                   List<String> cells, MemberChange member, CourseChange course) {
+                   List<String> cells, MemberChange member, CourseChange course, String baseState) {
     }
 
     private final OrgStore store;
@@ -227,14 +236,14 @@ final class OrgImportPlanner {
             } else if (existing == null) {
                 planned.add(new Planned(row.rowNumber(), externalId, name, ImportAction.CREATE,
                         roleName(role) + " 초대 (연결 코드 발급)", c, new MemberChange(new NewMember(name, role,
-                        externalId), null, null), null));
+                        externalId), null, null), null, fingerprint("member:new")));
             } else if (existing.displayName().equals(name)) {
                 planned.add(new Planned(row.rowNumber(), externalId, name, ImportAction.SKIP_UNCHANGED, null, c,
-                        null, null));
+                        null, null, memberState(existing)));
             } else {
                 planned.add(new Planned(row.rowNumber(), externalId, name, ImportAction.UPDATE,
                         clip("이름: " + existing.displayName() + " → " + name, MESSAGE_MAX), c,
-                        new MemberChange(null, existing.id(), name), null));
+                        new MemberChange(null, existing.id(), name), null, memberState(existing)));
             }
         }
         return planned;
@@ -303,7 +312,8 @@ final class OrgImportPlanner {
                         durationMinutes, periodStart, periodEnd, null);
                 String message = "새 강좌" + (studentIds.isEmpty() ? "" : ", 학생 " + studentIds.size() + "명");
                 planned.add(new Planned(row.rowNumber(), externalId, title, ImportAction.CREATE, message, c, null,
-                        new CourseChange(null, externalId, request, true, studentIds)));
+                        new CourseChange(null, externalId, request, true, studentIds),
+                        fingerprint("course:new|teacher=" + teacherId + "|students=" + studentIds)));
                 continue;
             }
             List<String> changes = new ArrayList<>();
@@ -324,12 +334,14 @@ final class OrgImportPlanner {
             CourseRequest request = new CourseRequest(title, topic, teacherId, weekday, startTime, durationMinutes,
                     periodStart, periodEnd, existing.aiRetentionDays());
             CourseChange change = new CourseChange(courseId, externalId, request, fieldsChanged, add);
+            String base = fingerprint("course:" + existing + "|members=" + new TreeSet<>(already) + "|teacher="
+                    + teacherId + "|students=" + studentIds);
             if (changes.isEmpty()) {
                 planned.add(new Planned(row.rowNumber(), externalId, title, ImportAction.SKIP_UNCHANGED, null, c,
-                        null, change));
+                        null, change, base));
             } else {
                 planned.add(new Planned(row.rowNumber(), externalId, title, ImportAction.UPDATE,
-                        clip("바뀜: " + String.join(", ", changes), MESSAGE_MAX), c, null, change));
+                        clip("바뀜: " + String.join(", ", changes), MESSAGE_MAX), c, null, change, base));
             }
         }
         return planned;
@@ -510,7 +522,20 @@ final class OrgImportPlanner {
 
     private static Planned error(SourceRow row, String externalId, String label, List<String> errors) {
         return new Planned(row.rowNumber(), clipOrNull(externalId, 64), clipOrNull(label, 50), ImportAction.ERROR,
-                clip(String.join(" / ", errors), MESSAGE_MAX), row.cells(), null, null);
+                clip(String.join(" / ", errors), MESSAGE_MAX), row.cells(), null, null, null);
+    }
+
+    private static String memberState(MemberRow m) {
+        return fingerprint("member:" + m.id() + "|" + m.displayName() + "|" + m.orgRole() + "|" + m.status());
+    }
+
+    static String fingerprint(String state) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(state.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private static String cellOrNull(SourceRow row, int index) {
