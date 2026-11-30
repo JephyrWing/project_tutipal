@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -26,6 +27,7 @@ import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.springframework.http.HttpStatus;
 
 import com.my.tutipal_back.common.exception.ApiException;
@@ -35,11 +37,15 @@ import com.my.tutipal_back.org.OrgDtos.IssuedMember;
 import com.my.tutipal_back.org.OrgDtos.NewMember;
 import com.my.tutipal_back.org.OrgDtos.Occurrence;
 import com.my.tutipal_back.org.OrgDtos.OccurrenceRequest;
+import com.my.tutipal_back.org.OrgDtos.OrgAlert;
+import com.my.tutipal_back.org.OrgDtos.OrgAlertType;
 import com.my.tutipal_back.org.OrgStore.CourseFields;
+import com.my.tutipal_back.org.OrgStore.CourseRef;
 import com.my.tutipal_back.org.OrgStore.CourseRow;
 import com.my.tutipal_back.org.OrgStore.MemberRow;
 import com.my.tutipal_back.org.OrgStore.OrgRow;
 import com.my.tutipal_back.org.OrgStore.SessionRef;
+import com.my.tutipal_back.org.OrgStore.TeacherMissingRow;
 import com.my.tutipal_back.sessions.entity.SessionStatus;
 import com.my.tutipal_back.sessions.service.StudySessionService;
 import com.my.tutipal_back.sessions.service.StudySessionService.ScheduledRoom;
@@ -48,7 +54,8 @@ import com.my.tutipal_back.users.service.UserService;
 /**
  * PT-134 org admin service: OrgAccess gates every call (other org → 403, nothing written), roster ids are scoped by
  * org (404), claim codes are stored only as hashes, occurrences pre-create rooms with the course teacher as owner and
- * the linked course students, and a removed teacher's live rooms move to the acting org admin (audited).
+ * the linked course students, and a course that loses its teacher keeps its unopened rooms in a grace period
+ * (PT-146, PM 2026-11-30) instead of cancelling them (an org admin never owns a room).
  */
 class OrgRosterServiceTest {
 
@@ -65,15 +72,17 @@ class OrgRosterServiceTest {
 
     private OrgStore store;
     private StudySessionService sessions;
+    private UserService users;
     private OrgRosterService service;
 
     @BeforeEach
     void setUp() {
         store = mock(OrgStore.class);
         sessions = mock(StudySessionService.class);
-        UserService users = mock(UserService.class);
+        users = mock(UserService.class);
         OrgAccess access = new OrgAccess(store, users);
-        service = new OrgRosterService(store, access, new OrgRooms(store, sessions), sessions, users,
+        service = new OrgRosterService(store, access, new OrgRooms(store, sessions),
+                new OrgTeacherGrace(store, sessions, OrgProperties.defaults()), sessions, users,
                 OrgProperties.defaults(), Clock.fixed(NOW, ZoneOffset.UTC));
         when(store.hasActiveRole(ADMIN, ORG, OrgRole.ORG_ADMIN)).thenReturn(true);
         when(store.org(ORG)).thenReturn(Optional.of(new OrgRow(ORG, "학원", "Asia/Seoul")));
@@ -83,6 +92,8 @@ class OrgRosterServiceTest {
         when(store.lockCourse(ORG, COURSE)).thenReturn(Optional.of(course(false, TEACHER_MEMBER)));
         when(store.activeStudentUserIds(COURSE)).thenReturn(List.of(STUDENT_USER));
         when(store.accountActive(TEACHER_USER)).thenReturn(true);
+        when(store.course(anyLong(), anyLong()))
+                .thenAnswer(i -> store.lockCourse(i.getArgument(0), i.getArgument(1)));
     }
 
     private static MemberRow teacher(OrgMemberStatus status) {
@@ -122,6 +133,8 @@ class OrgRosterServiceTest {
                 () -> service.generateOccurrences(outsider, ORG, COURSE, null),
                 () -> service.cancelOccurrence(outsider, ORG, COURSE, 1L),
                 () -> service.audit(outsider, ORG, null),
+                () -> service.alerts(outsider, ORG),
+                () -> service.alerts(ADMIN, OTHER_ORG),
                 () -> service.findMemberByExternalId(outsider, ORG, "S-1"),
                 // an admin of org 1 is an outsider of org 2
                 () -> service.members(ADMIN, OTHER_ORG, null, null),
@@ -197,22 +210,26 @@ class OrgRosterServiceTest {
     }
 
     @Test
-    void removedTeacherHandsLiveRoomsToTheActingOrgAdminWithAuditAndClearsTheCourse() {
+    void removedTeacherStartsTheGraceKeepsUnopenedRoomsNeverMakesTheAdminOwnerAndClearsTheCourse() {
         when(store.coursesTaughtBy(TEACHER_MEMBER)).thenReturn(List.of(COURSE));
-        when(store.liveSessionsOwnedBy(List.of(COURSE), TEACHER_USER)).thenReturn(List.of(41L, 42L));
-        when(sessions.transferOrgOwner(41L, ADMIN)).thenReturn(true);
-        when(sessions.transferOrgOwner(42L, ADMIN)).thenReturn(true);
+        when(store.markTeacherMissing(List.of(COURSE), NOW)).thenReturn(List.of(new CourseRef(COURSE, ORG)));
+        when(store.teacherlessScheduledSessions(List.of(COURSE))).thenReturn(List.of(41L, 42L));
 
         service.removeMember(ADMIN, ORG, TEACHER_MEMBER);
 
-        verify(store).lockCourses(List.of(COURSE));
-        verify(sessions).transferOrgOwner(41L, ADMIN);
-        verify(sessions).transferOrgOwner(42L, ADMIN);
-        verify(store).audit(eq(ORG), eq(ADMIN), eq(OrgAudit.SESSION_OWNER_TRANSFERRED), eq(OrgAudit.SESSION), eq(41L),
+        InOrder order = inOrder(store, sessions);
+        order.verify(store).lockCourses(List.of(COURSE));
+        order.verify(store).clearTeacher(TEACHER_MEMBER, NOW);
+        order.verify(store).markTeacherMissing(List.of(COURSE), NOW);
+        order.verify(sessions).detachScheduledOwner(41L);
+        order.verify(sessions).detachScheduledOwner(42L);
+        verify(store).audit(eq(ORG), eq(ADMIN), eq(OrgAudit.COURSE_TEACHER_MISSING), eq(OrgAudit.COURSE), eq(COURSE),
                 anyString(), eq(NOW));
-        verify(store).audit(eq(ORG), eq(ADMIN), eq(OrgAudit.SESSION_OWNER_TRANSFERRED), eq(OrgAudit.SESSION), eq(42L),
-                anyString(), eq(NOW));
-        verify(store).clearTeacher(TEACHER_MEMBER, NOW);
+        // PT-146: nothing is cancelled now; PM 2026-11-30: an org admin never becomes a room owner
+        verify(sessions, never()).cancelIfScheduled(any());
+        verify(sessions, never()).cancelScheduled(any());
+        verify(sessions, never()).transferOrgOwner(any(), any());
+        verify(store, never()).liveSessionsOfCourses(any());
         verify(store).remove(TEACHER_MEMBER, NOW);
         verify(store).audit(ORG, ADMIN, OrgAudit.MEMBER_REMOVED, OrgAudit.MEMBER, TEACHER_MEMBER, "role=ORG_TEACHER",
                 NOW);
@@ -288,25 +305,57 @@ class OrgRosterServiceTest {
         service.updateCourse(ADMIN, ORG, COURSE, courseRequest(newTeacherMember));
 
         verify(sessions).transferOrgOwner(41L, 21L);
+        verify(sessions, never()).cancelIfScheduled(any());
+        verify(store).clearTeacherMissing(List.of(COURSE), NOW);
+        verify(store, never()).markTeacherMissing(any(), any());
     }
 
     @Test
-    void clearingTheTeacherOrPickingAnUnlinkedOneHandsLiveRoomsToTheActingAdmin() {
-        when(store.liveSessionsOfCourses(List.of(COURSE))).thenReturn(List.of(41L));
-        when(sessions.transferOrgOwner(41L, ADMIN)).thenReturn(true);
+    void assigningALinkedTeacherDuringTheGraceEndsItAndMovesTheWaitingRooms() {
+        when(store.lockCourse(ORG, COURSE)).thenReturn(Optional.of(course(false, null)));
+        when(store.liveSessionsOfCourses(List.of(COURSE))).thenReturn(List.of(41L, 42L));
+        when(sessions.transferOrgOwner(41L, TEACHER_USER)).thenReturn(true);
+        when(sessions.transferOrgOwner(42L, TEACHER_USER)).thenReturn(true);
+        when(store.clearTeacherMissing(List.of(COURSE), NOW)).thenReturn(List.of(new CourseRef(COURSE, ORG)));
+        when(store.courses(ORG)).thenReturn(List.of(new OrgDtos.Course(COURSE, "수학 A", "수학", TEACHER_MEMBER,
+                "선생님", 1, LocalTime.of(19, 0), 50, null, null, 30, false, 0)));
+
+        service.updateCourse(ADMIN, ORG, COURSE, courseRequest(TEACHER_MEMBER));
+
+        verify(sessions).transferOrgOwner(41L, TEACHER_USER);
+        verify(sessions).transferOrgOwner(42L, TEACHER_USER);
+        verify(store, times(2)).audit(eq(ORG), eq(ADMIN), eq(OrgAudit.SESSION_OWNER_TRANSFERRED),
+                eq(OrgAudit.SESSION), anyLong(), anyString(), eq(NOW));
+        verify(store).audit(eq(ORG), eq(ADMIN), eq(OrgAudit.COURSE_TEACHER_ASSIGNED), eq(OrgAudit.COURSE),
+                eq(COURSE), anyString(), eq(NOW));
+        verify(sessions, never()).cancelIfScheduled(any());
+    }
+
+    @Test
+    void clearingTheTeacherOrPickingAnUnlinkedOneStartsTheGraceWithoutCancellingOrTransferring() {
+        when(store.markTeacherMissing(List.of(COURSE), NOW)).thenReturn(List.of(new CourseRef(COURSE, ORG)));
+        when(store.teacherlessScheduledSessions(List.of(COURSE))).thenReturn(List.of(41L));
         when(store.courses(ORG)).thenReturn(List.of(new OrgDtos.Course(COURSE, "수학 A", "수학", null, null, 1,
                 LocalTime.of(19, 0), 50, null, null, 30, false, 0)));
 
         service.updateCourse(ADMIN, ORG, COURSE, courseRequest(null));
-        verify(sessions).transferOrgOwner(41L, ADMIN);
+        verify(store).markTeacherMissing(List.of(COURSE), NOW);
+        verify(sessions).detachScheduledOwner(41L);
 
         long unlinked = 202L;
         MemberRow unlinkedRow = new MemberRow(unlinked, ORG, null, OrgRole.ORG_TEACHER, null, "미연결",
                 OrgMemberStatus.INVITED, NOW, null, NOW);
         when(store.member(ORG, unlinked)).thenReturn(Optional.of(unlinkedRow));
         when(store.lockMember(ORG, unlinked)).thenReturn(Optional.of(unlinkedRow));
+        // already waiting: the store keeps the first timestamp and reports nothing newly marked
+        when(store.markTeacherMissing(List.of(COURSE), NOW)).thenReturn(List.of());
         service.updateCourse(ADMIN, ORG, COURSE, courseRequest(unlinked));
-        verify(sessions, times(2)).transferOrgOwner(41L, ADMIN);
+        verify(store, times(2)).markTeacherMissing(List.of(COURSE), NOW);
+        verify(store, times(1)).audit(eq(ORG), eq(ADMIN), eq(OrgAudit.COURSE_TEACHER_MISSING), eq(OrgAudit.COURSE),
+                eq(COURSE), anyString(), eq(NOW));
+        verify(sessions, never()).cancelIfScheduled(any());
+        verify(sessions, never()).transferOrgOwner(any(), any());
+        verify(store, never()).clearTeacherMissing(any(), any());
     }
 
     @Test
@@ -317,16 +366,34 @@ class OrgRosterServiceTest {
         service.updateCourse(ADMIN, ORG, COURSE, courseRequest(TEACHER_MEMBER));
 
         verify(sessions, never()).transferOrgOwner(any(), any());
+        verify(store, never()).markTeacherMissing(any(), any());
+        verify(store, never()).clearTeacherMissing(any(), any());
+    }
+
+    // ---- alerts (PT-146) ----
+
+    @Test
+    void alertsListWaitingCoursesWithTheDeletionTimeFromTheGrace() {
+        Instant since = NOW.minus(Duration.ofHours(30));
+        Instant next = NOW.plus(Duration.ofHours(10));
+        when(store.teacherMissingCourses(ORG)).thenReturn(List.of(
+                new TeacherMissingRow(COURSE, "수학 A", since, 3, next)));
+
+        List<OrgAlert> alerts = service.alerts(ADMIN, ORG);
+
+        assertThat(alerts).containsExactly(new OrgAlert(OrgAlertType.COURSE_TEACHER_MISSING, COURSE, "수학 A", since,
+                since.plus(Duration.ofDays(3)), 3, next));
+        assertThat(alerts.getFirst().deleteAt()).isEqualTo(Instant.parse("2026-12-01T18:00:00Z"));
     }
 
     @Test
     void archivingCancelsRoomsThatHaveNotOpened() {
         when(store.scheduledSessionsOfCourse(COURSE)).thenReturn(List.of(41L));
-        when(sessions.cancelScheduled(41L)).thenReturn(true);
+        when(sessions.cancelIfScheduled(41L)).thenReturn(true);
 
         service.archiveCourse(ADMIN, ORG, COURSE);
 
-        verify(sessions).cancelScheduled(41L);
+        verify(sessions).cancelIfScheduled(41L);
         verify(store).archiveCourse(COURSE, NOW);
     }
 
@@ -342,6 +409,9 @@ class OrgRosterServiceTest {
         Occurrence created = service.createOccurrence(ADMIN, ORG, COURSE, new OccurrenceRequest(start, null));
 
         assertThat(created.sessionId()).isEqualTo(41L);
+        org.mockito.InOrder lockOrder = org.mockito.Mockito.inOrder(users, store);
+        lockOrder.verify(users).lockActiveAccount(TEACHER_USER);
+        lockOrder.verify(store).lockCourse(ORG, COURSE);
         verify(sessions).createScheduled(new ScheduledRoom(ORG, COURSE, "수학 A", "수학", TEACHER_USER, 30, start,
                 start.plus(Duration.ofMinutes(50)), List.of(STUDENT_USER)));
         verify(store).audit(eq(ORG), eq(ADMIN), eq(OrgAudit.OCCURRENCE_CREATED), eq(OrgAudit.SESSION), eq(41L),

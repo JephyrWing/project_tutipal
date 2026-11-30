@@ -15,7 +15,7 @@
 --   quiz_draft_approvals(session_id, sent_quiz_id) → quiz_answers → quizzes(→ quiz_concepts CASCADE)
 --   → help_requests(→ help_chat_messages CASCADE) → notices → posts(→ comments CASCADE) → session_participants
 --   → study_sessions(→ session_concepts · chat_questions · focus_samples · focus_states · ai_conversations ·
---     ai_memories CASCADE). content_moderation_actions 는 FK 가 없어 session_id 로 함께 지웁니다.
+--     ai_memories CASCADE). content_moderation_actions 는 V31 부터 session_id FK(CASCADE 없음)가 있어 맨 먼저 지웁니다.
 -- 새 마이그레이션이 CASCADE 없는 FK 를 study_sessions 쪽에 추가하면 DemoSeedPostgresTest 가 실패합니다.
 
 SET client_encoding = 'UTF8';

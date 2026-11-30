@@ -24,7 +24,10 @@ class OrgRooms {
         this.sessions = sessions;
     }
 
-    /** 방장 이전 (sessionIds = 끝나지 않은 회차). 실제로 바뀐 수업마다 감사 기록. */
+    /**
+     * 방장 이전 (sessionIds = 끝나지 않은 회차). 새 방장은 언제나 그 강좌의 담당 선생님 계정이다 (PM 2026-11-30:
+     * ORG_ADMIN 은 방장이 되지 않는다). 실제로 바뀐 수업마다 감사 기록.
+     */
     @Transactional(propagation = Propagation.MANDATORY)
     int transferRooms(long orgId, List<Long> sessionIds, long newOwnerUserId, Long actorId, String reason,
                       Instant now) {

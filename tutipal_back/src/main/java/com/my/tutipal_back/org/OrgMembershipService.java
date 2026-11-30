@@ -33,25 +33,27 @@ public class OrgMembershipService {
 
     private final OrgStore store;
     private final OrgRooms rooms;
+    private final OrgTeacherGrace grace;
     private final UserService users;
     private final Clock clock;
 
     @Autowired
-    public OrgMembershipService(OrgStore store, OrgRooms rooms, UserService users) {
-        this(store, rooms, users, Clock.systemUTC());
+    public OrgMembershipService(OrgStore store, OrgRooms rooms, OrgTeacherGrace grace, UserService users) {
+        this(store, rooms, grace, users, Clock.systemUTC());
     }
 
-    OrgMembershipService(OrgStore store, OrgRooms rooms, UserService users,
-                         Clock clock) {
+    OrgMembershipService(OrgStore store, OrgRooms rooms, OrgTeacherGrace grace, UserService users, Clock clock) {
         this.store = store;
         this.rooms = rooms;
+        this.grace = grace;
         this.users = users;
         this.clock = clock;
     }
 
     /**
      * 맞지 않는 코드 · 만료된 코드 · 이미 쓴 코드는 모두 같은 404 (어느 경우인지 알리지 않음). 연결되면 코드는 지워진다(일회용).
-     * 학생이면 속한 강좌의 끝나지 않은 회차에 STUDENT 로 들어가고, 선생님이면 담당 강좌의 끝나지 않은 회차 방장이 된다.
+     * 학생이면 속한 강좌의 끝나지 않은 회차에 STUDENT 로 들어가고, 선생님이면 담당 강좌의 끝나지 않은 회차 방장이 된다
+     * (PT-146: 담당 선생님 미지정 유예 중이던 강좌면 유예가 끝난다).
      */
     @Transactional
     public ClaimResult claim(long userId, String code) {
@@ -77,8 +79,9 @@ public class OrgMembershipService {
         } else if (member.orgRole() == OrgRole.ORG_TEACHER) {
             List<Long> courseIds = store.coursesTaughtBy(member.id());
             store.lockCourses(courseIds);
-            rooms.transferRooms(orgId, store.liveSessionsOfCourses(courseIds), userId, userId,
-                    "course teacher memberId=" + member.id() + " claimed", now);
+            String reason = "course teacher memberId=" + member.id() + " claimed";
+            rooms.transferRooms(orgId, store.liveSessionsOfCourses(courseIds), userId, userId, reason, now);
+            grace.end(courseIds, userId, reason, now);
         }
         store.audit(orgId, userId, OrgAudit.MEMBER_CLAIMED, OrgAudit.MEMBER, member.id(),
                 "role=" + member.orgRole(), now);
@@ -86,14 +89,21 @@ public class OrgMembershipService {
         return new ClaimResult(orgId, orgName, member.orgRole(), member.displayName());
     }
 
-    /** 내 기관 · 역할과, 내가 참가자인 끝나지 않은 기관 수업 (예정 시각 순, 최대 50개). */
+    /**
+     * 내 기관 · 역할과, 내가 참가자인 끝나지 않은 기관 수업 (예정 시각 순, 최대 50개). 내가 ORG_ADMIN 인 기관에는 경고 수
+     * (PT-146 alertCount) 를 붙인다.
+     */
     public MyOrgs me(long userId) {
         Map<Long, MyOrg> orgs = new LinkedHashMap<>();
         for (Membership m : store.activeMemberships(userId)) {
-            orgs.computeIfAbsent(m.orgId(), id -> new MyOrg(id, m.orgName(), new ArrayList<>())).roles()
+            orgs.computeIfAbsent(m.orgId(), id -> new MyOrg(id, m.orgName(), new ArrayList<>(), 0)).roles()
                     .add(m.orgRole());
         }
-        List<MyOrg> list = orgs.values().stream().map(o -> new MyOrg(o.orgId(), o.name(), List.copyOf(o.roles())))
+        List<Long> adminOrgs = orgs.values().stream().filter(o -> o.roles().contains(OrgRole.ORG_ADMIN))
+                .map(MyOrg::orgId).toList();
+        Map<Long, Long> alerts = store.teacherMissingCounts(adminOrgs);
+        List<MyOrg> list = orgs.values().stream().map(o -> new MyOrg(o.orgId(), o.name(), List.copyOf(o.roles()),
+                        o.roles().contains(OrgRole.ORG_ADMIN) ? alerts.getOrDefault(o.orgId(), 0L) : 0L))
                 .toList();
         return new MyOrgs(list, store.upcoming(userId, UPCOMING_LIMIT));
     }

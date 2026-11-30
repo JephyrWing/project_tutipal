@@ -52,7 +52,12 @@ tasks.named('test') {
     exclude '**/ConversationRetentionPostgresTest.class'
     exclude '**/MaterialReconciliationPostgresTest.class'
     exclude '**/DemoSeedPostgresTest.class'
+    exclude '**/AdminUsersPostgresTest.class'
     exclude '**/OrgStorePostgresTest.class'
+    exclude '**/SchemaIntegrityPostgresTest.class'
+    exclude '**/AttendancePostgresTest.class'
+    exclude '**/OrgImportPostgresTest.class'
+    exclude '**/QuizPredraftStorePostgresTest.class'
 }
 
 tasks.register('materialDbTest', Test) {
@@ -112,6 +117,29 @@ tasks.register('conversationDbTest', Test) {
     include '**/ConversationRetentionPostgresTest.class'
 }
 
+// V31 스키마 정합성: 사본 컬럼(자료 조각 수업 · 기억 사용자 · 초안 수업) 복합 FK, CASCADE 유지, 숨김 기록 수업 FK,
+// 추가 FK 인덱스를 일회용 PostgreSQL 에서 확인한다. SCHEMA_TEST_DB_URL=jdbc:postgresql://127.0.0.1:PORT/tutipal_schema_e2e,
+// SCHEMA_TEST_DB_ALLOW_RESET=disposable, SCHEMA_TEST_DB_PASSWORD. Flyway clean 을 먼저 한다.
+tasks.register('schemaDbTest', Test) {
+    description = 'Runs V31 schema integrity checks against disposable PostgreSQL/pgvector'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform()
+    include '**/SchemaIntegrityPostgresTest.class'
+}
+
+// PT-135: V30 출석 기록(제약 · CASCADE), 열기/닫기 SQL(학생만 · 진행 중 수업만 · 동시 첫 참여 1행), 체류 누적, 정리 작업,
+// 명단/이력 조회, 보관 삭제, 탈퇴 익명화 뒤 보존을 일회용 PostgreSQL 에서 확인한다.
+// ATTENDANCE_TEST_DB_URL=jdbc:postgresql://127.0.0.1:PORT/tutipal_attendance_e2e, ATTENDANCE_TEST_DB_ALLOW_RESET=disposable,
+// ATTENDANCE_TEST_DB_PASSWORD. env 누락은 skip 대신 실패한다.
+tasks.register('attendanceDbTest', Test) {
+    description = 'Runs PT-135 attendance storage, concurrency and retention checks against disposable PostgreSQL'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform()
+    include '**/AttendancePostgresTest.class'
+}
+
 // PT-56: 시연 시드(infra/seed/demo-seed.sql · demo-seed-reset.sql)를 일회용 PostgreSQL 에서 컨테이너의 psql 로 실행해
 // 신규 적재 · 재실행 멱등 · 기존 dev 계정 보존 · 리셋 후 재적재 · 실패 시 롤백 · 로컬 가드를 확인한다.
 // SEED_TEST_DB_URL=jdbc:postgresql://127.0.0.1:PORT/tutipal_seed_e2e, SEED_TEST_DB_ALLOW_RESET=disposable,
@@ -124,6 +152,17 @@ tasks.register('seedDbTest', Test) {
     include '**/DemoSeedPostgresTest.class'
 }
 
+// PT-104 / PT-121: V28 제약 · 사용자 목록 검색 · 정지 만료 기준(로그인 재확인과 같음) · 운영 지정 SQL · 관리자 교차 회수 직렬화를
+// 일회용 PostgreSQL 에서 확인한다. ADMIN_USERS_TEST_DB_URL=jdbc:postgresql://127.0.0.1:PORT/tutipal_admin_users_e2e,
+// ADMIN_USERS_TEST_DB_ALLOW_RESET=disposable, ADMIN_USERS_TEST_DB_PASSWORD. Flyway clean 을 먼저 한다.
+tasks.register('adminUsersDbTest', Test) {
+    description = 'Runs PT-104 admin user management storage checks against disposable PostgreSQL'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform()
+    include '**/AdminUsersPostgresTest.class'
+}
+
 // PT-134: V29 기관 테이블 · 회차 수업 열 · OrgStore SQL 을 일회용 PostgreSQL 에서 확인한다. env 누락은 skip 대신 실패한다.
 // ORG_TEST_DB_URL=jdbc:postgresql://127.0.0.1:PORT/tutipal_org_e2e, ORG_TEST_DB_ALLOW_RESET=disposable,
 // ORG_TEST_DB_PASSWORD (user tutipal_org_e2e). Flyway clean 을 먼저 한다.
@@ -133,6 +172,28 @@ tasks.register('orgDbTest', Test) {
     classpath = sourceSets.test.runtimeClasspath
     useJUnitPlatform()
     include '**/OrgStorePostgresTest.class'
+}
+
+// PT-136: V32 가져오기 테이블과 미리보기 → 반영 흐름(실제 OrgStore · OrgRosterService)을 일회용 PostgreSQL 에서 확인한다.
+// IMPORT_TEST_DB_URL=jdbc:postgresql://127.0.0.1:PORT/tutipal_import_e2e, IMPORT_TEST_DB_ALLOW_RESET=disposable,
+// IMPORT_TEST_DB_PASSWORD (user tutipal_import_e2e). Flyway clean 을 먼저 한다. env 누락은 skip 대신 실패한다.
+tasks.register('orgImportDbTest', Test) {
+    description = 'Runs PT-136 organization CSV import checks against disposable PostgreSQL'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform()
+    include '**/OrgImportPostgresTest.class'
+}
+
+// PT-138: V33 사전 퀴즈 초안 테이블 · QuizPredraftStore SQL 을 일회용 PostgreSQL 에서 확인한다. env 누락은 실패한다.
+// PREDRAFT_TEST_DB_URL=jdbc:postgresql://127.0.0.1:PORT/tutipal_predraft_e2e, PREDRAFT_TEST_DB_ALLOW_RESET=disposable,
+// PREDRAFT_TEST_DB_PASSWORD (user tutipal_predraft_e2e). Flyway clean 을 먼저 한다.
+tasks.register('predraftDbTest', Test) {
+    description = 'Runs PT-138 quiz pre-draft storage checks against disposable PostgreSQL'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform()
+    include '**/QuizPredraftStorePostgresTest.class'
 }
 
 // PT-86: RAG 평가 하네스 (src/ragEval). test · build 에 포함되지 않는다. 사용법은 docs/PT-86_RAG_EVAL.md

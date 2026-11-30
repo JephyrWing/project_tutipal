@@ -18,6 +18,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -25,6 +26,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import com.my.tutipal_back.org.OrgStore.CourseFields;
 import com.my.tutipal_back.sessions.entity.SessionRole;
 import com.my.tutipal_back.sessions.entity.SessionStatus;
+import com.my.tutipal_back.users.repository.AccountCleanup;
 
 /**
  * PT-134 V29 and OrgStore SQL against a disposable PostgreSQL: dedicated Gradle task orgDbTest only (excluded from
@@ -44,6 +46,7 @@ class OrgStorePostgresTest {
     private static final AtomicInteger CODES = new AtomicInteger();
     private static final Instant NOW = Instant.now().truncatedTo(ChronoUnit.SECONDS);
 
+    private static DriverManagerDataSource dataSource;
     private static JdbcTemplate jdbc;
     private static TransactionTemplate tx;
     private OrgStore store;
@@ -59,7 +62,7 @@ class OrgStorePostgresTest {
         if (password == null || password.isBlank()) {
             throw new IllegalStateException("Missing disposable DB password");
         }
-        DriverManagerDataSource dataSource = new DriverManagerDataSource(url, "tutipal_org_e2e", password);
+        dataSource = new DriverManagerDataSource(url, "tutipal_org_e2e", password);
         Flyway.configure().dataSource(dataSource).cleanDisabled(false).load().clean();
         Flyway.configure().dataSource(dataSource).target("27").load().migrate();
         jdbc = new JdbcTemplate(dataSource);
@@ -215,9 +218,13 @@ class OrgStorePostgresTest {
         participant(ended, STUDENT, "STUDENT");
 
         assertThat(store.liveSessionsOfCourses(List.of(course))).containsExactly(dueOpen, future, overdue);
-        assertThat(store.liveSessionsOwnedBy(List.of(course), TEACHER)).containsExactly(dueOpen, future, overdue);
-        assertThat(store.liveSessionsOwnedBy(List.of(course), ADMIN)).isEmpty();
         assertThat(store.scheduledSessionsOfCourse(course)).containsExactly(dueOpen, future);
+        // withdrawal: only SCHEDULED org rooms of the owner (not the OPEN room)
+        assertThat(store.scheduledOrgRoomsOwnedBy(TEACHER)).extracting(OrgStore.OwnedRoom::sessionId)
+                .containsExactly(dueOpen, future);
+        assertThat(store.scheduledOrgRoomsOwnedBy(ADMIN)).isEmpty();
+        List<OrgStore.MemberRow> teacherRows = tx.execute(s -> store.liveMembershipsOf(TEACHER));
+        assertThat(teacherRows).extracting(OrgStore.MemberRow::id).containsExactly(teacher);
         assertThat(store.dueToOpen(NOW.plus(Duration.ofMinutes(10)), 10)).containsExactly(dueOpen);
         assertThat(store.dueToEnd(NOW, 10)).containsExactly(overdue);
         // personal rooms are never touched by the scheduler
@@ -253,6 +260,116 @@ class OrgStorePostgresTest {
         assertThat(store.coursesOfMember(student)).isEmpty();
         store.archiveCourse(course, NOW);
         assertThat(store.courses(org).getFirst().archived()).isTrue();
+    }
+
+    @Test
+    void teacherGraceMarksSchedulerSelectionsAlertsAndWithdrawal() {
+        long org = store.insertOrg("유예 학원", "Asia/Seoul", ADMIN, NOW);
+        long otherOrg = store.insertOrg("다른 학원", "Asia/Seoul", ADMIN, NOW);
+        long teacher = store.insertMember(org, TEACHER, OrgRole.ORG_TEACHER, null, "선생님", OrgMemberStatus.ACTIVE,
+                null, null, NOW);
+        long invitedTeacher = store.insertMember(org, null, OrgRole.ORG_TEACHER, null, "미연결",
+                OrgMemberStatus.INVITED, null, null, NOW);
+        long goneTeacher = store.insertMember(org, WITHDRAWN, OrgRole.ORG_TEACHER, null, "탈퇴",
+                OrgMemberStatus.ACTIVE, null, null, NOW);
+        long course = store.insertCourse(org, fields("유예 강좌", teacher), NOW);
+        long taught = store.insertCourse(org, fields("담당 있는 강좌", teacher), NOW);
+        long invitedCourse = store.insertCourse(org, fields("미연결 담당", invitedTeacher), NOW);
+        long goneCourse = store.insertCourse(org, fields("탈퇴 담당", goneTeacher), NOW);
+        long archived = store.insertCourse(org, fields("보관", null), NOW);
+        long other = store.insertCourse(otherOrg, fields("다른 기관", null), NOW);
+
+        // a course with a linked active teacher is never marked; unlinked / withdrawn / no teacher are
+        assertThat(store.markTeacherMissing(List.of(course, taught), NOW)).isEmpty();
+        store.clearTeacher(teacher, NOW);
+        store.updateCourse(taught, fields("담당 있는 강좌", teacher), NOW);
+        List<OrgStore.CourseRow> lockedFour = tx.execute(
+                status -> store.lockCourses(List.of(course, taught, invitedCourse, goneCourse)));
+        assertThat(lockedFour).hasSize(4);
+        assertThat(store.markTeacherMissing(List.of(course, taught, invitedCourse, goneCourse, archived, other), NOW))
+                .extracting(OrgStore.CourseRef::id)
+                .containsExactlyInAnyOrder(course, invitedCourse, goneCourse, archived, other);
+        // already waiting: the first timestamp stays
+        assertThat(store.markTeacherMissing(List.of(course), NOW.plusSeconds(60))).isEmpty();
+        assertThat(since(course, false)).isEqualTo(NOW);
+        assertThat(since(course, true)).isEqualTo(NOW);
+        assertThat(since(taught, true)).isNull();
+        assertThat(since(424242L, true)).isNull();
+
+        Instant soon = NOW.plus(Duration.ofMinutes(5));
+        Instant later = NOW.plus(Duration.ofDays(1));
+        long waitingSoon = room(org, course, soon, soon.plus(Duration.ofMinutes(50)), "SCHEDULED", null);
+        long waitingLater = room(org, course, later, later.plus(Duration.ofMinutes(50)), "SCHEDULED", null);
+        long waitingEnded = room(org, course, NOW.minus(Duration.ofHours(2)), NOW.minus(Duration.ofHours(1)),
+                "SCHEDULED", null);
+        long openOverdue = room(org, course, NOW.minus(Duration.ofHours(3)), NOW.minus(Duration.ofMinutes(30)),
+                "OPEN", null);
+        long cancelled = room(org, course, NOW.plus(Duration.ofDays(2)), NOW.plus(Duration.ofDays(2)).plusSeconds(60),
+                "CANCELLED", NOW);
+        long taughtSoon = room(org, taught, soon, soon.plus(Duration.ofMinutes(50)), "SCHEDULED", null);
+        long archivedRoom = room(org, archived, later, later.plus(Duration.ofMinutes(50)), "SCHEDULED", null);
+        room(otherOrg, other, later, later.plus(Duration.ofMinutes(50)), "SCHEDULED", null);
+        store.archiveCourse(archived, NOW);
+
+        // scheduler: a waiting course's rooms are never opened, its ended-but-unopened room is not "ended" either
+        assertThat(store.dueToOpen(NOW.plus(Duration.ofMinutes(10)), 10)).containsExactly(taughtSoon);
+        assertThat(store.dueToEnd(NOW, 10)).containsExactly(openOverdue);
+        assertThat(store.teacherlessScheduledSessions(List.of(course, taught)))
+                .containsExactly(waitingSoon, waitingLater, waitingEnded);
+        // grace not over yet: only the room whose end time passed; once over: every still-SCHEDULED room
+        assertThat(store.teacherlessDueToCancel(NOW.minus(Duration.ofDays(3)), NOW, 10)).containsExactly(waitingEnded);
+        assertThat(store.teacherlessDueToCancel(NOW, NOW, 100)).doesNotContain(openOverdue, cancelled, taughtSoon)
+                .contains(waitingSoon, waitingLater, waitingEnded, archivedRoom);
+        assertThat(store.room(waitingSoon)).get().satisfies(r -> {
+            assertThat(r.orgId()).isEqualTo(org);
+            assertThat(r.courseId()).isEqualTo(course);
+            assertThat(r.scheduledEndAt()).isEqualTo(soon.plus(Duration.ofMinutes(50)));
+        });
+        assertThat(store.room(LEGACY_OPEN)).isEmpty();
+        // an org room without a course (not made by the app) is still ended by the scheduler (no NULL surprise)
+        long courseless = jdbc.queryForObject("""
+                INSERT INTO study_sessions(created_at, updated_at, title, topic, invite_code, owner_id, org_id,
+                    scheduled_at, scheduled_end_at, status, ai_retention_days)
+                VALUES (now(), now(), 'no course', '수학', 'RNOC01', ?, ?, ?, ?, 'SCHEDULED', 30) RETURNING id
+                """, Long.class, TEACHER, org, utc(NOW.minus(Duration.ofHours(4))),
+                utc(NOW.minus(Duration.ofHours(3))));
+        assertThat(store.dueToEnd(NOW, 10)).containsExactly(courseless, openOverdue);
+        jdbc.update("UPDATE study_sessions SET status = 'ENDED', ended_at = now() WHERE id = ?", courseless);
+
+        // alerts: only this org, not archived, only courses with SCHEDULED rooms left
+        assertThat(store.teacherMissingCourses(org)).singleElement().satisfies(a -> {
+            assertThat(a.courseId()).isEqualTo(course);
+            assertThat(a.title()).isEqualTo("유예 강좌");
+            assertThat(a.missingSince()).isEqualTo(NOW);
+            assertThat(a.affected()).isEqualTo(3);
+            assertThat(a.nextAt()).isEqualTo(NOW.minus(Duration.ofHours(2)));
+        });
+        assertThat(store.teacherMissingCounts(List.of(org, otherOrg))).containsEntry(org, 1L)
+                .containsEntry(otherOrg, 1L);
+        assertThat(store.teacherMissingCounts(List.of())).isEmpty();
+
+        // withdrawal: the owned-session query skips SCHEDULED org rooms (left to the grace), keeps the OPEN one
+        assertThat(store.scheduledOrgRoomsOwnedBy(TEACHER)).extracting(OrgStore.OwnedRoom::courseId)
+                .contains(course, taught);
+        assertThat(new AccountCleanup(JdbcClient.create(dataSource)).openOwnedSessionIds(TEACHER))
+                .containsExactly(openOverdue);
+
+        // a linked teacher is assigned: the mark is cleared once, alerts disappear, the scheduler may open again
+        assertThat(store.clearTeacherMissing(List.of(course, taught), NOW)).extracting(OrgStore.CourseRef::id)
+                .containsExactly(course);
+        assertThat(store.clearTeacherMissing(List.of(course), NOW)).isEmpty();
+        assertThat(store.teacherMissingCourses(org)).isEmpty();
+        assertThat(store.dueToOpen(NOW.plus(Duration.ofMinutes(10)), 10)).containsExactly(waitingEnded, waitingSoon,
+                taughtSoon);
+        assertThat(store.dueToEnd(NOW, 10)).containsExactly(waitingEnded, openOverdue);
+    }
+
+    private Instant since(long courseId, boolean share) {
+        return tx.execute(status -> store.lockTeacherMissingSince(courseId, share));
+    }
+
+    private static CourseFields fields(String title, Long teacherMember) {
+        return new CourseFields(title, "수학", teacherMember, null, null, 50, null, null, 30);
     }
 
     @Test

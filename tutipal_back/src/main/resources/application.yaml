@@ -78,6 +78,16 @@ tutipal:
   materials:
     # char800-v1 (기존 문단·800자) | section-v1 (제목 경로·문장 단위). 바꾸면 docs/RAG_REINDEX.md
     chunker: char800-v1
+  # PT-121 운영 지정 관리자: provider:providerId 를 쉼표로 (예: google:1234,kakao:5678). 로그인 · 시작 때 ADMIN 으로 올린다.
+  # 값은 환경 변수로만 넣고 커밋하지 않는다. 절차: docs/OPERATIONS_POLICY.md "관리자 지정"
+  admin:
+    bootstrap: ${TUTIPAL_ADMIN_BOOTSTRAP:}
+  # PT-135 출석. 수업 시작(SessionStartTimeResolver: 기관 수업은 scheduled_at, 개인 수업은 방을 연 시각) + late-after 보다 늦게 처음 들어오면 지각
+  attendance:
+    late-after: 10m
+    # 끝난 지 N일 지난 수업의 출석 기록을 매시간 배치 삭제 (제안값, docs/OPERATIONS_POLICY.md 3). 지난 수업은 조회에서도 빠진다
+    retention-days: 90
+    retention-batch-size: 500
 
 app:
   # local 프로필(prod 제외)에서만 true 허용. 그 밖에서 true 면 DevLoginGuard 가 시작을 막는다.
@@ -170,10 +180,33 @@ app:
     claim-code-ttl: 14d
     # 미리 만든 회차 수업을 시작 몇 분 전에 열지 (SCHEDULED -> OPEN). 끝 예정 시각에 자동 종료
     open-before: ${ORG_ROOM_OPEN_BEFORE:10m}
-    # 열기 · 닫기 작업 주기
+    # 열기 · 닫기 · 담당 미지정 회차 취소 작업 주기
     schedule-interval: 1m
     # 강좌 일정으로 한 번에 만들 수 있는 회차 수
     max-generated-occurrences: 200
+    # PT-146 담당 선생님이 없어진 강좌의 열리지 않은 회차를 남겨 두는 기간 (PM 2026-11-30: 3일, 지나면 취소)
+    teacher-grace: ${ORG_TEACHER_GRACE:3d}
+    # PT-136 명단 · 강좌 CSV 가져오기 (미리보기 → 반영)
+    import:
+      # 올릴 수 있는 CSV 크기 (multipart 한도 10MB 보다 작게)
+      max-file-size: 1MB
+      # 머리글을 뺀 데이터 줄 수 상한
+      max-rows: 1000
+      max-students-per-course: 500
+      # 미리보기를 반영할 수 있는 시간 (반영 기록도 반영 뒤 이 시간만 보관, 그 뒤 정리 작업이 지움)
+      batch-ttl: 1h
+      cleanup-interval: 10m
+  # PT-138 기관 회차 수업의 사전 퀴즈 초안 (선생님이 켠 수업만, 기존 AI 문제 만들기 · 선생님 QUIZ_GENERATE 한도)
+  quiz:
+    predraft:
+      # 한 번에 만드는 초안 수 (1..5, 초안 하나 = AI 문제 만들기 1회)
+      count: 3
+      # 수업 시작 이만큼 전부터 만든다
+      window: 24h
+      # 다가오는 수업을 훑는 주기 (자료 인덱싱 직후에도 바로 시도한다)
+      scan-interval: 5m
+      # 이보다 오래 "만드는 중" 이면 실패로 표시
+      stale-after: 30m
   livekit:
     api-key: ${LIVEKIT_API_KEY:}
     api-secret: ${LIVEKIT_API_SECRET:}

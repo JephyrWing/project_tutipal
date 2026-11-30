@@ -39,6 +39,11 @@ export default function AppShell() {
           </NavLink>
         )}
         {me?.role === 'ADMIN' && (
+          <NavLink to="/admin/users" className="side-item" title="사용자 관리" aria-label="사용자 관리">
+            <Icon name="users" />
+          </NavLink>
+        )}
+        {me?.role === 'ADMIN' && (
           <NavLink to="/admin/orgs" className="side-item" title="기관 관리" aria-label="기관 관리">
             <Icon name="school" />
           </NavLink>
