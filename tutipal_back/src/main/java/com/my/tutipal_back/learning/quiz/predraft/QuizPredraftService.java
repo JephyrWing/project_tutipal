@@ -63,6 +63,7 @@ public class QuizPredraftService {
     static final String SESSION_CHANGED = "수업이 끝났거나 담당 선생님이 바뀌어 초안을 저장하지 않았어요";
     static final String STALE = "초안을 만드는 중에 서버가 멈췄어요. 직접 만들어 주세요";
     static final String TURNED_OFF = "사전 퀴즈 초안을 꺼서 만들기를 멈췄어요";
+    static final String STARTED = "초안을 만드는 동안 수업이 시작돼 저장하지 않았어요. 직접 만들어 주세요";
 
     private final QuizPredraftStore store;
     private final QuizDraftApprovalRepository drafts;
@@ -212,7 +213,11 @@ public class QuizPredraftService {
                 // 수업 종료와 같은 행 잠금. 끝났거나 선생님이 바뀌었으면 예외 → 롤백 → 아래에서 FAILED.
                 sessions.requireActiveTeacherForQuizWrite(claim.teacherId(), claim.sessionId());
                 if (!store.enabled(claim.sessionId())) {
-                    throw new TurnedOff();
+                    throw new TurnedOff(TURNED_OFF);
+                }
+                // 사전 초안은 시작 전 준비용: AI 응답이 시작 시각 뒤에 왔으면 저장하지 않는다.
+                if (store.session(claim.sessionId()).filter(s -> available(s, clock.instant())).isEmpty()) {
+                    throw new TurnedOff(STARTED);
                 }
                 for (QuizDraft draft : made) {
                     drafts.save(QuizDraftApproval.predraft(claim.sessionId(), claim.teacherId(), claim.runId(), draft));
@@ -225,7 +230,7 @@ public class QuizPredraftService {
             finish(claim, RunStatus.FAILED, 0, SESSION_CHANGED);
             return;
         } catch (TurnedOff e) {
-            finish(claim, RunStatus.FAILED, 0, TURNED_OFF);
+            finish(claim, RunStatus.FAILED, 0, e.reason);
             return;
         }
         events.toTeacher(claim.sessionId(), "quizPredraft", claim.sessionId());
@@ -267,10 +272,13 @@ public class QuizPredraftService {
                 r.finishedAt() == null ? r.startedAt() : r.finishedAt(), mine);
     }
 
-    /** 저장 트랜잭션 안에서 꺼진 것을 확인함 → 롤백. */
+    /** 저장 트랜잭션 안에서 꺼졌거나 수업이 시작된 것을 확인함 → 롤백 후 reason 으로 FAILED. */
     private static final class TurnedOff extends RuntimeException {
-        TurnedOff() {
+        private final String reason;
+
+        TurnedOff(String reason) {
             super(null, null, false, false);
+            this.reason = reason;
         }
     }
 

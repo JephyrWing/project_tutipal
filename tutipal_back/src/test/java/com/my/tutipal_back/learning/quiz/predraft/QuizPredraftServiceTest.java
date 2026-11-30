@@ -85,6 +85,7 @@ class QuizPredraftServiceTest {
         useQuota(20);
         when(sessions.chatSettings(TEACHER, SESSION)).thenReturn(SETTINGS);
         when(store.enabled(SESSION)).thenReturn(true);
+        when(store.session(SESSION)).thenReturn(Optional.of(upcoming(SessionStatus.SCHEDULED)));
         when(store.sampleChunks(RUN, 3)).thenReturn(List.of("반복문 for", "조건문 if", "배열 index"));
         when(store.finish(anyLong(), any(), anyInt(), any(), any())).thenReturn(true);
         when(drafts.save(any())).thenAnswer(call -> call.getArgument(0));
@@ -340,6 +341,19 @@ class QuizPredraftServiceTest {
         verify(sessions).requireActiveTeacherForQuizWrite(TEACHER, SESSION);
         verify(drafts, never()).save(any());
         verify(store).finish(eq(RUN), eq(RunStatus.FAILED), eq(0), eq(QuizPredraftService.TURNED_OFF), any());
+    }
+
+    @Test
+    void aiAnswerArrivingAfterTheStartIsNotSaved() {
+        when(store.claim(eq(SESSION), any(), any())).thenReturn(Optional.of(CLAIM));
+        aiAnswers();
+        when(store.session(SESSION)).thenReturn(Optional.of(
+                new SessionRow(SESSION, 5L, TEACHER, NOW.minusSeconds(1), SessionStatus.OPEN, false)));
+
+        service.runIfDue(SESSION);
+
+        verify(drafts, never()).save(any());
+        verify(store).finish(eq(RUN), eq(RunStatus.FAILED), eq(0), eq(QuizPredraftService.STARTED), any());
     }
 
     @Test
