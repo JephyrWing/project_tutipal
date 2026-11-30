@@ -5,7 +5,8 @@ const {
 const { finishBrowserLogin, startBrowserLogin } = require('./applogin.cjs')
 const { capture, listSources, loadSettings, saveSettings, targetStatus, previewSource, cancelPreview, cancelAnalysisCapture, stopAnalysis } = require('./screen.cjs')
 const { chooseShareSource, forwardDraw, installDisplayMediaHandler, showOverlay,
-  helpShareSources, prepareHelpShare, setHelpShareVideoSize } = require('./share.cjs')
+  helpShareSources, prepareHelpShare, setHelpShareVideoSize, ownsHelpShareTarget } = require('./share.cjs')
+const { createHelpShareTray } = require('./helpShareTray.cjs')
 const { startBridge } = require('./bridge.cjs')
 const { loadServerUrl } = require('./serverConfig.cjs')
 const { createFocusCollector } = require('./focusCollector.cjs')
@@ -30,6 +31,15 @@ let mainWindow = null
 let widgetWindow = null
 let tray = null
 let screenReturnPath = '/'
+const helpShareTray = createHelpShareTray({
+  isTarget: ownsHelpShareTarget,
+  onChange: () => refreshTray(),
+  stopCapture: (owner, ticket) => {
+    chooseShareSource(null)
+    showOverlay(false, BASE, webPreferences, bridge.own, harden)
+    if (!owner.isDestroyed()) owner.send('help-share-stop', ticket)
+  },
+})
 
 function stopScreenAnalysis() {
   screenReturnPath = '/'
@@ -107,6 +117,18 @@ function createMainWindow() {
   const notifyChatContext = () => widgetWindow?.webContents.send('widget-chat-context-changed')
   win.webContents.on('did-navigate', notifyChatContext)
   win.webContents.on('did-navigate-in-page', notifyChatContext)
+  let sharePage = '/'
+  win.webContents.on('did-navigate', (_event, url) => {
+    helpShareTray.stop(win.webContents)
+    sharePage = new URL(url).pathname
+  })
+  win.webContents.on('did-navigate-in-page', (_event, url) => {
+    const next = new URL(url).pathname
+    if (next !== sharePage) helpShareTray.stop(win.webContents)
+    sharePage = next
+  })
+  win.webContents.on('render-process-gone', () => helpShareTray.stop(win.webContents))
+  win.webContents.once('destroyed', () => helpShareTray.stop(win.webContents))
   void win.loadURL(BASE.href)
   win.on('closed', () => {
     mainWindow = null
@@ -159,6 +181,12 @@ function toggleWidget() {
 /** 화면이 보낸 요청은 우리 서버 페이지에서 온 것만 받는다 */
 function fromOurPage(event) {
   return isOurPage(event.senderFrame?.url ?? '')
+}
+
+function fromHelpShareOwner(event) {
+  return fromOurPage(event) && event.sender === mainWindow?.webContents
+    && event.senderFrame === event.sender.mainFrame
+    && /^\/sessions\/[1-9]\d*\/?$/.test(new URL(event.senderFrame.url).pathname)
 }
 
 /**
@@ -235,14 +263,23 @@ async function onDeepLink(url) {
 function createTray() {
   tray = new Tray(nativeImage.createFromPath(path.join(ASSETS, 'tray.png')))
   tray.setToolTip('TUTIPAL · AI 학습 도우미')
+  refreshTray()
+  tray.on('click', () => showMain())
+}
+
+function refreshTray() {
+  if (!tray || tray.isDestroyed()) return
+  const sharing = helpShareTray.state()
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: '열기', click: () => showMain() },
     { label: '캐릭터 위젯 보이기/숨기기', click: () => toggleWidget() },
     { label: '화면 분석 설정', click: openScreenConsent },
     { type: 'separator' },
+    { id: 'help-share-target', label: sharing.active ? `공유 중: ${sharing.name.replaceAll('&', '&&')}` : '개별 화면 공유 안 함', enabled: false },
+    { id: 'help-share-stop', label: '화면 공유 중지', enabled: sharing.active, click: () => helpShareTray.stop() },
+    { type: 'separator' },
     { label: '종료', click: () => app.quit() },
   ]))
-  tray.on('click', () => showMain())
 }
 
 // tutipal:// 을 이 앱으로 연결 (Windows: 사용자 레지스트리 HKCU 에 등록). 개발 모드는 electron.exe + 앱 폴더로 등록해야 함.
@@ -283,7 +320,10 @@ if (!app.requestSingleInstanceLock()) {
     })
     session.defaultSession.cookies.on('changed', (_event, cookie) => {
       const domain = cookie.domain?.replace(/^\./, '')
-      if (cookie.name === 'TUTIPAL_SESSION' && (!domain || BACKEND.hostname === domain || BACKEND.hostname.endsWith('.' + domain))) bridge.invalidateAuth()
+      if (cookie.name === 'TUTIPAL_SESSION' && (!domain || BACKEND.hostname === domain || BACKEND.hostname.endsWith('.' + domain))) {
+        helpShareTray.stop()
+        bridge.invalidateAuth()
+      }
     })
     // 권한은 화면 공유(display-capture, 우리 페이지에서만)만 허용. 카메라 · 마이크 · 알림 등은 모두 거절.
     // 실제로 어떤 창을 공유할지는 share.ts 의 setDisplayMediaRequestHandler 가 정한다
@@ -396,9 +436,20 @@ if (!app.requestSingleInstanceLock()) {
     // 4단계 화면공유: 공유할 창 고르기 → getDisplayMedia 허용, 학생 PC 그림 오버레이
     installDisplayMediaHandler(isOurPage)
     ipcMain.handle('help-share-sources', event => fromOurPage(event) ? helpShareSources() : [])
-    ipcMain.handle('help-share-prepare', (event, sourceId) => {
-      if (!fromOurPage(event)) throw new Error('공유 요청을 허용하지 않아요')
-      return prepareHelpShare(sourceId, event.sender)
+    ipcMain.handle('help-share-prepare', async (event, sourceId) => {
+      if (!fromHelpShareOwner(event)) throw new Error('공유 요청을 허용하지 않아요')
+      if (helpShareTray.state().active) throw new Error('현재 화면 공유를 먼저 중지해 주세요')
+      const target = await prepareHelpShare(sourceId, event.sender)
+      if (!fromHelpShareOwner(event)) {
+        chooseShareSource(null)
+        throw new Error('공유 요청이 취소됐어요')
+      }
+      const stopTicket = helpShareTray.prepare(event.sender, target)
+      if (!stopTicket) throw new Error('공유 상태를 준비하지 못했어요')
+      return { ...target, stopTicket }
+    })
+    ipcMain.on('help-share-state', (event, ticket, active) => {
+      if (fromHelpShareOwner(event)) helpShareTray.update(event.sender, ticket, active)
     })
     ipcMain.on('help-share-size', (event, sourceId, width, height) => {
       if (fromOurPage(event)) setHelpShareVideoSize(event.sender, sourceId, width, height)

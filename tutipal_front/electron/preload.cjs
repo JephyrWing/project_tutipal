@@ -43,6 +43,12 @@ contextBridge.exposeInMainWorld('desktop', {
   setShareSource: (id) => ipcRenderer.send('share-source', id),
   helpShareSources: () => ipcRenderer.invoke('help-share-sources'),
   prepareHelpShare: id => ipcRenderer.invoke('help-share-prepare', id),
+  setHelpShareState: (ticket, active) => ipcRenderer.send('help-share-state', ticket, active),
+  onHelpShareStop: cb => {
+    const listener = (_event, ticket) => { if (typeof ticket === 'string') cb(ticket) }
+    ipcRenderer.on('help-share-stop', listener)
+    return () => ipcRenderer.removeListener('help-share-stop', listener)
+  },
   setHelpShareVideoSize: (id, width, height) => ipcRenderer.send('help-share-size', id, width, height),
   onHelpShareEnded: cb => {
     const listener = (_event, reason) => { if (typeof reason === 'string') cb(reason) }
