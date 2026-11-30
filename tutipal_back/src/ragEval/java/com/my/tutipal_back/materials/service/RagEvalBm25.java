@@ -19,10 +19,10 @@ import com.my.tutipal_back.rag.repository.InMemoryRagSearchRepository;
  */
 final class RagEvalBm25 {
 
-    private static final double K1 = 1.2;
-    private static final double B = 0.75;
-    private static final int TOP = 20;
-    private static final int RRF_K = 60;
+    static final double K1 = 1.2;
+    static final double B = 0.75;
+    static final int TOP = 20;
+    static final int RRF_K = 60;
 
     private RagEvalBm25() {
     }
@@ -102,48 +102,94 @@ final class RagEvalBm25 {
     }
 
     private static List<RagHit> bm25(String query, List<RagEvalMain.EvalChunk> docs) {
-        List<List<String>> tokens = docs.stream().map(d -> bigrams(d.content())).toList();
-        double avg = tokens.stream().mapToInt(List::size).average().orElse(1);
-        Map<String, Integer> df = new HashMap<>();
-        for (List<String> t : tokens) {
-            t.stream().distinct().forEach(term -> df.merge(term, 1, Integer::sum));
+        return new Index(docs).top(query, TOP);
+    }
+
+    private static List<RagHit> rrf(List<RagHit> a, List<RagHit> b) {
+        return rrf(a, b, RRF_K);
+    }
+
+    /**
+     * Char-bigram BM25 over one session's chunks (k1=1.2, b=0.75, idf = ln(1 + (N - n + 0.5) / (n + 0.5))). Built once
+     * per (session, chunker) for the sealed hybrid row; the arithmetic is the one the dev probe used, so both rank the
+     * same way. Hits carry the BM25 score in {@code similarity}; only chunks with score > 0 are returned.
+     */
+    static final class Index {
+        private final List<RagEvalMain.EvalChunk> docs;
+        private final List<Map<String, Integer>> tf = new ArrayList<>();
+        private final List<Integer> length = new ArrayList<>();
+        private final Map<String, Integer> df = new HashMap<>();
+        private final double avg;
+
+        Index(List<RagEvalMain.EvalChunk> docs) {
+            this.docs = List.copyOf(docs);
+            for (RagEvalMain.EvalChunk d : this.docs) {
+                List<String> tokens = bigrams(d.content());
+                Map<String, Integer> counts = new HashMap<>();
+                tokens.forEach(term -> counts.merge(term, 1, Integer::sum));
+                counts.keySet().forEach(term -> df.merge(term, 1, Integer::sum));
+                tf.add(counts);
+                length.add(tokens.size());
+            }
+            avg = length.stream().mapToInt(Integer::intValue).average().orElse(1);
         }
-        List<String> qTerms = bigrams(query).stream().distinct().toList();
-        record Scored(int index, double score) {
-        }
-        List<Scored> scored = new ArrayList<>();
-        for (int i = 0; i < docs.size(); i++) {
-            Map<String, Integer> tf = new HashMap<>();
-            tokens.get(i).forEach(term -> tf.merge(term, 1, Integer::sum));
+
+        double score(String query, int index) {
+            Map<String, Integer> counts = tf.get(index);
             double s = 0;
-            for (String term : qTerms) {
-                int f = tf.getOrDefault(term, 0);
+            for (String term : bigrams(query).stream().distinct().toList()) {
+                int f = counts.getOrDefault(term, 0);
                 if (f == 0) {
                     continue;
                 }
                 int n = df.getOrDefault(term, 0);
                 double idf = Math.log(1 + (docs.size() - n + 0.5) / (n + 0.5));
-                s += idf * f * (K1 + 1) / (f + K1 * (1 - B + B * tokens.get(i).size() / avg));
+                s += idf * f * (K1 + 1) / (f + K1 * (1 - B + B * length.get(index) / avg));
             }
-            if (s > 0) {
-                scored.add(new Scored(i, s));
-            }
+            return s;
         }
-        return scored.stream().sorted(Comparator.comparingDouble((Scored s) -> -s.score())).limit(TOP)
-                .map(s -> {
-                    RagEvalMain.EvalChunk c = docs.get(s.index());
-                    return new RagHit(c.filename(), c.page(), c.content(), s.score());
-                }).toList();
+
+        /** Top k chunks by score (> 0 only), descending; ties keep corpus order. */
+        List<RagHit> top(String query, int k) {
+            record Scored(int index, double score) {
+            }
+            List<Scored> scored = new ArrayList<>();
+            for (int i = 0; i < docs.size(); i++) {
+                double s = score(query, i);
+                if (s > 0) {
+                    scored.add(new Scored(i, s));
+                }
+            }
+            return scored.stream().sorted(Comparator.comparingDouble((Scored s) -> -s.score())).limit(Math.max(0, k))
+                    .map(s -> {
+                        RagEvalMain.EvalChunk c = docs.get(s.index());
+                        return new RagHit(c.filename(), c.page(), c.content(), s.score());
+                    }).toList();
+        }
     }
 
-    private static List<RagHit> rrf(List<RagHit> a, List<RagHit> b) {
+    /** Identity of a chunk across result lists (file, page, content). */
+    static String key(RagHit h) {
+        return h.filename() + "|" + h.page() + "|" + h.content();
+    }
+
+    /**
+     * Reciprocal rank fusion: score(d) = sum over the lists of 1 / (k + rank), rank from 1. Descending score; ties keep
+     * the order of first appearance (all of list a before list b). Returned hits are the first-seen instances.
+     */
+    static List<RagHit> rrf(List<RagHit> a, List<RagHit> b, int k) {
+        return rrf(List.of(a, b), k);
+    }
+
+    /** Same fusion over any number of lists (ties keep the order of first appearance, earlier lists first). */
+    static List<RagHit> rrf(List<List<RagHit>> lists, int k) {
         Map<String, Double> score = new LinkedHashMap<>();
         Map<String, RagHit> byKey = new HashMap<>();
-        for (List<RagHit> list : List.of(a, b)) {
+        for (List<RagHit> list : lists) {
             for (int i = 0; i < list.size(); i++) {
                 RagHit h = list.get(i);
-                String key = h.filename() + "|" + h.page() + "|" + h.content();
-                score.merge(key, 1.0 / (RRF_K + i + 1), Double::sum);
+                String key = key(h);
+                score.merge(key, 1.0 / (k + i + 1), Double::sum);
                 byKey.putIfAbsent(key, h);
             }
         }

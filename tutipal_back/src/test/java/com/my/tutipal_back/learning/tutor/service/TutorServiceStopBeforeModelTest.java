@@ -122,7 +122,7 @@ class TutorServiceStopBeforeModelTest {
     }
 
     @Test
-    void agentChatStoppedAfterARoundAlreadyRanIsCounted() {
+    void agentChatStoppedAfterResearchButBeforeOutputIsRefunded() {
         when(ai.agentStream(any(), any())).thenReturn(new AgentOutcome.NeedSearch("range 함수", Map.of("v", 1)));
         TutorService service = service(true);
         AtomicInteger beats = new AtomicInteger();
@@ -135,7 +135,7 @@ class TutorServiceStopBeforeModelTest {
         })).isSameAs(gone);
 
         verify(ai, times(1)).agentStream(any(), any());
-        assertThat(hasRoom(quota, USER, AiFeature.CHAT)).isFalse();
+        assertThat(hasRoom(quota, USER, AiFeature.CHAT)).isTrue();
     }
 
     @Test
