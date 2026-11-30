@@ -97,7 +97,7 @@ function RemoteScreen({ track, children }) {
 // ---------------- 수업 공유 (방 A) ----------------
 
 /** 목업 27 선생님: 내 화면을 세션 전체에 공유 */
-export function TeacherShareTab({ sessionId }) {
+export function TeacherShareTab({ sessionId, active = true, onShow }) {
   const desktop = window.desktop
   const getInfo = useCallback(() => screenshare.classToken(sessionId), [sessionId])
   const connection = useRoom(getInfo)
@@ -188,7 +188,7 @@ export function TeacherShareTab({ sessionId }) {
   }
 
   return (
-    <section className="card session-body live-body">
+    <section className="card session-body live-body" aria-label="수업 화면 공유">
       <div className="row-between">
         <div className="live-badges">
           <span className={`badge ${sharing ? 'badge-live' : 'badge-gray'}`}><span className={`dot${sharing ? '' : ' off'}`} /> {sharing ? '공유 중' : '공유 안 함'}</span>
@@ -196,10 +196,13 @@ export function TeacherShareTab({ sessionId }) {
         </div>
         {sharing
           ? <button className="btn btn-danger" onClick={() => void shareControl.current?.stop()}><Icon name="stop" size={18} /> 공유 중지</button>
-          : <button className="btn btn-primary" disabled={!room || starting || (!!desktop && !picked)} onClick={() => void start()}><Icon name="screen" size={18} /> {starting ? '공유 준비 중…' : '공유 시작'}</button>}
+          : active
+            ? <button className="btn btn-primary" disabled={!room || starting || (!!desktop && !picked)} onClick={() => void start()}><Icon name="screen" size={18} /> {starting ? '공유 준비 중…' : '공유 시작'}</button>
+            : <button className="btn btn-sm" onClick={onShow}>공유 설정</button>}
       </div>
       <ConnectionNotice {...connection} />
       {status && <p className="error-text">{status}</p>}
+      <div hidden={!active}>
       {desktop && !sharing && (
         <label className="field small-label">
           <span className="row-between">
@@ -216,6 +219,7 @@ export function TeacherShareTab({ sessionId }) {
       <div className={`screen-frame preview${sharing ? ' on' : ''}`}>
         <video ref={previewRef} autoPlay playsInline muted />
         {!sharing && <p className="muted screen-empty">공유를 시작하면 학생들이 보는 화면이 여기에 보여요</p>}
+      </div>
       </div>
     </section>
   )

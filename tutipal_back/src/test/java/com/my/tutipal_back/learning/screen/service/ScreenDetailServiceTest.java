@@ -1,8 +1,18 @@
 package com.my.tutipal_back.learning.screen.service;
 
-import static org.assertj.core.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.*;
-import static org.mockito.Mockito.*;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
@@ -13,8 +23,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.HttpStatus;
-import com.my.tutipal_back.ai.client.*;
-import com.my.tutipal_back.ai.quota.*;
+import com.my.tutipal_back.ai.client.AiClient;
+import com.my.tutipal_back.ai.client.AiSlots;
+import com.my.tutipal_back.ai.quota.AiFeature;
+import com.my.tutipal_back.ai.quota.AiQuota;
+import com.my.tutipal_back.ai.quota.AiQuotaFixtures;
+import com.my.tutipal_back.ai.quota.MutableClock;
 import com.my.tutipal_back.common.exception.ApiException;
 import com.my.tutipal_back.learning.screen.dto.ScreenRequest;
 import com.my.tutipal_back.sessions.dto.ChatSettings;
@@ -96,6 +110,33 @@ class ScreenDetailServiceTest {
         assertThatThrownBy(()->service.analyze(2L,new ScreenRequest(PNG,null,10L))).isInstanceOf(ApiException.class);
         verifyNoInteractions(ai);
         assertThat(AiQuotaFixtures.hasRoom(quota,2,AiFeature.SCREEN_AUTO)).isTrue();
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints={404,410})
+    @SuppressWarnings("unchecked")
+    void legacyQuestionAccessLostWhileWaitingNeverSendsImageAndRefunds(int status) {
+        when(slots.run(any(Supplier.class))).thenAnswer(i->{
+            when(sessions.requireActiveRole(2L,10L)).thenThrow(new ApiException(HttpStatus.valueOf(status),"권한 상실"));
+            return ((Supplier<?>)i.getArgument(0)).get();
+        });
+        assertThatThrownBy(()->service.describe(2L,new ScreenRequest(PNG,"질문",10L))).isInstanceOf(ApiException.class);
+        verifyNoInteractions(ai);
+        assertThat(AiQuotaFixtures.hasRoom(quota,2,AiFeature.SCREEN_MANUAL)).isTrue();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void legacyQuestionUsesPolicyAfterWaitingAndChargesOnce() {
+        when(sessions.chatSettings(2L,10L)).thenReturn(new ChatSettings("수학",2,false,true));
+        when(slots.run(any(Supplier.class))).thenAnswer(i->{
+            when(sessions.chatSettings(2L,10L)).thenReturn(new ChatSettings("수학",2,true,true));
+            return ((Supplier<?>)i.getArgument(0)).get();
+        });
+        when(ai.complete(anyString(),anyList(),eq(false))).thenReturn("힌트");
+        assertThat(service.describe(2L,new ScreenRequest(PNG,"질문",10L))).isEqualTo("힌트");
+        verify(ai).complete(contains("수업 학생의 정답 숨김 정책이 켜져 있다"),anyList(),eq(false));
+        assertThat(AiQuotaFixtures.hasRoom(quota,2,AiFeature.SCREEN_MANUAL)).isFalse();
     }
 
     @Test

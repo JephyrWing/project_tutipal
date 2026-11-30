@@ -5,12 +5,13 @@ import { screenResult } from './screenResult.js'
  * One widget's capture/analysis/recording lifetime. No image is retained here.
  * onPaused() is called whenever an automatic summary is skipped because the quota pause is still running.
  */
-export function createScreenAnalysis({ capture, describe, observe, onAnswer, onSuggestion, onGone, onError, onInvalidate = () => {}, onResult = () => {}, checkTarget = async () => ({ status: 'ok' }), onPaused = () => {}, now = Date.now }) {
+export function createScreenAnalysis({ capture, describe, observe, onAnswer, onSuggestion, onGone, onError, onInvalidate = () => {}, onResult = () => {}, checkTarget = async () => ({ status: 'ok' }), checkPolicy = null, onPaused = () => {}, now = Date.now }) {
   let revision = 0
   let running = false
   let deleting = false
   let flight = null
   let summary = null
+  let policyKey = null
   let retry = true
   let lastSeen = now()
   // Automatic summaries pause until the server quota frees up (429, timed on this clock). Questions are never paused.
@@ -19,6 +20,7 @@ export function createScreenAnalysis({ capture, describe, observe, onAnswer, onS
   function invalidate() {
     revision++
     summary = null
+    policyKey = null
     onResult(null)
     flight?.abort()
     flight = null
@@ -26,6 +28,20 @@ export function createScreenAnalysis({ capture, describe, observe, onAnswer, onS
     lastSeen = now()
     onSuggestion(null)
     onInvalidate()
+  }
+
+  // A pixel-identical frame is not proof that the class policy is still current.
+  async function policyIsCurrent(current) {
+    try {
+      const key = await checkPolicy()
+      if (!current()) return false
+      if (policyKey !== null && key !== policyKey) { invalidate(); return false }
+      policyKey = key
+      return true
+    } catch (error) {
+      if (current()) { invalidate(); onError(error, false) }
+      throw error
+    }
   }
 
   async function targetIsCurrent(current, sourceId) {
@@ -53,6 +69,7 @@ export function createScreenAnalysis({ capture, describe, observe, onAnswer, onS
       const current = () => running && !deleting && revision === ownRevision
       if (!current()) return undefined
       const snapshot = summary
+      if (checkPolicy && !await policyIsCurrent(current)) return undefined
       if (!await targetIsCurrent(current, snapshot?.sourceId)) return undefined
       return current() && summary === snapshot ? snapshot?.text : undefined
     },
@@ -61,6 +78,7 @@ export function createScreenAnalysis({ capture, describe, observe, onAnswer, onS
       const current = () => running && !deleting && revision === ownRevision
       if (!current()) return undefined
       const snapshot = summary
+      if (checkPolicy && !await policyIsCurrent(current)) return undefined
       if (!await targetIsCurrent(current, snapshot?.sourceId)) return undefined
       return current() && summary === snapshot ? snapshot?.result : undefined
     },
@@ -71,7 +89,7 @@ export function createScreenAnalysis({ capture, describe, observe, onAnswer, onS
       // A slow model must not prevent the next timer tick from detecting a closed target.
       if (flight) {
         if (!question) {
-          try { await targetIsCurrent(current) } catch { /* The active request also checks before publishing. */ }
+          try { if (!checkPolicy || await policyIsCurrent(current)) await targetIsCurrent(current) } catch { /* The active request also checks before publishing. */ }
         }
         return
       }
@@ -93,6 +111,7 @@ export function createScreenAnalysis({ capture, describe, observe, onAnswer, onS
         } catch { /* Recording failure must not break screen analysis. */ }
       }
       try {
+        if (checkPolicy && !await policyIsCurrent(current)) return
         const cap = await capture()
         if (!current()) return
         if (cap.status === 'off' || cap.status === 'gone') {
@@ -109,7 +128,7 @@ export function createScreenAnalysis({ capture, describe, observe, onAnswer, onS
           return
         }
         const answer = await describe(cap.image, question, controller.signal)
-        if (!current() || !await targetIsCurrent(current, cap.sourceId)) return
+        if (!current() || (checkPolicy && !await policyIsCurrent(current)) || !await targetIsCurrent(current, cap.sourceId)) return
         const result = screenResult(answer)
         // Only a successful automatic summary acknowledges the captured screen.
         // A question must not consume the next automatic summary either.

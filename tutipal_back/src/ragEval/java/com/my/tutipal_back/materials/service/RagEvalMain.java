@@ -31,10 +31,14 @@ import tools.jackson.databind.json.JsonMapper;
  * PT-86 RAG evaluation harness (Gradle task ragEval; not part of test/build). Commands:
  * <pre>
  * embed  --base-url URL --key K                 corpus chunks (both chunkers) + all queries -> embedding cache
- * search --split dev|sealed [--set v1|v2] --chunker C --mode cosine|rerank [--label L --candidates N
- *        --rerank-url URL --key K --timeout 10s --model M --force]  one result row (sealed v2 rows: "sealed-v2_*")
- * sealed-check [--set v1|v2] [--root DIR]     hash guard only
+ * search --split dev|sealed [--set v1|v2|v3] --chunker C --mode cosine|rerank|hybrid-rrf|hybrid3-rrf|hybrid3-rrf-rerank-a [--label L --candidates N
+ *        --rerank-url URL --key K --timeout 10s --model M --force]  one result row (sealed v2/v3 rows: "sealed-v2_*",
+ *        "sealed-v3_*")
+ * sealed-check [--set v1|v2|v3] [--root DIR]  hash guard only
+ * check-gold [--set v1|v2|v3 | --file NAME] [--threshold 0.6]  static gold/anchor/duplicate checks (no network)
+ * extract [--out DIR]                           extractor text per file/page (for writing queries)
  * bm25   --split dev --chunker C                 offline char-bigram BM25 + RRF(k=60) probe (dev only)
+ * graph-extract --chunker C [--model qwen3.5:4b --base-url URL]  entity/relation extraction cache (local Ollama)
  * </pre>
  * Embeddings are cached in build/rag-eval/cache keyed by (chunker, model, sha256(text)); search never calls the
  * embedding API. Results go to build/rag-eval/results.
@@ -64,8 +68,11 @@ public final class RagEvalMain {
             case "embed" -> embed(args);
             case "search" -> RagEvalSearch.run(args);
             case "bm25" -> RagEvalBm25.run(args);
+            case "graph-extract" -> RagEvalGraph.extract(args);
             case "chunks" -> chunkFingerprint();
             case "sealed-check" -> sealedCheckCommand(args);
+            case "check-gold" -> RagEvalGoldCheck.run(args);
+            case "extract" -> RagEvalGoldCheck.extract(args);
             default -> throw new IllegalArgumentException("unknown command " + argv[0]);
         }
     }
@@ -189,8 +196,12 @@ public final class RagEvalMain {
     }
 
     static List<Query> queries(String split) throws IOException {
+        return parseQueries(ROOT.resolve("queries-" + split + ".jsonl"));
+    }
+
+    static List<Query> parseQueries(Path file) throws IOException {
         List<Query> out = new ArrayList<>();
-        for (String line : Files.readAllLines(ROOT.resolve("queries-" + split + ".jsonl"), StandardCharsets.UTF_8)) {
+        for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
             if (line.isBlank()) {
                 continue;
             }
@@ -221,7 +232,8 @@ public final class RagEvalMain {
 
     /**
      * One frozen sealed query set. v1 = the 2026-11-25 set (rows "sealed_*"); v2 = the 2026-11-29 re-freeze with two
-     * queries rewritten (rows "sealed-v2_*"). Each set has its own hash file and its own frozen-decision section in
+     * queries rewritten (rows "sealed-v2_*"); v3 = v2's 30 lines unchanged + 60 new queries (rows "sealed-v3_*",
+     * frozen 2026-11-29 before any v3 measurement). Each set has its own hash file and its own frozen-decision section in
      * docs/PT-86_RAG_EVAL.md, and its rows (= run-once markers) never collide with the other set's rows.
      */
     record SealedSet(String id, String split, String queriesFile, String hashFile, String frozenHeading) {
@@ -229,24 +241,28 @@ public final class RagEvalMain {
                 "## 3. 동결 결정");
         static final SealedSet V2 = new SealedSet("v2", "sealed-v2", "queries-sealed-v2.jsonl", "sealed-v2.sha256",
                 "## 8. sealed-v2 동결 결정");
+        static final SealedSet V3 = new SealedSet("v3", "sealed-v3", "queries-sealed-v3.jsonl", "sealed-v3.sha256",
+                "## 11. sealed-v3 동결 결정");
+        static final List<SealedSet> ALL = List.of(V1, V2, V3);
 
-        /** --set v1|v2 (default v1, so the original commands keep their meaning). */
+        /** --set v1|v2|v3 (default v1, so the original commands keep their meaning). */
         static SealedSet of(String id) {
             return switch (id == null ? "v1" : id) {
                 case "v1" -> V1;
                 case "v2" -> V2;
-                default -> throw new IllegalArgumentException("unknown sealed set " + id + " (v1 | v2)");
+                case "v3" -> V3;
+                default -> throw new IllegalArgumentException("unknown sealed set " + id + " (v1 | v2 | v3)");
             };
         }
 
         static SealedSet ofSplit(String split) {
-            return V1.split.equals(split) ? V1 : V2.split.equals(split) ? V2 : null;
+            return ALL.stream().filter(s -> s.split.equals(split)).findFirst().orElse(null);
         }
     }
 
     /**
      * Effective split for search: "--split sealed --set v2" -> "sealed-v2" (queries-sealed-v2.jsonl, rows
-     * "sealed-v2_*"). --set is only meaningful for the sealed split.
+     * "sealed-v2_*"); likewise v3. --set is only meaningful for the sealed split.
      */
     static String split(Map<String, String> args) {
         String split = args.getOrDefault("split", "dev");
@@ -311,7 +327,7 @@ public final class RagEvalMain {
         return split + "_" + chunker + "_" + label + (rerank ? "_n" + candidates : "");
     }
 
-    /** sealed-check [--set v1|v2] [--root DIR]: same guard as a sealed search, without running anything. */
+    /** sealed-check [--set v1|v2|v3] [--root DIR]: same guard as a sealed search, without running anything. */
     private static void sealedCheckCommand(Map<String, String> args) throws IOException {
         Path root = Path.of(args.getOrDefault("root", ROOT.toString()));
         System.out.println("SEALED " + JSON.writeValueAsString(
@@ -367,7 +383,8 @@ public final class RagEvalMain {
         List<Doc> docs = corpus();
 
         List<String> queryTexts = new ArrayList<>();
-        for (String split : List.of("dev", "sealed", "sealed-v2")) {   // v2 adds only its two rewritten queries
+        // v2 adds only its two rewritten queries, v3 only its 60 new ones (the other texts are already cached)
+        for (String split : List.of("dev", "sealed", "sealed-v2", "sealed-v3")) {
             queries(split).forEach(q -> queryTexts.add(q.text().strip()));
         }
         String model = ai.embedWithModel(List.of(queryTexts.getFirst())).model();

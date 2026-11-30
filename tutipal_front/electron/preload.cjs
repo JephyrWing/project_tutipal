@@ -4,6 +4,7 @@ const { contextBridge, ipcRenderer } = require('electron')
 contextBridge.exposeInMainWorld('desktop', {
   isDesktop: true,
   openChat: (topic) => ipcRenderer.send('open-chat', typeof topic === 'string' ? topic : ''),
+  openConversation: id => ipcRenderer.invoke('open-conversation', id),
   getWidgetChatContext: () => ipcRenderer.invoke('widget-chat-context'),
   onWidgetChatContextChanged: cb => {
     const listener = () => cb()

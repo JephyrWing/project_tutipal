@@ -83,3 +83,18 @@ GAP-12 / FR-TUT-05 / NFR-SEC-11의 구현 원본. `docs/AI_WORKFLOW_CONTRACT.md`
 JUnit(`learning.conversation.*`, `AiClientSummarizeTest`)은 DB 없이 메모리 저장소와 SQL 문자열 검사로 확인한다(soft delete 필터·정리 SQL 모양·V21 컬럼/인덱스 문자열 포함, 실제 PostgreSQL 실행 계획은 확인 안 함). pytest `tests/test_agent_summarize.py`는 모델을 가짜로 바꿔 확인한다. node:test `tests/conversations.test.mjs`는 API 모듈과 화면 상태 함수다. 실제 PostgreSQL에서의 V21(CASCADE · 부분 UNIQUE) 적용, Playwright·Electron 실행, 실제 모델 요약 품질은 확인하지 않았다.
 
 보관 기간(PT-13): JUnit `ConversationRetentionTest`(메모리 저장소: 수업 만료 삭제 · 기간 안 유지 · 진행 중 수업 유지 · 0일 · NULL=90 · 저장 유지와 수업 기억 삭제 · 개인 30일 · 빈 대화 · 저장 해제), `JdbcConversationStoreRetentionSqlTest`(SQL 모양), `ConversationRetentionMigrationTest`(V24 문자열), `ConversationSaveToggleWebTest`(저장 토글 권한 · 응답 필드), `ConversationPersonalRetentionWebTest`(목록·상세·생성 응답의 `personalRetentionDays`가 설정값을 따름, Spring 바인딩 포함), `StudySessionAiRetentionTest` · `StudySessionAiRetentionWebTest`(필수 · 0..90 검증 400, 선생님만). 실제 PostgreSQL 검사는 `./gradlew conversationDbTest`(`ConversationRetentionPostgresTest`, `test`에서 제외, 일회용 DB `CONVERSATION_TEST_DB_URL=jdbc:postgresql://127.0.0.1:PORT/tutipal_conversation_e2e`, `CONVERSATION_TEST_DB_ALLOW_RESET=disposable`, `CONVERSATION_TEST_DB_PASSWORD`; env가 없으면 skip 대신 실패)로 V23 → 기존 수업 → V24 채움 · CHECK · 수업/개인 보관 삭제 · CASCADE · 저장 토글 · SKIP LOCKED · 기간 변경이 열린 수업 건너뛰기 · 정리 중 기간 변경 대기를 확인하며, CI `review-checks.yml`이 돌린다. node:test `tests/aiRetention.test.mjs`는 보관 기간 선택 · 안내 문구 · 저장 API다.
+
+
+## PT-124 저장 API의 화면 요약 (2026-11-29)
+
+PM10950/10952 승인. `POST /api/conversations/{id}/messages`에 선택 필드 `screenSummary`를 추가한다.
+문자열 최대4000 UTF-16 단위, 초과/숫자/boolean/배열/객체는400. 생략/null/빈 문자열은 허용하고 구형 요청은 그대로 동작한다.
+MessageRequest → ConversationTurnController → ConversationTurnService → ConversationService.prepareTurn에서
+해당 턴의 ChatRequest에만 전달한다. topic/sessionId는 서버 소유 대화에서 결정하며 client가 변경하지 않는다.
+요약 원문을 질문·대화DB·요약·기억에 저장하지 않는다. AI 답변에 화면 유래 내용이 포함될 수 있으므로
+화면 관련 정보가 전혀 저장되지 않는다고 안내하지 않는다. 다음 요청에서 요약이 없으면 null이며 이전 요약은 복원하지 않는다.
+
+동일 clientMessageId/content는 요약 변경 여부와 관계없이 기존 쌍을 먼저 재생한다(AI/CHAT 추가 없음).
+위젯 구현 시 같은 키와 같은 요약 snapshot을 재사용하고, 맥락 무효화 시 옛 요약을 사용하지 않는 책임은 화면에 있다.
+권한·동시턴·saved/done·중지·삭제·보관 조건은 기존 계약을 유지한다. 새 endpoint/migration 없음.
+이번 변경은 서버 최소 확장만이며 위젯 저장 전송·대화ID 수명·기록열기 IPC와 과거 출처/추천 복원은 포함하지 않는다.
