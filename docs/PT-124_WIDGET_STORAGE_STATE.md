@@ -24,6 +24,10 @@ Spring이 실제 소유권·참여·역할·종료를 계속 검사한다.
 getContext는 `{userId,role,topic,windowId,sessionId?}`를 반환한다.
 개인은 USER/ADMIN, 수업은 STUDENT와 양의 안전한 sessionId가 필요하다. TEACHER/불명확한 맥락은
 저장 경로에서 거절한다. UI는 교사를 기존 일반 채팅 경로로 연결해야 하며 개인 대화로 대체하지 않는다.
+STUDENT의 sessionId 생략/undefined/null은 개인 맥락이 아니다. 요약 조회·대화 생성·전송 전에
+오류를 알리고 대화ID/재시도 연결을 해제한다. 실패 후 재시도 또는 느린 생성 응답 뒤에 수업ID가
+사라져도 같은 검증을 적용한다. 이미 생성된 서버 행의 삭제나 생성 취소까지 보장하지 않는다.
+유효한 수업ID가 다시 확인된 뒤에도 자동 재전송하지 않고 새 명시 질문을 기다린다.
 주제는 필수30자, windowId는 동의한 선택 창의 불투명 ID다. getSummary는 호출 때마다
 선택 대상·분석 수명의 유효성을 검사하고, 사용할 수 없으면 throw해야 한다. 모듈은 캡처하지 않는다.
 
@@ -59,3 +63,14 @@ ID수명·snapshot·재시도·중복·맥락무효화·늦은응답·교사/권
 실제 모듈+API 클라이언트+모의 SSE를 함께 연결해 saved 유실 후 동일 본문 재시도도 검사한다.
 기존 대화/위젯 검사와 전체 프론트 단위/check/build를 함께 확인한다.
 실제 위젯 UI·IPC·Spring/DB/모델 연결 검증은 후속이다.
+
+## PR109 PM 보완 · 2026-11-30
+
+[PM 리뷰](https://github.com/JephyrWing/project_tutipal/pull/109#pullrequestreview-6103513883)와
+[보완 예약](https://gad03302.atlassian.net/browse/PT-124?focusedCommentId=11044)에 따라 학생 수업ID 누락을 차단했다.
+기존 구현에 신규 회귀검사를 먼저 실행해 실패를 확인하고, 검증 조건을 보완했다.
+PR115의 고정 a567a13cd760fcfaeef05d0d8a5404ea47d7e7a7에도 이전 모듈이 포함돼 있으므로
+후속 통합 시 이 수정 커밋을 포함해야 한다. PR115 원본·WidgetPage·어댑터는 수정하지 않았다.
+어댑터는 이미 학생 sessionId 필수 여부를 검사하고 전송/재시도 버튼을 비활성화한다.
+이 독립 모듈의 오류는 onError로 전달되며 UI 권한 검사와 서버의 권한 검사를 대체하지 않는다.
+중지·저장 경합 및 최신 develop의 실제 종단 검사는 이번 수정으로 완료되지 않는다.
