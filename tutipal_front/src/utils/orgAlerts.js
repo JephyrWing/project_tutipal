@@ -12,7 +12,35 @@ export function remainingText(deleteAt, now = Date.now()) {
   return `${rest}분 남음`
 }
 
-/** /api/orgs/me 의 orgs[].alertCount 합 (기관 관리자일 때만 0 보다 크다). */
-export function totalAlertCount(mine) {
-  return (mine?.orgs ?? []).reduce((sum, org) => sum + (Number.isFinite(org.alertCount) ? org.alertCount : 0), 0)
+/** /api/orgs/me 의 orgs[].alertCount 를 기관별로 ({ orgId: 수 }). 기관 관리자가 아닌 기관은 0. */
+export function alertCountsByOrg(mine) {
+  const counts = {}
+  for (const org of mine?.orgs ?? []) {
+    if (Number.isInteger(org.orgId)) counts[org.orgId] = Number.isFinite(org.alertCount) ? org.alertCount : 0
+  }
+  return counts
+}
+
+/** 메뉴 배지 숫자: 기관별 경고 수의 합. */
+export function sumAlertCounts(counts) {
+  return Object.values(counts).reduce((sum, count) => sum + count, 0)
+}
+
+/** 기관 관리 화면이 보낸 "이 기관 경고는 지금 N개" 보고. 모양이 틀리면 null (그때는 서버에 다시 묻는다). */
+export function alertReport(detail) {
+  const orgId = detail?.orgId
+  const count = detail?.count
+  return Number.isInteger(orgId) && Number.isInteger(count) && count >= 0 ? { orgId, count } : null
+}
+
+/**
+ * /api/orgs/me 응답을 기관별 수에 반영한다. 요청을 보낸 뒤(순번 startedSeq 보다 나중) 기관 화면이 알려 준 수는
+ * 응답보다 새것이라 그대로 둔다. 그래서 저장 전에 보낸 요청이 늦게 와도 배지가 옛 숫자로 돌아가지 않는다.
+ */
+export function mergeAlertCounts(server, reported, startedSeq) {
+  const merged = { ...server }
+  for (const [orgId, report] of Object.entries(reported)) {
+    if (report.seq > startedSeq) merged[orgId] = report.count
+  }
+  return merged
 }

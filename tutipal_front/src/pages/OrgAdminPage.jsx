@@ -65,10 +65,10 @@ function useOrgAlerts(orgId) {
     api.alerts(control.signal).then((list) => {
       if (control.signal.aborted) return
       setAlerts(list)
-      window.dispatchEvent(new Event(ORG_ALERTS_CHANGED_EVENT))
+      window.dispatchEvent(new CustomEvent(ORG_ALERTS_CHANGED_EVENT, { detail: { orgId, count: list.length } }))
     }, () => undefined)
     return () => control.abort()
-  }, [api, tick])
+  }, [api, orgId, tick])
   return [alerts, reload]
 }
 
