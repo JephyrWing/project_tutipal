@@ -218,6 +218,18 @@ class OrgStorePostgresTest {
         assertThat(store.liveSessionsOwnedBy(List.of(course), TEACHER)).containsExactly(dueOpen, future, overdue);
         assertThat(store.liveSessionsOwnedBy(List.of(course), ADMIN)).isEmpty();
         assertThat(store.scheduledSessionsOfCourse(course)).containsExactly(dueOpen, future);
+        // withdrawal: unstarted org rooms of the owner (not the OPEN room whose start passed), first live admin
+        assertThat(store.unstartedOrgRoomsOwnedBy(TEACHER, NOW)).extracting(OrgStore.OwnedRoom::sessionId)
+                .containsExactly(dueOpen, future);
+        assertThat(store.unstartedOrgRoomsOwnedBy(ADMIN, NOW)).isEmpty();
+        assertThat(store.firstActiveAdmin(org, TEACHER)).isEmpty();
+        store.insertMember(org, WITHDRAWN, OrgRole.ORG_ADMIN, null, "탈퇴 관리자", OrgMemberStatus.ACTIVE, null, null,
+                NOW);
+        store.insertMember(org, ADMIN, OrgRole.ORG_ADMIN, null, "관리자", OrgMemberStatus.ACTIVE, null, null, NOW);
+        assertThat(store.firstActiveAdmin(org, TEACHER)).contains(ADMIN);
+        assertThat(store.firstActiveAdmin(org, ADMIN)).isEmpty();
+        List<OrgStore.MemberRow> teacherRows = tx.execute(s -> store.liveMembershipsOf(TEACHER));
+        assertThat(teacherRows).extracting(OrgStore.MemberRow::id).containsExactly(teacher);
         assertThat(store.dueToOpen(NOW.plus(Duration.ofMinutes(10)), 10)).containsExactly(dueOpen);
         assertThat(store.dueToEnd(NOW, 10)).containsExactly(overdue);
         // personal rooms are never touched by the scheduler

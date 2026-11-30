@@ -59,6 +59,9 @@ class OrgStore {
     record Membership(long orgId, String orgName, OrgRole orgRole) {
     }
 
+    record OwnedRoom(long sessionId, long orgId) {
+    }
+
     private static final String MEMBER_COLUMNS = "id, org_id, user_id, org_role, external_id, display_name, status,"
             + " claim_expires_at, claimed_at, created_at";
     private static final String COURSE_COLUMNS = "id, org_id, title, topic, teacher_member_id, weekday, start_time,"
@@ -193,6 +196,22 @@ class OrgStore {
                 WHERE id = ?
                 """, utc(now), utc(now), memberId);
         jdbc.update("DELETE FROM course_members WHERE member_id = ?", memberId);
+    }
+
+    /** 회원 탈퇴: 이 계정의 살아 있는 명단 행 (잠금). */
+    List<MemberRow> liveMembershipsOf(long userId) {
+        return jdbc.query("SELECT " + MEMBER_COLUMNS + " FROM org_members WHERE user_id = ? AND status <> 'REMOVED'"
+                + " ORDER BY id FOR UPDATE", (row, i) -> member(row), userId);
+    }
+
+    /** 이 기관의 ACTIVE ORG_ADMIN 중 가장 먼저 지정된 사람 (제외할 계정 · 탈퇴 계정 빼고). */
+    Optional<Long> firstActiveAdmin(long orgId, long excludeUserId) {
+        return jdbc.queryForList("""
+                SELECT m.user_id FROM org_members m JOIN users u ON u.id = m.user_id
+                WHERE m.org_id = ? AND m.org_role = 'ORG_ADMIN' AND m.status = 'ACTIVE' AND m.user_id <> ?
+                  AND u.provider <> ?
+                ORDER BY m.id LIMIT 1
+                """, Long.class, orgId, excludeUserId, User.WITHDRAWN_PROVIDER).stream().findFirst();
     }
 
     List<Membership> activeMemberships(long userId) {
@@ -330,6 +349,16 @@ class OrgStore {
     List<Long> scheduledSessionsOfCourse(long courseId) {
         return jdbc.queryForList("SELECT id FROM study_sessions WHERE course_id = ? AND ended_at IS NULL"
                 + " AND status = 'SCHEDULED' ORDER BY id", Long.class, courseId);
+    }
+
+    /** 회원 탈퇴: 이 계정이 방장인 시작 전 기관 수업 (SCHEDULED, 또는 OPEN 이지만 시작 시각 전). */
+    List<OwnedRoom> unstartedOrgRoomsOwnedBy(long userId, Instant now) {
+        return jdbc.query("""
+                SELECT id, org_id FROM study_sessions
+                WHERE owner_id = ? AND org_id IS NOT NULL AND ended_at IS NULL
+                  AND (status = 'SCHEDULED' OR scheduled_at > ?)
+                ORDER BY id
+                """, (row, i) -> new OwnedRoom(row.getLong("id"), row.getLong("org_id")), userId, utc(now));
     }
 
     boolean occurrenceExists(long courseId, Instant scheduledAt) {
