@@ -18,8 +18,8 @@ public final class AttendanceDtos {
     }
 
     /**
-     * One student. inClass = interval open now; participant = false when the student left or was removed after
-     * joining. A withdrawn account shows the anonymized display name.
+     * One student. inClass = subscribed to the class now (live presence); participant = false when the student left
+     * or was removed after joining. A withdrawn account shows the anonymized display name.
      */
     public record AttendeeResponse(long userId, String name, AttendanceStatus status, Instant firstJoinedAt,
                                    Instant lastLeftAt, long dwellMinutes, boolean inClass, boolean participant) {

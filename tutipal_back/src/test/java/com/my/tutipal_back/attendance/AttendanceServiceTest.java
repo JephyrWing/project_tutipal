@@ -28,6 +28,7 @@ import com.my.tutipal_back.attendance.AttendanceStore.HistoryRow;
 import com.my.tutipal_back.attendance.AttendanceStore.Row;
 import com.my.tutipal_back.attendance.AttendanceStore.SessionTimes;
 import com.my.tutipal_back.common.exception.ApiException;
+import com.my.tutipal_back.common.realtime.Presence;
 import com.my.tutipal_back.sessions.service.StudySessionService;
 import com.my.tutipal_back.users.entity.User;
 import com.my.tutipal_back.users.service.UserService;
@@ -43,9 +44,10 @@ class AttendanceServiceTest {
     private final AttendanceStore store = mock(AttendanceStore.class);
     private final StudySessionService sessions = mock(StudySessionService.class);
     private final UserService users = mock(UserService.class);
+    private final Presence presence = mock(Presence.class);
     private final AttendanceProperties properties = AttendanceProperties.defaults();
     private final AttendanceService service = new AttendanceService(store,
-            new AttendancePolicy(properties, Clock.fixed(NOW, ZoneOffset.UTC)), properties, sessions, users);
+            new AttendancePolicy(properties, Clock.fixed(NOW, ZoneOffset.UTC)), properties, sessions, users, presence);
 
     @Test
     void rosterListsPresentLateAbsentAndRemovedStudents() {
@@ -56,6 +58,8 @@ class AttendanceServiceTest {
                 new Row(4L, true, null, null, null, 0),
                 new Row(5L, false, START, START.plus(Duration.ofMinutes(3)), null, 180)));
         when(users.namesOf(any())).thenReturn(Map.of(2L, "가영", 3L, User.WITHDRAWN_NAME, 4L, "다솜"));
+        when(presence.isOnline(SESSION, 2L)).thenReturn(true);
+        when(presence.isOnline(SESSION, 5L)).thenReturn(true);    // removed but tab still subscribed: not in class
 
         SessionAttendanceResponse r = service.roster(TEACHER, SESSION);
 
@@ -69,6 +73,18 @@ class AttendanceServiceTest {
                 new AttendeeResponse(4L, "다솜", AttendanceStatus.ABSENT, null, null, 0, false, true),
                 new AttendeeResponse(5L, "(알 수 없음)", AttendanceStatus.PRESENT, START,
                         START.plus(Duration.ofMinutes(3)), 3, false, false));
+    }
+
+    @Test
+    void inClassFollowsLivePresenceEvenBeforeTheRowIsReopened() {
+        // re-joined on a tab that stayed subscribed: the stored interval is still closed for up to one sweep
+        when(store.sessionTimes(SESSION)).thenReturn(Optional.of(new SessionTimes(START, null)));
+        when(store.roster(SESSION)).thenReturn(List.of(
+                new Row(2L, true, START, START.plusSeconds(120), null, 120)));
+        when(users.namesOf(any())).thenReturn(Map.of(2L, "가영"));
+        when(presence.isOnline(SESSION, 2L)).thenReturn(true);
+
+        assertThat(service.roster(TEACHER, SESSION).students().get(0).inClass()).isTrue();
     }
 
     @Test
