@@ -37,6 +37,11 @@ export default function AppShell() {
             <Icon name="shield" />
           </NavLink>
         )}
+        {me?.role === 'ADMIN' && (
+          <NavLink to="/admin/users" className="side-item" title="사용자 관리" aria-label="사용자 관리">
+            <Icon name="users" />
+          </NavLink>
+        )}
         <button className="side-item side-bottom" disabled={loggingOut} onClick={() => void logout()} title="로그아웃" aria-label="로그아웃">
           <Icon name="logout" />
         </button>
