@@ -53,7 +53,7 @@ export default function SessionPage() {
     )
   }
   return session.myRole === 'TEACHER'
-    ? <TeacherView session={session} onChange={setSession} reload={reload} />
+    ? <TeacherView key={session.id} session={session} onChange={setSession} reload={reload} />
     : <StudentView session={session} reload={reload} />
 }
 
@@ -207,6 +207,8 @@ function EndedTeacherView({ session }) {
 
 function TeacherView({ session, onChange, reload }) {
   const [tab, setTab] = useState('people')
+  // A tab is presentation; the class owns capture until stop or leaving the class.
+  const [shareOpened, setShareOpened] = useState(false)
   const [boardKeys, setBoardKeys] = useState({ notice: 0, board: 0, materials: 0 })
   const [peopleKey, setPeopleKey] = useState(0)
   const [quizKey, setQuizKey] = useState(0)
@@ -246,7 +248,7 @@ function TeacherView({ session, onChange, reload }) {
         <button role="tab" aria-selected={tab === 'settings'} onClick={() => setTab('settings')}>주제 설정</button>
         <button role="tab" aria-selected={tab === 'quiz'} onClick={() => setTab('quiz')}>이해도 질문</button>
         <button role="tab" aria-selected={tab === 'results'} onClick={() => setTab('results')}>학습 결과</button>
-        <button role="tab" aria-selected={tab === 'share'} onClick={() => setTab('share')}>화면 공유</button>
+        <button role="tab" aria-selected={tab === 'share'} onClick={() => { setShareOpened(true); setTab('share') }}>화면 공유</button>
         <button role="tab" aria-selected={tab === 'help'} onClick={() => { setTab('help'); setNewHelp(false) }}>
           도움 요청{newHelp && tab !== 'help' && <span className="tab-dot" aria-label="새 요청" />}
         </button>
@@ -255,10 +257,10 @@ function TeacherView({ session, onChange, reload }) {
         <button role="tab" aria-selected={tab === 'insights'} onClick={() => setTab('insights')}>개념 분석</button>
         <EndButton session={session} onChange={onChange} />
       </nav>
+      {shareOpened && <TeacherShareTab sessionId={session.id} active={tab === 'share'} onShow={() => setTab('share')} />}
       {tab === 'people' && <Participants sessionId={session.id} reloadKey={peopleKey} focusKey={focusKey} />}
       {tab === 'quiz' && <TeacherQuizTab sessionId={session.id} reloadKey={quizKey} />}
       {tab === 'results' && <TeacherResultsPanel sessionId={session.id} reloadKey={quizKey + rosterKey} />}
-      {tab === 'share' && <TeacherShareTab sessionId={session.id} />}
       {tab === 'help' && <TeacherHelpTab sessionId={session.id} reloadKey={helpKey} />}
       {tab === 'materials' && (
         <div className="split-2">
