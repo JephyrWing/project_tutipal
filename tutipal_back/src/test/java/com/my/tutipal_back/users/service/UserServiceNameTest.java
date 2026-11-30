@@ -13,6 +13,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import com.my.tutipal_back.common.exception.ApiException;
 import com.my.tutipal_back.users.dto.SocialProfile;
 import com.my.tutipal_back.users.entity.User;
+import com.my.tutipal_back.users.admin.AdminBootstrap;
 import com.my.tutipal_back.users.repository.AccountLocks;
 import com.my.tutipal_back.users.repository.UserRepository;
 
@@ -29,7 +30,7 @@ class UserServiceNameTest {
     void setup() {
         repository = mock(UserRepository.class);
         locks = mock(AccountLocks.class);
-        service = new UserService(repository, locks);
+        service = new UserService(repository, locks, mock(AdminBootstrap.class));
         user = new User("google", "social-1", "가입 이름");
         ReflectionTestUtils.setField(user, "id", 12L);
         // name-only SQL update (AccountLocks.renameIfActive); the mock applies it to the row the repository returns

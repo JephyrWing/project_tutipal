@@ -161,3 +161,128 @@ test('로딩·실패 재시도와 늦은 이전 필터 응답 무시', async ({ 
   await expect.poll(() => app.page.getByText('전체 999개 · 최근 제출 순').count()).toBe(0)
   expect((await get(app,'?sessionId='+ (b+1)+'&verdict=PENDING')).body.totalCount).toBe(1)
 })
+
+const CAPABILITIES = '**/api/tutor/capabilities'
+const CHAT = '**/api/tutor/chat'
+const event = (name, data) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`
+const done = event('done', {})
+const variant = (data) => event('agent', { route: 'variant', retryable: false, variant: null, ...data })
+
+async function practiceSetup(app, account) {
+  await login(app, account)
+  const { b } = await seed(app)
+  await sql(`UPDATE quizzes SET closes_at=now()-interval '1 minute' WHERE id IN (${b+101},${b+124});
+    UPDATE quiz_answers SET correct=false WHERE quiz_id=${b+124};`)
+  await app.page.route(CAPABILITIES, route => route.fulfill({ json: { agent: true, variant: true } }))
+  await open(app)
+  return { b, panel: app.page.getByRole('region', { name: '변형 연습' }) }
+}
+
+test('변형 성공은 전용 요청과 완료 이벤트가 필요하고 정답 공개 정책을 반영', async ({ apps }) => {
+  const app = await apps.launch()
+  const { b, panel } = await practiceSetup(app, 9)
+  const bodies = []
+  await app.page.route(CHAT, route => {
+    const body = route.request().postDataJSON()
+    bodies.push(body)
+    const choice = body.variantQuizId === b + 101
+    return route.fulfill({ contentType: 'text/event-stream', body: variant(choice
+      ? { answerHidden: true, variant: { type: 'CHOICE', question: '<b>변형 객관식</b>', choices: ['보기 A', '보기 B'], answerIndex: 1, explanation: '정답 비공개 검사' } }
+      : { answerHidden: false, variant: { type: 'TEXT', question: '변형 서술형', modelAnswer: '예시 답안', explanation: '예시 설명' } }) + done })
+  })
+  const before = (await sql(`SELECT quiz_id,text,correct FROM quiz_answers WHERE quiz_id IN (${b+101},${b+124}) ORDER BY quiz_id`)).stdout
+  await app.page.getByRole('button', { name: '변형 연습', exact: true }).click()
+  expect(bodies).toEqual([])
+  await panel.getByRole('button', { name: '문제 만들기' }).click()
+  await expect(panel.getByText('변형 서술형', { exact: true })).toBeVisible()
+  await panel.getByRole('textbox', { name: '연습 답안' }).fill('로컬 연습 답안')
+  await panel.getByText('정답과 해설 보기').click()
+  await expect(panel.getByText('예시 답안', { exact: false })).toBeVisible()
+  await panel.getByRole('button', { name: '연습 닫기' }).click()
+  await app.page.getByRole('combobox', { name: '판정' }).selectOption('INCORRECT')
+  await app.page.locator('.result-row').filter({ hasText: '기록 001' }).getByRole('button', { name: '변형 연습' }).click()
+  await panel.getByRole('button', { name: '문제 만들기' }).click()
+  await expect(panel.getByText('<b>변형 객관식</b>', { exact: true })).toBeVisible()
+  await panel.getByRole('radio', { name: '보기 A' }).check()
+  await expect(panel.locator('b')).toHaveCount(0)
+  await expect(panel.getByText('정답 비공개 검사')).toHaveCount(0)
+  await expect(panel.getByText('정답과 해설 보기')).toHaveCount(0)
+  expect(bodies.map(body => [body.sessionId, body.variantQuizId])).toEqual([[b+2,b+124], [b+1,b+101]])
+  for (const body of bodies) expect(Object.keys(body).sort()).toEqual(['messages','sessionId','topic','variantQuizId'])
+  expect((await sql(`SELECT quiz_id,text,correct FROM quiz_answers WHERE quiz_id IN (${b+101},${b+124}) ORDER BY quiz_id`)).stdout).toBe(before)
+})
+
+test('일반 응답과 끊긴 응답은 실패하고, 서버가 허용한 경우만 명시적으로 재시도', async ({ apps }) => {
+  const app = await apps.launch()
+  const { panel } = await practiceSetup(app, 3)
+  let calls = 0
+  const question = variant({ answerHidden: true, variant: { type: 'TEXT', question: '완료 전 문항' } })
+  const responses = [
+    event('delta', { t: '일반 답변' }) + done,
+    question,
+    variant({ retryable: true }) + done,
+    question + done,
+  ]
+  await app.page.route(CHAT, route => route.fulfill({ contentType: 'text/event-stream', body: responses[calls++] }))
+  const start = async () => {
+    await app.page.getByRole('button', { name: '변형 연습', exact: true }).click()
+    await panel.getByRole('button', { name: '문제 만들기' }).click()
+  }
+  for (let i = 0; i < 2; i++) {
+    await start()
+    await expect(panel.getByRole('alert')).toBeVisible()
+    await expect(panel.getByText('완료 전 문항')).toHaveCount(0)
+    await expect(panel.getByRole('button', { name: '다시 만들기' })).toHaveCount(0)
+    await panel.getByRole('button', { name: '연습 닫기' }).click()
+  }
+  await start()
+  await expect(panel.getByRole('button', { name: '다시 만들기' })).toBeVisible()
+  expect(calls).toBe(3)
+  await panel.getByRole('button', { name: '다시 만들기' }).click()
+  await expect(panel.getByText('완료 전 문항')).toBeVisible()
+  expect(calls).toBe(4)
+})
+
+test('가용성 회수, 중지 후 늦은 완료, 재판정 거절과 새 목록을 처리', async ({ apps }) => {
+  const app = await apps.launch()
+  const { b, panel } = await practiceSetup(app, 2)
+  const row = app.page.locator('.result-row').filter({ hasText: '기록 024' })
+  await expect(row.getByRole('button', { name: '변형 연습' })).toBeEnabled()
+  let posts = 0
+  let release
+  let responded
+  const completed = new Promise(resolve => { responded = resolve })
+  const gate = new Promise(resolve => { release = resolve })
+  await app.page.route(CHAT, async route => {
+    posts++
+    if (posts === 1) {
+      await gate
+      await route.fulfill({ contentType: 'text/event-stream', body: variant({
+        answerHidden: true, variant: { type: 'TEXT', question: '중지된 문항' },
+      }) + done }).catch(() => {})
+      responded()
+    } else {
+      await route.fulfill({ status: 409, json: { message: '판정 변경' } })
+    }
+  })
+  await row.getByRole('button', { name: '변형 연습' }).click()
+  await panel.getByRole('button', { name: '문제 만들기' }).click()
+  try {
+    await expect.poll(() => posts).toBe(1)
+    await panel.getByRole('button', { name: '중지', exact: true }).click()
+    await expect(panel.getByRole('status')).toHaveText('문제 만들기를 중지했어요.')
+  } finally {
+    release()
+    if (posts > 0) await completed
+  }
+  await expect(panel.getByText('중지된 문항')).toHaveCount(0)
+  await sql(`UPDATE quiz_answers SET correct=true WHERE quiz_id=${b+124}`)
+  await panel.getByRole('button', { name: '문제 만들기' }).click()
+  await expect(app.page.getByRole('alert')).toContainText('현재 연습할 수 없어요')
+  await expect(row.getByRole('button', { name: '변형 연습' })).toHaveCount(0)
+  await expect(row.getByText('정답', { exact: true })).toBeVisible()
+  await app.page.route(CAPABILITIES, route => route.fulfill({ json: { agent: false, variant: false } }))
+  await app.page.getByRole('button', { name: '새로고침' }).click()
+  await expect(app.page.getByText('변형 연습 기능이 꺼져 있어요.')).toBeVisible()
+  expect(posts).toBe(2)
+})

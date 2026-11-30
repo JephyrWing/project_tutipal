@@ -52,6 +52,7 @@ tasks.named('test') {
     exclude '**/ConversationRetentionPostgresTest.class'
     exclude '**/MaterialReconciliationPostgresTest.class'
     exclude '**/DemoSeedPostgresTest.class'
+    exclude '**/AdminUsersPostgresTest.class'
     exclude '**/OrgStorePostgresTest.class'
 }
 
@@ -122,6 +123,17 @@ tasks.register('seedDbTest', Test) {
     classpath = sourceSets.test.runtimeClasspath
     useJUnitPlatform()
     include '**/DemoSeedPostgresTest.class'
+}
+
+// PT-104 / PT-121: V28 제약 · 사용자 목록 검색 · 정지 만료 기준(로그인 재확인과 같음) · 운영 지정 SQL · 관리자 교차 회수 직렬화를
+// 일회용 PostgreSQL 에서 확인한다. ADMIN_USERS_TEST_DB_URL=jdbc:postgresql://127.0.0.1:PORT/tutipal_admin_users_e2e,
+// ADMIN_USERS_TEST_DB_ALLOW_RESET=disposable, ADMIN_USERS_TEST_DB_PASSWORD. Flyway clean 을 먼저 한다.
+tasks.register('adminUsersDbTest', Test) {
+    description = 'Runs PT-104 admin user management storage checks against disposable PostgreSQL'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform()
+    include '**/AdminUsersPostgresTest.class'
 }
 
 // PT-134: V29 기관 테이블 · 회차 수업 열 · OrgStore SQL 을 일회용 PostgreSQL 에서 확인한다. env 누락은 skip 대신 실패한다.
