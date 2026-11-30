@@ -1,13 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ApiRequestError, AUTH_EXPIRED_EVENT, formatRetryTime, isQuotaError } from '../api/client'
+import { api, ApiRequestError, AUTH_EXPIRED_EVENT, formatRetryTime, isQuotaError } from '../api/client'
+import { sessions } from '../api/sessions'
+import { createConversation, sendMessage } from '../api/conversations'
 import { reviewApi } from '../api/review'
 import { screenApi } from '../api/screen'
-import { sessions } from '../api/sessions'
+
 import { useSessionEvents } from '../api/realtime'
 import { streamChat } from '../api/tutor'
 import { createScreenAnalysis } from '../utils/screenAnalysis'
 import { createWidgetChat } from '../utils/widgetChat'
+import { createStoredWidgetChat } from '../utils/storedWidgetChat'
+import { createStoredWidgetAdapter } from '../utils/storedWidgetAdapter'
+import { widgetStorageContext } from '../utils/widgetStorageContext'
 import { useRetryLock } from '../utils/useRetryLock'
 import Icon from '../components/Icon'
 import Mascot from '../components/Mascot'
@@ -41,6 +46,21 @@ export default function WidgetPage() {
   const [questionLock, lockQuestion] = useRetryLock()
   const lastQuestion = useRef('')
   const chat = useRef(null)
+  const storage = useRef(null)
+  const [storedView, setStoredView] = useState(null)
+  const [preparing, setPreparing] = useState(false)
+  const preparation = useRef(null)
+  const boundary = useRef(0)
+  const mode = useRef(null)
+  const busy = () => !!preparation.current || !!chat.current?.busy() || !!storage.current?.view().busy || !!storage.current?.view().opening
+  function invalidateChat() {
+    boundary.current++
+    preparation.current = null
+    setPreparing(false)
+    mode.current = null
+    storage.current?.invalidate()
+    chat.current?.reset()
+  }
 
   const analysis = useRef(null)
   const [policySessionId, setPolicySessionId] = useState(null)
@@ -78,9 +98,9 @@ export default function WidgetPage() {
     onResult: result => {
       setAnalysisResult(result)
     },
-    onInvalidate: () => { void desktop?.cancelScreenCapture?.(); chat.current?.reset(); setDetailOpen(false); setFailedQuestion(null); lastQuestion.current = ''; setText(''); setSuggestion(null); setAsking(false); setQuestion(''); setMood('happy') },
+    onInvalidate: () => { void desktop?.cancelScreenCapture?.(); invalidateChat(); setDetailOpen(false); setFailedQuestion(null); lastQuestion.current = ''; setText(''); setSuggestion(null); setAsking(false); setQuestion(''); setMood('happy') },
     observe: (summary, seconds) => reviewApi.observe(summary, seconds),
-    onAnswer: (answer) => { if (!chat.current?.busy()) { setText(answer); setMood('happy') } },
+    onAnswer: (answer) => { if (!busy()) { setText(answer); setMood('happy') } },
     onSuggestion: setSuggestion,
     onGone: (closed) => {
       setGone(closed)
@@ -135,6 +155,49 @@ export default function WidgetPage() {
         : error instanceof Error ? error.message : '답변하지 못했어요.')
     },
   })
+  if (!storage.current) storage.current = createStoredWidgetAdapter({
+    createChat: callbacks => createStoredWidgetChat({ ...callbacks, createConversation, sendMessage,
+      onError: error => {
+        callbacks.onError(error)
+        if (isQuotaError(error)) lockQuestion(error)
+        if ([401, 403, 404, 410].includes(error?.status)) failStorage(error)
+      },
+    }),
+    getSummary: async context => {
+      const ownBoundary = boundary.current
+      try {
+        const settings = await desktop.getScreenSettings()
+        if (!settings?.enabled || settings.sourceId !== context.windowId) throw new Error('선택 창이 바뀌었어요.')
+        const current = await readStorageContext()
+        if (String(current.userId) !== String(context.userId) || current.role !== context.role
+            || current.topic?.trim() !== context.topic || current.windowId !== context.windowId
+            || String(current.sessionId ?? '') !== String(context.sessionId ?? '')) throw new Error('학습 맥락이 바뀌었어요.')
+        return await analysis.current.summaryForChat()
+      } catch (error) { if (ownBoundary === boundary.current) failStorage(error); throw error }
+    },
+    openConversation: id => desktop.openConversation(id),
+    onChange: value => {
+      setStoredView(value)
+      if (value.stage === 'detached') { setQuestion(''); setFailedQuestion(null); lastQuestion.current = ''; setText('') }
+      if (value.text) { setText(value.text); setMood(value.busy ? 'talk' : 'happy') }
+      if (value.stage === 'sending') { setText('저장을 확인하며 생각하는 중…'); setMood('think') }
+      if (value.stage === 'stopped') { setText('답변을 중지했어요.'); setMood('curious') }
+      if (value.error) { setText(value.error); setMood('curious') }
+    },
+  })
+
+  async function readStorageContext() {
+    const [navigation, me, settings] = await Promise.all([desktop.getWidgetChatContext(), api.me(), desktop.getScreenSettings()])
+    const session = navigation?.mode === 'session' ? await sessions.get(navigation.sessionId) : null
+    return widgetStorageContext({ navigation, me, settings, session })
+  }
+
+  function failStorage(error) {
+    setAsking(false)
+    setDetailOpen(false)
+    setAnalysisAccessError(error instanceof Error ? error.message : '학습 맥락을 확인하지 못했어요.')
+    if ([401, 403, 404, 410].includes(error?.status)) expireAnalysis()
+  }
 
   function expireAnalysis() {
     analysis.current.setRunning(false)
@@ -174,6 +237,7 @@ export default function WidgetPage() {
     })
     const reviewUnsubscribe = desktop.onReviewDeletionChanged(value => analysis.current.deletion(value))
     const contextUnsubscribe = desktop.onWidgetChatContextChanged(() => {
+      setAnalysisAccessError('')
       analysis.current.reset()
       // Main navigation after consent can cancel the first capture. Refresh the
       // new context immediately rather than leaving it idle until the next tick.
@@ -192,9 +256,9 @@ export default function WidgetPage() {
   useEffect(() => {
     analysis.current.setRunning(watching)
     if (!watching || asking) return
-    if (!chat.current.busy()) void analysis.current.look()
+    if (!busy()) void analysis.current.look()
     const timer = setInterval(() => {
-      if (chat.current.busy()) void analysis.current.summaryForChat().catch(() => undefined)
+      if (busy()) void analysis.current.summaryForChat().catch(() => undefined)
       else void analysis.current.look()
     }, SUMMARY_EVERY_MS)
     return () => clearInterval(timer)
@@ -203,14 +267,42 @@ export default function WidgetPage() {
   async function onAsk(e) {
     e.preventDefault()
     const q = question.trim()
-    if (!q || chat.current.busy() || questionLock) return
-    setAsking(false)
-    setQuestion('')
-    await chat.current.ask(q)
+    if (!q || busy() || questionLock) return
+    const ticket = { boundary: boundary.current }
+    preparation.current = ticket
+    setPreparing(true)
+    setAnalysisAccessError('')
+    try {
+      const context = await readStorageContext()
+      if (preparation.current !== ticket || ticket.boundary !== boundary.current) return
+      mode.current = context.mode
+      setAsking(false)
+      setQuestion('')
+      setFailedQuestion(null)
+      preparation.current = null
+      setPreparing(false)
+      if (context.mode === 'teacher') {
+        storage.current.invalidate()
+        lastQuestion.current = q
+        await chat.current.ask(q)
+      } else {
+        if (!storage.current.setContext(context)) throw new Error('저장할 학습 맥락을 확인해 주세요.')
+        lastQuestion.current = q
+        storage.current.setDraft(q)
+        await storage.current.send()
+      }
+    } catch (error) {
+      if (ticket.boundary !== boundary.current) return
+      storage.current.invalidate()
+      failStorage(error)
+      setMood('curious')
+    } finally {
+      if (preparation.current === ticket) { preparation.current = null; setPreparing(false) }
+    }
   }
 
   function openAsk() {
-    if (chat.current.busy()) return
+    if (busy()) return
     // 화면 분석이 꺼져 있으면 일반 챗봇으로
     if (!settings?.enabled || paused || gone) {
       if (desktop) desktop.openChat()
@@ -237,17 +329,25 @@ export default function WidgetPage() {
     <form className="widget-ask" onSubmit={(e) => void onAsk(e)}>
       <input value={question} onChange={(e) => setQuestion(e.target.value)} maxLength={500}
         placeholder="지금 화면에 대해 물어보세요" autoFocus={!detailOpen} aria-label="화면 질문" />
-      <button className="btn btn-primary btn-sm" disabled={!question.trim() || chatting || !!questionLock}>보내기</button>
+      <button className="btn btn-primary btn-sm" disabled={!question.trim() || chatting || preparing || storedView?.busy || storedView?.opening || !!questionLock}>보내기</button>
       {!detailOpen && <button type="button" className="btn btn-sm" onClick={() => setAsking(false)} aria-label="취소">✕</button>}
     </form>
   )
   const chatActions = <>
-    {chatting && <button className="btn btn-sm" onClick={() => {
+    {(chatting || preparing || storedView?.busy) && <button className="btn btn-sm" onClick={() => {
+      if (preparation.current) { preparation.current = null; setPreparing(false); setAsking(false); setQuestion(''); setText('답변을 중지했어요.'); return }
+      if (mode.current !== 'teacher') { storage.current.stop(); return }
       const value = lastQuestion.current
       chat.current.reset(); setFailedQuestion(value); setText('답변을 중지했어요.'); setMood('curious')
     }}>답변 중지</button>}
-    {!chatting && failedQuestion && <button className="btn btn-sm" disabled={!!questionLock}
-      onClick={() => { if (!questionLock) void chat.current.ask(failedQuestion) }}>질문 다시 시도</button>}
+    {!chatting && failedQuestion && <button className="btn btn-sm" disabled={preparing || storedView?.busy || storedView?.opening || !!questionLock}
+      onClick={() => { if (!questionLock && !busy()) void chat.current.ask(failedQuestion) }}>질문 다시 시도</button>}
+    {storedView?.canRetry && <button className="btn btn-sm" disabled={preparing || !!questionLock} onClick={() => { if (!questionLock && !busy()) void storage.current.retry() }}>질문 다시 시도</button>}
+    {mode.current !== 'teacher' && (storedView?.saved || storedView?.stage === 'unconfirmed') && <p role="status">{storedView.saved ? '대화 저장 확인됨' : '답변 저장을 확인하지 못했어요.'}</p>}
+    {storedView?.saved && <>
+      <button className="btn btn-sm" disabled={preparing || chatting || !storedView.canOpen} onClick={() => { if (!busy()) void storage.current.openRecord() }}>이 대화 기록 열기</button>
+      <small>기록에는 대화 본문이 표시돼요. 과거 출처·도움 추천은 복원되지 않아요.</small>
+    </>}
   </>
 
   const off = !settings?.enabled
@@ -287,7 +387,7 @@ export default function WidgetPage() {
               <Icon name={paused ? 'play' : 'pause'} size={16} /> {paused ? '다시' : '일시정지'}
             </button>
           )}
-          <button className="btn btn-primary btn-sm" onClick={openAsk} disabled={chatting}>
+          <button className="btn btn-primary btn-sm" onClick={openAsk} disabled={chatting || preparing || storedView?.busy || storedView?.opening}>
             <Icon name="chat" size={16} /> 질문하기
           </button>
         </div>

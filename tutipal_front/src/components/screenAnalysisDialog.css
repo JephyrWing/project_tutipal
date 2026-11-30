@@ -5,7 +5,7 @@
   max-height: calc(100% - 16px);
   margin: auto;
   padding: 14px;
-  overflow: auto;
+  overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--surface, #fff);
@@ -13,7 +13,9 @@
   -webkit-app-region: no-drag;
 }
 .screen-analysis-dialog::backdrop { background: rgba(31, 38, 51, .35); }
-.screen-analysis-dialog header { position: sticky; top: -14px; padding: 6px 0; background: var(--surface, #fff); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.screen-analysis-dialog[open] { display: flex; flex-direction: column; }
+.screen-analysis-dialog header { flex-shrink: 0; padding: 6px 0; background: var(--surface, #fff); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.screen-analysis-body { min-height: 0; min-width: 0; overflow: auto; overscroll-behavior: contain; padding: 3px; }
 .screen-analysis-dialog h2 { margin: 0; font-size: 17px; }
 .screen-analysis-dialog h3 { font-size: 14px; margin: 12px 0 6px; }
 .screen-analysis-summary, .screen-analysis-answer { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }

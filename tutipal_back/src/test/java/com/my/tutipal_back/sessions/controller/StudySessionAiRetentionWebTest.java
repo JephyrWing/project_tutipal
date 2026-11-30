@@ -29,6 +29,7 @@ import com.my.tutipal_back.learning.conversation.ConversationTestSupport;
 import com.my.tutipal_back.sessions.dto.CreateSessionRequest;
 import com.my.tutipal_back.sessions.dto.SessionResponse;
 import com.my.tutipal_back.sessions.entity.SessionRole;
+import com.my.tutipal_back.sessions.entity.SessionStatus;
 import com.my.tutipal_back.sessions.service.InviteCodeJoinService;
 import com.my.tutipal_back.sessions.service.StudySessionService;
 
@@ -56,7 +57,7 @@ class StudySessionAiRetentionWebTest {
 
     private static SessionResponse response(int days) {
         return new SessionResponse(10L, "3주차", "자바", "ABC234", SessionRole.TEACHER, 3, false, false, 1, false,
-                false, days);
+                false, days, SessionStatus.OPEN, null, null, null, null);
     }
 
     @Test

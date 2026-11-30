@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.my.tutipal_back.users.admin.AdminBootstrap;
 import com.my.tutipal_back.users.dto.SocialProfile;
 import com.my.tutipal_back.users.dto.UserResponse;
 import com.my.tutipal_back.users.entity.User;
@@ -22,10 +23,12 @@ public class UserService {
 
     private final UserRepository userRepository;
     private final AccountLocks accountLocks;
+    private final AdminBootstrap adminBootstrap;
 
-    public UserService(UserRepository userRepository, AccountLocks accountLocks) {
+    public UserService(UserRepository userRepository, AccountLocks accountLocks, AdminBootstrap adminBootstrap) {
         this.userRepository = userRepository;
         this.accountLocks = accountLocks;
+        this.adminBootstrap = adminBootstrap;
     }
 
     /**
@@ -40,12 +43,24 @@ public class UserService {
         }
     }
 
-    /** 소셜 이름은 최초 가입 때만 사용하며, 재로그인은 저장된 앱 이름을 유지한다. */
+    /**
+     * 소셜 이름은 최초 가입 때만 사용하며, 재로그인은 저장된 앱 이름을 유지한다.
+     * 운영 지정 관리자(PT-121, TUTIPAL_ADMIN_BOOTSTRAP)면 여기서 ADMIN 으로 올리고, 로그인 세션이 새 역할을 갖도록 다시 읽는다.
+     */
     @Transactional
     public User upsert(SocialProfile profile) {
-        return userRepository.findByProviderAndProviderId(profile.provider(), profile.providerId())
+        User user = userRepository.findByProviderAndProviderId(profile.provider(), profile.providerId())
                 .orElseGet(() -> userRepository.save(new User(
                         profile.provider(), profile.providerId(), profile.displayName())));
+        if (adminBootstrap.promoteIfListed(user)) {
+            return userRepository.findById(user.getId()).orElseThrow();
+        }
+        return user;
+    }
+
+    /** PT-104: 관리자가 정지한 계정인지 (정지 종료 시각이 지났으면 false). 소셜 로그인 거절에 쓴다. */
+    public boolean isSuspended(Long userId) {
+        return accountLocks.isSuspended(userId);
     }
 
     /**
