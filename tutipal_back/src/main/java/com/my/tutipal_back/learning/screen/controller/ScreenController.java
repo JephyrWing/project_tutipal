@@ -24,10 +24,13 @@ public class ScreenController {
         this.service = service;
     }
 
-    /** 화면 요약(question 없음) · 화면 질문. 응답 {text}. 사용자별 한도를 넘으면 429 (PT-97). */
+    /** 자동 분석은 구조화 결과, 구형 화면 질문은 {text}. 둘 다 사용자별 한도·수업 권한을 검사한다. */
     @PostMapping
-    public Map<String, String> describe(@AuthenticationPrincipal OAuth2User me,
+    public Object describe(@AuthenticationPrincipal OAuth2User me,
                                         @Valid @RequestBody ScreenRequest request) {
-        return Map.of("text", service.describe(Long.parseLong(me.getName()), request));
+        if (me == null) throw new com.my.tutipal_back.common.exception.ApiException(
+                org.springframework.http.HttpStatus.UNAUTHORIZED, "로그인이 필요해요");
+        long userId = Long.parseLong(me.getName());
+        return request.automatic() ? service.analyze(userId, request) : Map.of("text", service.describe(userId, request));
     }
 }

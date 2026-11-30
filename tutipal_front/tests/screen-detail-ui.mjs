@@ -15,7 +15,7 @@ import React from 'react';import{createRoot}from'react-dom/client';import{Memory
 import '/src/styles/global.css';import '/src/styles/app.css';
 window.context={topic:'수학'};window.settings={enabled:true};window.target='ok';window.captures=0;
 window.desktop={getWidgetChatContext:async()=>{if(window.contextGate)await window.contextGate;return {...window.context}},
- onWidgetChatContextChanged:cb=>{window.fireContext=cb;return()=>{}},captureScreen:async()=>{window.captures++;return{status:window.target,image:'SYNTHETIC_IMAGE',changed:true,sourceId:'window:A'}},
+ onWidgetChatContextChanged:cb=>{window.fireContext=cb;return()=>{}},captureScreen:async()=>{window.captures++;return{status:window.target,image:'SYNTHETIC_IMAGE',changed:window.frameChanged!==false,sourceId:'window:A'}},
  getScreenTargetStatus:async()=>({status:window.target}),getScreenSettings:async()=>({...window.settings}),getReviewDeletionState:async()=>false,
  onReviewDeletionChanged:cb=>{window.fireDeletion=cb;return()=>{}},onScreenSettingsChanged:cb=>{window.fireSettings=cb;return()=>{}},openChat:()=>{window.openedChat=true}};
 createRoot(document.getElementById('root')).render(React.createElement(MemoryRouter,null,React.createElement(Widget)));
@@ -39,13 +39,29 @@ try {
   app=await _electron.launch({executablePath:electronPath,args:[main],env})
   const page=await app.firstWindow(), errors=[], screens=[], chats=[]
   page.on('pageerror',e=>errors.push(e.message))
-  let summary='분수의 통분을 공부하고 있어요.\n'+ '요약 문장 '.repeat(120), fail=false
+  let summary='분수의 통분을 공부하고 있어요.', detail='PRIVATE_DETAIL 통분할 때 분모를 맞추는 이유를 확인해요.\n'.repeat(30), status='ready', invalid=false, accessStatus=0, fail=false
+  let session={id:10,myRole:'STUDENT',hideAnswers:false,ended:false}, sessionFailure=0
+  let socket, subscription, connections=0
+  await page.routeWebSocket('**/ws', ws=>{
+    socket=ws
+    subscription=undefined;connections++
+    ws.onMessage(raw=>{
+      const frame=String(raw)
+      if(frame.startsWith('CONNECT'))ws.send('CONNECTED\nversion:1.2\nheart-beat:0,0\n\n\0')
+      if(frame.startsWith('SUBSCRIBE')&&frame.includes('destination:/topic/sessions/10/events'))subscription=/\nid:([^\n]+)/.exec(frame)?.[1]
+    })
+  })
+  const policyEvent=async type=>{
+    await expect.poll(()=>!!subscription).toBe(true)
+    socket.send(`MESSAGE\nsubscription:${subscription}\nmessage-id:policy-${checks}\ndestination:/topic/sessions/10/events\n\n${JSON.stringify({type,id:10})}\0`)
+  }
   await page.route(url=>url.pathname.startsWith('/api/'),async route=>{
     const name=new URL(route.request().url()).pathname
     const json=(body,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(body)}).catch(()=>{})
     if(name==='/api/auth/csrf')return json({headerName:'X-CSRF',token:'synthetic'})
     if(name==='/api/review/observe')return json({})
-    if(name==='/api/screen'){screens.push(route.request().postDataJSON());const own=summary;if(screenGate)await screenGate.promise;return json({text:own,detail:'UNCONFIRMED_DETAIL_DO_NOT_USE'})}
+    if(name==='/api/sessions/10')return sessionFailure?json({message:'수업 권한 확인 실패'},sessionFailure):json(session)
+    if(name==='/api/screen'){screens.push(route.request().postDataJSON());if(accessStatus)return json({status:accessStatus,message:'수업이 종료됐어요'},accessStatus);const own={schemaVersion:1,status,summary:status==='ready'?summary:null,detail:status==='ready'&&!invalid?detail:null,warnings:[],text:summary};if(screenGate)await screenGate.promise;return json(own)}
     if(name==='/api/tutor/chat'){
       chats.push(route.request().postDataJSON());const own=chats.length
       if(gate)await gate.promise
@@ -60,7 +76,7 @@ try {
   await expect(open).toBeVisible();const captures=await page.evaluate(()=>window.captures), requests=screens.length
   await open.click();await expect(dialog).toBeVisible()
   await expect(dialog.getByText(summary,{exact:true})).toBeVisible()
-  await expect(dialog.getByText('현재 분석은 요약만 제공해요. 별도의 상세 설명은 아직 제공되지 않아요.')).toBeVisible()
+  await expect(dialog.getByText(detail,{exact:true})).toBeVisible()
   await expect(page.getByText('UNCONFIRMED_DETAIL_DO_NOT_USE')).toHaveCount(0)
   expect(screens.length).toBe(requests);expect(await page.evaluate(()=>window.captures)).toBe(captures)
   expect(await dialog.evaluate(n=>n.scrollHeight>n.clientHeight && n.getBoundingClientRect().bottom<=innerHeight)).toBe(true)
@@ -80,7 +96,7 @@ try {
   await expect(dialog.getByText('답변 1',{exact:true})).toBeVisible();expect(chats.length).toBe(1)
   expect(chats[0].screenSummary).toBe(summary.trim());expect(chats[0].messages).toEqual([{role:'user',content:'なぜ通分するの？'}])
   expect(Object.keys(chats[0]).sort()).toEqual(['messages','screenSummary','topic'])
-  expect(JSON.stringify(chats)).not.toContain('UNCONFIRMED_DETAIL');expect(JSON.stringify(chats)).not.toContain('SYNTHETIC_IMAGE');expect(screens.length).toBe(requests)
+  expect(JSON.stringify(chats)).not.toContain('PRIVATE_DETAIL');expect(JSON.stringify(chats)).not.toContain('SYNTHETIC_IMAGE');expect(screens.length).toBe(requests)
   checks++;console.log('PASS dialog question one POST and summary only')
 
   fail=true;await dialog.getByRole('textbox').fill('다시 설명해 줘');await dialog.getByRole('button',{name:'보내기',exact:true}).click()
@@ -109,8 +125,54 @@ try {
   await page.evaluate(()=>window.fireDeletion(false));await page.evaluate(()=>window.fireContext());await expect(open).toBeVisible()
   await page.evaluate(()=>{window.target='gone'});await open.click();await expect(dialog).toHaveCount(0);await expect(page.getByText('창 종료',{exact:true})).toBeVisible()
   checks++;console.log('PASS deletion/closed target/text escaping')
+  for(const nextStatus of ['needs_confirmation','no_text']){
+    status=nextStatus;await page.evaluate(()=>{window.target='ok';window.fireSettings()});await expect(open).toBeVisible();await open.click()
+    await expect(dialog.getByRole('heading',{name:'상세 설명',exact:true})).toHaveCount(0)
+    await expect(dialog.getByText(nextStatus==='no_text'?'화면에서 읽을 내용을 찾지 못했어요.':'화면 내용을 정확히 확인하기 어려워요. 글자를 크게 하거나 볼 창을 다시 골라 주세요.')).toBeVisible()
+    await page.keyboard.press('Escape')
+  }
+  checks++;console.log('PASS non-ready notices without invented detail')
+  status='ready';await page.evaluate(()=>{window.context={topic:'수학',sessionId:10};window.fireContext()});await expect(open).toBeVisible()
+  await expect.poll(()=>screens.at(-1).sessionId).toBe(10)
+  checks++;console.log('PASS session context sent to screen API')
+
+  await page.evaluate(()=>{window.frameChanged=false});await open.click();await expect(dialog).toBeVisible()
+  const beforePolicy=screens.length
+  session={...session,hideAnswers:true};await policyEvent('settings')
+  await expect(dialog).toHaveCount(0);await expect(open).toHaveCount(0)
+  expect(screens.length).toBe(beforePolicy)
+  checks++;console.log('PASS unchanged frame policy notification clears open detail without extra AI')
+
+  await page.evaluate(()=>window.fireContext());await expect(open).toBeVisible()
+  session={...session,myRole:'TEACHER'}
+  await open.click();await expect(dialog).toHaveCount(0);await expect(open).toHaveCount(0)
+  checks++;console.log('PASS role change is rechecked before reopening cached detail')
+
+  await page.evaluate(()=>window.fireContext());await expect(open).toBeVisible();await open.click()
+  socket.close();await expect(dialog).toHaveCount(0);await expect(open).toHaveCount(0)
+  await expect.poll(()=>connections).toBe(2)
+  await expect.poll(()=>!!subscription).toBe(true)
+  checks++;console.log('PASS policy notification connection loss invalidates displayed detail')
+
+  await page.evaluate(()=>window.fireContext());await expect(open).toBeVisible()
+  sessionFailure=503;await open.click();await expect(dialog).toHaveCount(0);await expect(open).toHaveCount(0)
+  checks++;console.log('PASS policy lookup failure never reopens stale detail')
+  sessionFailure=0
+
+  await page.evaluate(()=>window.fireContext());await expect(open).toBeVisible()
+  session={...session,ended:true};await open.click();await expect(dialog).toHaveCount(0);await expect(open).toHaveCount(0)
+  checks++;console.log('PASS ended session cache is rejected before display')
+  session={...session,ended:false}
+  await page.evaluate(()=>{window.frameChanged=true;window.fireSettings()});await expect(open).toBeVisible()
+  invalid=true;await page.evaluate(()=>window.fireContext());await expect(open).toHaveCount(0)
+  await expect(page.getByText('화면 분석 결과를 확인하지 못했어요. 잠시 후 다시 시도해 주세요.')).toBeVisible()
+  checks++;console.log('PASS invalid response clears full result')
+  invalid=false;await page.evaluate(()=>window.fireContext());await expect(open).toBeVisible();await open.click()
+  accessStatus=410;await page.evaluate(()=>window.fireContext());await expect(dialog).toHaveCount(0);await expect(open).toHaveCount(0)
+  await expect(page.getByText('수업이 종료됐어요',{exact:true})).toBeVisible()
+  checks++;console.log('PASS access loss stops analysis and clears modal without personal fallback')
   expect(errors).toEqual([])
-  console.log(JSON.stringify({started,ended:new Date().toISOString(),scenarios:6,passed:checks,failed:0,rendererErrors:errors}))
+  console.log(JSON.stringify({started,ended:new Date().toISOString(),scenarios:15,passed:checks,failed:0,rendererErrors:errors}))
 } finally {
   gate?.resolve();screenGate?.resolve()
   await app?.close();await server.close()

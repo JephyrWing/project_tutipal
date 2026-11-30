@@ -3,10 +3,11 @@ import { useNavigate } from 'react-router-dom'
 import { ApiRequestError, AUTH_EXPIRED_EVENT, formatRetryTime, isQuotaError } from '../api/client'
 import { reviewApi } from '../api/review'
 import { screenApi } from '../api/screen'
+import { sessions } from '../api/sessions'
+import { useSessionEvents } from '../api/realtime'
 import { streamChat } from '../api/tutor'
 import { createScreenAnalysis } from '../utils/screenAnalysis'
 import { createWidgetChat } from '../utils/widgetChat'
-import { screenSummaryText } from '../utils/screenSummary'
 import { useRetryLock } from '../utils/useRetryLock'
 import Icon from '../components/Icon'
 import Mascot from '../components/Mascot'
@@ -28,7 +29,8 @@ export default function WidgetPage() {
   const [asking, setAsking] = useState(false)
   const [question, setQuestion] = useState('')
   const [text, setText] = useState('')
-  const [analysisSummary, setAnalysisSummary] = useState(null)
+  const [analysisResult, setAnalysisResult] = useState(null)
+  const [analysisAccessError, setAnalysisAccessError] = useState('')
   const [detailOpen, setDetailOpen] = useState(false)
   const [mood, setMood] = useState('happy')
   /** 선택한 창이 닫히면 다시 선택해야 한다. */
@@ -41,6 +43,7 @@ export default function WidgetPage() {
   const chat = useRef(null)
 
   const analysis = useRef(null)
+  const [policySessionId, setPolicySessionId] = useState(null)
   /** 화면 요약 한도(429)로 멈춘 동안 보여 줄 다시 시작 시각 (표시용). */
   const autoQuotaAt = useRef(null)
   const showAutoPaused = () => {
@@ -50,10 +53,30 @@ export default function WidgetPage() {
   }
   if (!analysis.current) analysis.current = createScreenAnalysis({
     capture: () => desktop.captureScreen(),
-    describe: async (image, _question, signal) => screenSummaryText(await screenApi.describe(image, undefined, signal)),
+    describe: async (image, _question, signal) => {
+      const context = await desktop.getWidgetChatContext()
+      if (!context || (context.sessionId !== undefined && (!Number.isSafeInteger(context.sessionId) || context.sessionId < 1))) {
+        throw new Error('학습 화면의 수업을 다시 확인해 주세요.')
+      }
+      return screenApi.describe(image, undefined, signal, context.sessionId)
+    },
     checkTarget: (sourceId) => desktop.getScreenTargetStatus(sourceId),
+    checkPolicy: async () => {
+      const context = await desktop.getWidgetChatContext()
+      if (!context || (context.sessionId !== undefined && (!Number.isSafeInteger(context.sessionId) || context.sessionId < 1))) {
+        throw new Error('학습 화면의 수업을 다시 확인해 주세요.')
+      }
+      setPolicySessionId(context.sessionId ?? null)
+      if (context.sessionId === undefined) return 'personal'
+      const current = await sessions.get(context.sessionId)
+      if (current?.ended) throw new ApiRequestError({ status: 410, message: '수업이 종료됐어요' })
+      if (current?.id !== context.sessionId || !['STUDENT', 'TEACHER'].includes(current.myRole) || typeof current.hideAnswers !== 'boolean') {
+        throw new Error('수업의 화면 분석 권한을 확인하지 못했어요.')
+      }
+      return JSON.stringify([current.id, current.myRole, current.hideAnswers])
+    },
     onResult: result => {
-      setAnalysisSummary(result)
+      setAnalysisResult(result)
     },
     onInvalidate: () => { void desktop?.cancelScreenCapture?.(); chat.current?.reset(); setDetailOpen(false); setFailedQuestion(null); lastQuestion.current = ''; setText(''); setSuggestion(null); setAsking(false); setQuestion(''); setMood('happy') },
     observe: (summary, seconds) => reviewApi.observe(summary, seconds),
@@ -67,7 +90,13 @@ export default function WidgetPage() {
     // 멈춘 동안 다음 주기(창을 다시 고른 뒤 · 질문 답을 보여 준 뒤 포함)마다 안내를 다시 띄운다
     onPaused: showAutoPaused,
     onError: (error, asked) => {
+      setDetailOpen(false)
       if (error instanceof ApiRequestError && error.status === 401) { expireAnalysis(); return }
+      if (error instanceof ApiRequestError && [403, 404, 410].includes(error.status)) {
+        setAnalysisAccessError(error.message)
+        expireAnalysis()
+        return
+      }
       if (!asked && error instanceof ApiRequestError && error.status === 503) return
       if (isQuotaError(error)) {
         // 자동 요약은 엔진이 기다릴 시간만큼 멈췄다가 스스로 다시 시작하고, 질문 한도는 자동 요약에 영향을 주지 않는다.
@@ -128,7 +157,10 @@ export default function WidgetPage() {
     const load = () => {
       const ownRevision = ++loadRevision
       return desktop.getScreenSettings().then((value) => {
-        if (active && ownRevision === loadRevision) setSettings(value)
+        if (active && ownRevision === loadRevision) {
+          setSettings(value)
+          if (value?.enabled) setAnalysisAccessError('')
+        }
       }, () => { if (active && ownRevision === loadRevision) setSettings(null) })
     }
     load()
@@ -196,8 +228,8 @@ export default function WidgetPage() {
   async function openDetail() {
     // Validate the target again; a closed/replaced window must not reopen old text.
     try {
-      const current = await analysis.current.summaryForChat()
-      if (current?.trim()) { setAsking(false); setDetailOpen(true) }
+      const current = await analysis.current.resultForDisplay()
+      if (current) { setAsking(false); setDetailOpen(true) }
     } catch { setDetailOpen(false) }
   }
 
@@ -219,14 +251,15 @@ export default function WidgetPage() {
   </>
 
   const off = !settings?.enabled
-  const message = off
+  const message = analysisAccessError || (off
     ? '화면 분석을 켜면 보고 있는 창을 요약해 드려요. 궁금한 건 질문하기!'
     : paused
       ? '화면 분석을 잠시 멈췄어요. 다시 켜려면 ▶ 를 눌러 주세요.'
-      : text || '화면을 살펴보는 중이에요…'
+      : text || '화면을 살펴보는 중이에요…')
 
   return (
     <div className="widget">
+      {policySessionId && <ScreenPolicyEvents sessionId={policySessionId} invalidate={() => analysis.current.reset()} />}
       <div className="widget-bubble">
         {suggestion && !asking ? (
           <div className="widget-suggest">
@@ -242,7 +275,7 @@ export default function WidgetPage() {
           <p className="widget-text" aria-live="polite">{message}</p>
         )}
         {!detailOpen && chatActions}
-        {watching && analysisSummary && <button className="btn btn-sm" onClick={() => void openDetail()}>자세히 보기</button>}
+        {watching && analysisResult && <button className="btn btn-sm" onClick={() => void openDetail()}>자세히 보기</button>}
         <div className="widget-row">
           <span className="widget-status">
             <span className={off || paused || gone ? 'dot off' : 'dot'} /> {off ? '꺼짐' : gone ? '창 종료' : paused ? '일시정지' : 'AI 보는 중'}
@@ -262,7 +295,7 @@ export default function WidgetPage() {
       <div className="widget-mascot" title="끌어서 옮기기">
         <Mascot mood={off || paused || gone ? 'sleep' : mood} size={110} float={!paused && !off && !gone} />
       </div>
-      <ScreenAnalysisDialog open={detailOpen} summary={analysisSummary} onClose={() => setDetailOpen(false)}>
+      <ScreenAnalysisDialog open={detailOpen} result={analysisResult} onClose={() => setDetailOpen(false)}>
         <h3>화면에 대해 질문하기</h3>
         {questionForm}
         {lastQuestion.current && <p className="screen-analysis-answer" aria-live="polite">{text}</p>}
@@ -270,4 +303,19 @@ export default function WidgetPage() {
       </ScreenAnalysisDialog>
     </div>
   )
+}
+
+/** Notifications invalidate immediately; REST is authoritative on the next use/tick. */
+function ScreenPolicyEvents({ sessionId, invalidate }) {
+  const callback = useRef(invalidate)
+  callback.current = invalidate
+  const connected = useSessionEvents(sessionId, false, event => {
+    if (['settings', 'ended', 'removed', 'reconnect'].includes(event.type)) callback.current()
+  })
+  const wasConnected = useRef(false)
+  useEffect(() => {
+    if (wasConnected.current && !connected) callback.current()
+    wasConnected.current = connected
+  }, [connected])
+  return null
 }
