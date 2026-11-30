@@ -338,15 +338,17 @@ public class StudySessionService {
 
     /** tutor 도메인용: 참가자이고 진행 중인 세션이면 선생님 챗봇 설정. */
     public ChatSettings chatSettings(Long userId, Long sessionId) {
-        requireParticipant(sessionId, userId);
+        SessionRole role = requireParticipant(sessionId, userId).getRole();
         StudySession s = requireActive(sessionId);
+        requireOpenFor(s, role);
         return new ChatSettings(s.getTopic(), s.getDifficulty(), s.isHideAnswers(), s.isPreferMaterials());
     }
 
-    /** STOMP 구독 검사용: 진행 중인 세션의 참가자면 역할, 아니면 empty. */
+    /** STOMP 구독 검사용: 진행 중인 세션의 참가자면 역할, 아니면 empty. 열리기 전 기관 회차는 선생님만. */
     public Optional<SessionRole> roleOf(Long userId, Long sessionId) {
         return participantRole(userId, sessionId)
-                .filter(role -> sessions.findById(sessionId).filter(s -> !s.isEnded()).isPresent());
+                .filter(role -> sessions.findById(sessionId)
+                        .filter(s -> !s.isEnded() && (!s.isScheduled() || role == SessionRole.TEACHER)).isPresent());
     }
 
     /** 알림 전달 시 참가자 권한을 확인한다. 남은 참가자는 방이 닫혔다는 알림을 받을 수 있다. */
@@ -358,8 +360,18 @@ public class StudySessionService {
     /** 다른 도메인(quiz)용: 진행 중인 세션의 참가자인지 확인하고 역할을 돌려준다 (아니면 404 · 410). */
     public SessionRole requireActiveRole(Long userId, Long sessionId) {
         SessionRole role = requireParticipant(sessionId, userId).getRole();
-        requireActive(sessionId);
+        requireOpenFor(requireActive(sessionId), role);
         return role;
+    }
+
+    /**
+     * PT-134 열리기 전(SCHEDULED) 기관 회차: 선생님은 준비(자료 · 문제 · 설정)를 할 수 있고, 학생의 수업 기능은 열릴 때까지
+     * 409 로 막는다. 개인 수업과 열린 회차에는 영향이 없다.
+     */
+    private static void requireOpenFor(StudySession session, SessionRole role) {
+        if (session.isScheduled() && role != SessionRole.TEACHER) {
+            throw new ApiException(HttpStatus.CONFLICT, "아직 시작 전인 수업이에요");
+        }
     }
 
     /** Serialize help/chat writes with close, leave and kick. Check access separately. */

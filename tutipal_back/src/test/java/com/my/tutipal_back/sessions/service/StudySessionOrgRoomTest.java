@@ -245,6 +245,27 @@ class StudySessionOrgRoomTest {
     }
 
     @Test
+    void beforeOpeningOnlyTheTeacherCanUseClassFeatures() {
+        assertThat(service.requireActiveRole(TEACHER, ORG_ROOM)).isEqualTo(SessionRole.TEACHER);
+        assertThat(service.chatSettings(TEACHER, ORG_ROOM).topic()).isEqualTo("수학");
+        assertThat(service.roleOf(TEACHER, ORG_ROOM)).contains(SessionRole.TEACHER);
+
+        for (var call : List.<org.assertj.core.api.ThrowableAssert.ThrowingCallable>of(
+                () -> service.requireActiveRole(STUDENT, ORG_ROOM), () -> service.chatSettings(STUDENT, ORG_ROOM))) {
+            assertThatThrownBy(call).isInstanceOfSatisfying(ApiException.class,
+                    e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
+        }
+        assertThat(service.roleOf(STUDENT, ORG_ROOM)).isEmpty();
+        // outsiders still get 404 first (no hint that the room exists)
+        assertThatThrownBy(() -> service.requireActiveRole(OUTSIDER, ORG_ROOM)).isInstanceOfSatisfying(
+                ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.NOT_FOUND));
+
+        orgRoom.open();
+        assertThat(service.requireActiveRole(STUDENT, ORG_ROOM)).isEqualTo(SessionRole.STUDENT);
+        assertThat(service.roleOf(STUDENT, ORG_ROOM)).contains(SessionRole.STUDENT);
+    }
+
+    @Test
     void entityStatusFollowsEndedAtForRowsWrittenOutsideTheApi() {
         StudySession legacy = new StudySession("옛 방", "코딩", "OLD234", TEACHER, 30);
         assertThat(legacy.getStatus()).isEqualTo(SessionStatus.OPEN);

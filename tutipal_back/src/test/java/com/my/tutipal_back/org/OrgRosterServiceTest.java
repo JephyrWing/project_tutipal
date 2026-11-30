@@ -285,6 +285,33 @@ class OrgRosterServiceTest {
     }
 
     @Test
+    void clearingTheTeacherOrPickingAnUnlinkedOneHandsLiveRoomsToTheActingAdmin() {
+        when(store.liveSessionsOfCourses(List.of(COURSE))).thenReturn(List.of(41L));
+        when(sessions.transferOrgOwner(41L, ADMIN)).thenReturn(true);
+        when(store.courses(ORG)).thenReturn(List.of(new OrgDtos.Course(COURSE, "수학 A", "수학", null, null, 1,
+                LocalTime.of(19, 0), 50, null, null, 30, false, 0)));
+
+        service.updateCourse(ADMIN, ORG, COURSE, courseRequest(null));
+        verify(sessions).transferOrgOwner(41L, ADMIN);
+
+        long unlinked = 202L;
+        when(store.member(ORG, unlinked)).thenReturn(Optional.of(new MemberRow(unlinked, ORG, null,
+                OrgRole.ORG_TEACHER, null, "미연결", OrgMemberStatus.INVITED, NOW, null, NOW)));
+        service.updateCourse(ADMIN, ORG, COURSE, courseRequest(unlinked));
+        verify(sessions, times(2)).transferOrgOwner(41L, ADMIN);
+    }
+
+    @Test
+    void unchangedTeacherMovesNoRooms() {
+        when(store.courses(ORG)).thenReturn(List.of(new OrgDtos.Course(COURSE, "수학 A", "수학", TEACHER_MEMBER,
+                "선생님", 1, LocalTime.of(19, 0), 50, null, null, 30, false, 0)));
+
+        service.updateCourse(ADMIN, ORG, COURSE, courseRequest(TEACHER_MEMBER));
+
+        verify(sessions, never()).transferOrgOwner(any(), any());
+    }
+
+    @Test
     void archivingCancelsRoomsThatHaveNotOpened() {
         when(store.scheduledSessionsOfCourse(COURSE)).thenReturn(List.of(41L));
         when(sessions.cancelScheduled(41L)).thenReturn(true);

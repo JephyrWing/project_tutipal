@@ -8,6 +8,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -188,7 +189,8 @@ public class OrgRosterService {
     }
 
     /**
-     * 강좌 수정. 담당 선생님이 바뀌고 새 선생님이 계정을 연결했으면 끝나지 않은 회차의 방장도 새 선생님에게 넘긴다.
+     * 강좌 수정. 담당 선생님이 바뀌면 끝나지 않은 회차의 방장도 넘긴다: 새 선생님이 계정을 연결했으면 그 선생님에게,
+     * 담당을 비우거나 아직 연결하지 않은 선생님으로 바꾸면 지금 처리하는 기관 관리자에게 (이전 선생님 권한이 남지 않게).
      * 이미 만든 회차의 시각 · 제목은 바꾸지 않는다 (회차를 취소하고 다시 만든다).
      */
     @Transactional
@@ -203,12 +205,11 @@ public class OrgRosterService {
         Instant now = clock.instant();
         store.updateCourse(courseId, fields, now);
         Long newTeacher = fields.teacherMemberId();
-        if (newTeacher != null && !newTeacher.equals(current.fields().teacherMemberId())) {
-            Long teacherUser = requireMember(orgId, newTeacher).userId();
-            if (teacherUser != null) {
-                rooms.transferRooms(orgId, store.liveSessionsOfCourses(List.of(courseId)), teacherUser, actorId,
-                        "course teacher changed to memberId=" + newTeacher, now);
-            }
+        if (!Objects.equals(newTeacher, current.fields().teacherMemberId())) {
+            Long teacherUser = newTeacher == null ? null : requireMember(orgId, newTeacher).userId();
+            rooms.transferRooms(orgId, store.liveSessionsOfCourses(List.of(courseId)),
+                    teacherUser != null ? teacherUser : actorId, actorId,
+                    "course teacher changed to memberId=" + newTeacher, now);
         }
         store.audit(orgId, actorId, OrgAudit.COURSE_UPDATED, OrgAudit.COURSE, courseId, null, now);
         return course(orgId, courseId);
