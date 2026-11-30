@@ -54,7 +54,7 @@ function createHelpTargetManager({ getSources, getDisplays, watchWindow, canTrac
         try { await watcher.ready } catch (error) { if (attempt === version) clear(); throw error }
       }
       if (attempt !== version) throw new Error('창 선택이 취소됐어요')
-      return { id: sourceId, kind: target.kind }
+      return { id: sourceId, kind: target.kind, name: source.name }
     },
     setVideoSize(owner, id, width, height) {
       if (!target || target.owner !== owner || target.id !== id) return

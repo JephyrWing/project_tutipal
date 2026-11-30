@@ -465,6 +465,7 @@ function HelpScreenSession({ help, refreshKey, ending, onEnd }) {
     setPeerNotice('')
     if (!room) return
     let peers
+    let stopTicket = null
     const control = createScreenShareSession({
       participant: room.localParticipant,
       requiresConsent: true,
@@ -476,12 +477,18 @@ function HelpScreenSession({ help, refreshKey, ending, onEnd }) {
       },
       selectSource: async () => {
         if (!desktop) return
-        try { await desktop.prepareHelpShare(approvedSource.current.id) }
+        try {
+          const prepared = await desktop.prepareHelpShare(approvedSource.current.id)
+          stopTicket = prepared?.stopTicket ?? null
+        }
         catch { throw new Error('선택한 창을 준비하지 못했어요. 창을 열고 다시 선택해 주세요') }
       },
       clearSource: () => desktop?.setShareSource(null),
       onTrack: setPreviewTrack,
-      onSharing: setSharing,
+      onSharing: active => {
+        setSharing(active)
+        if (stopTicket) desktop?.setHelpShareState?.(stopTicket, active)
+      },
       onError: (e) => setShareError(errText(e, '화면을 공유하지 못했어요')),
     })
     peers = watchHelpPeers({
@@ -497,7 +504,18 @@ function HelpScreenSession({ help, refreshKey, ending, onEnd }) {
       },
     })
     shareControl.current = control
+    const removeTrayStop = desktop?.onHelpShareStop?.(ticket => {
+      if (ticket !== stopTicket) return
+      void control.stop()
+      approvedSource.current = null
+      setSelected(null)
+      setConsented(false)
+      setShareError('')
+      setPeerNotice('트레이에서 화면 공유를 중지했어요. 다시 공유하려면 창을 고르고 동의해 주세요')
+    })
     return () => {
+      removeTrayStop?.()
+      if (stopTicket) desktop?.setHelpShareState?.(stopTicket, false)
       peers.dispose()
       shareControl.current = null
       void control.dispose()
