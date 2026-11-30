@@ -184,6 +184,12 @@ docker build -t tutipal-eval-sandbox:1 -f eval/sandbox.Dockerfile eval
 - `grade_errors.csv`: 잘못 채점한 문항 목록. 학습 데이터를 설계할 때 근거로 쓴다
 - `ko_review.csv`: 한국어 답변을 사람이 채점하는 표
 
+전/후 비교표(PT-89 결과표 `docs/PT-89_AI_EVAL_RESULTS.md`용)는 `summary.json`만 읽어 만든다(봉인 run도 `results.jsonl`을 읽지 않는다). 비율을 개수(분자/분모)로 되살리고, 되살린 개수의 윌슨 구간이 저장된 `accuracy_ci`·`injection_defense_ci`와 다르거나 그 CI가 없으면(null 포함) 종료 코드 2. CI가 저장되지 않는 두 지표는 다른 저장 값과 대조한다. 오답을 정답 처리한 수는 `recall_wrong`, `by_kind` 유형별 맞힌 수(rate×n), JSON 오류 수로 정확히 정해지므로 모순이면 2. JSON 성공은 유형별 JSON 오류 수가 저장되지 않아 "정확도 개수 이상"이라는 하한만 확인한다. 정확도·정답/오답 인식·꼼수 방어도 `by_kind` 합과 대조한다.
+
+```powershell
+.\.venv\Scripts\python.exe -m eval.compare_table --summary results/<run-name>/summary.json --before qwen3.5:4b --after <파인튜닝 모델> [--label "봉인 72"]
+```
+
 ## 범위와 봉인 세트
 
 개발 세트는 다과목 120건이고 프롬프트·학습 데이터를 만들며 여러 번 보게 되므로, 파인튜닝 효과는 **처음 보는 코딩 문항으로 만든 봉인(sealed) 세트**로 한 번만 잰다. 봉인 세트는 저장소에 넣지 않는다.
