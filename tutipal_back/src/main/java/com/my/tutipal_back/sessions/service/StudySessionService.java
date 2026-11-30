@@ -288,6 +288,20 @@ public class StudySessionService {
         return true;
     }
 
+    /**
+     * PT-134 아직 열리지 않은 회차만 취소: 행을 잠근 뒤 SCHEDULED 인지 다시 본다 (그사이 스케줄러가 연 수업은 그대로 둔다).
+     * 취소했으면 true.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean cancelIfScheduled(Long sessionId) {
+        lockForHelp(sessionId);
+        StudySession session = sessions.findById(sessionId).orElse(null);
+        if (session == null || !session.isOrgSession() || !session.isScheduled()) {
+            return false;
+        }
+        return cancelScheduled(sessionId);
+    }
+
     /** PT-134 회차 취소: 종료와 같은 정리(SessionEnded 이벤트 · ended 알림)를 하고 상태만 CANCELLED. */
     @Transactional(propagation = Propagation.MANDATORY)
     public boolean cancelScheduled(Long sessionId) {

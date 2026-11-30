@@ -65,13 +65,14 @@ class OrgRosterServiceTest {
 
     private OrgStore store;
     private StudySessionService sessions;
+    private UserService users;
     private OrgRosterService service;
 
     @BeforeEach
     void setUp() {
         store = mock(OrgStore.class);
         sessions = mock(StudySessionService.class);
-        UserService users = mock(UserService.class);
+        users = mock(UserService.class);
         OrgAccess access = new OrgAccess(store, users);
         service = new OrgRosterService(store, access, new OrgRooms(store, sessions), sessions, users,
                 OrgProperties.defaults(), Clock.fixed(NOW, ZoneOffset.UTC));
@@ -83,6 +84,8 @@ class OrgRosterServiceTest {
         when(store.lockCourse(ORG, COURSE)).thenReturn(Optional.of(course(false, TEACHER_MEMBER)));
         when(store.activeStudentUserIds(COURSE)).thenReturn(List.of(STUDENT_USER));
         when(store.accountActive(TEACHER_USER)).thenReturn(true);
+        when(store.course(anyLong(), anyLong()))
+                .thenAnswer(i -> store.lockCourse(i.getArgument(0), i.getArgument(1)));
     }
 
     private static MemberRow teacher(OrgMemberStatus status) {
@@ -200,14 +203,14 @@ class OrgRosterServiceTest {
     void removedTeacherCancelsUnopenedRoomsNeverMakesTheAdminOwnerAndClearsTheCourse() {
         when(store.coursesTaughtBy(TEACHER_MEMBER)).thenReturn(List.of(COURSE));
         when(store.scheduledSessionsOfCourse(COURSE)).thenReturn(List.of(41L, 42L));
-        when(sessions.cancelScheduled(41L)).thenReturn(true);
-        when(sessions.cancelScheduled(42L)).thenReturn(true);
+        when(sessions.cancelIfScheduled(41L)).thenReturn(true);
+        when(sessions.cancelIfScheduled(42L)).thenReturn(true);
 
         service.removeMember(ADMIN, ORG, TEACHER_MEMBER);
 
         verify(store).lockCourses(List.of(COURSE));
-        verify(sessions).cancelScheduled(41L);
-        verify(sessions).cancelScheduled(42L);
+        verify(sessions).cancelIfScheduled(41L);
+        verify(sessions).cancelIfScheduled(42L);
         verify(store).audit(eq(ORG), eq(ADMIN), eq(OrgAudit.OCCURRENCE_CANCELLED), eq(OrgAudit.SESSION), eq(41L),
                 anyString(), eq(NOW));
         verify(store).audit(eq(ORG), eq(ADMIN), eq(OrgAudit.OCCURRENCE_CANCELLED), eq(OrgAudit.SESSION), eq(42L),
@@ -291,18 +294,18 @@ class OrgRosterServiceTest {
         service.updateCourse(ADMIN, ORG, COURSE, courseRequest(newTeacherMember));
 
         verify(sessions).transferOrgOwner(41L, 21L);
-        verify(sessions, never()).cancelScheduled(any());
+        verify(sessions, never()).cancelIfScheduled(any());
     }
 
     @Test
     void clearingTheTeacherOrPickingAnUnlinkedOneCancelsUnopenedRoomsWithoutAnyTransfer() {
         when(store.scheduledSessionsOfCourse(COURSE)).thenReturn(List.of(41L));
-        when(sessions.cancelScheduled(41L)).thenReturn(true);
+        when(sessions.cancelIfScheduled(41L)).thenReturn(true);
         when(store.courses(ORG)).thenReturn(List.of(new OrgDtos.Course(COURSE, "수학 A", "수학", null, null, 1,
                 LocalTime.of(19, 0), 50, null, null, 30, false, 0)));
 
         service.updateCourse(ADMIN, ORG, COURSE, courseRequest(null));
-        verify(sessions).cancelScheduled(41L);
+        verify(sessions).cancelIfScheduled(41L);
 
         long unlinked = 202L;
         MemberRow unlinkedRow = new MemberRow(unlinked, ORG, null, OrgRole.ORG_TEACHER, null, "미연결",
@@ -310,7 +313,7 @@ class OrgRosterServiceTest {
         when(store.member(ORG, unlinked)).thenReturn(Optional.of(unlinkedRow));
         when(store.lockMember(ORG, unlinked)).thenReturn(Optional.of(unlinkedRow));
         service.updateCourse(ADMIN, ORG, COURSE, courseRequest(unlinked));
-        verify(sessions, times(2)).cancelScheduled(41L);
+        verify(sessions, times(2)).cancelIfScheduled(41L);
         verify(sessions, never()).transferOrgOwner(any(), any());
         verify(store, times(2)).audit(eq(ORG), eq(ADMIN), eq(OrgAudit.OCCURRENCE_CANCELLED), eq(OrgAudit.SESSION),
                 eq(41L), anyString(), eq(NOW));
@@ -329,11 +332,11 @@ class OrgRosterServiceTest {
     @Test
     void archivingCancelsRoomsThatHaveNotOpened() {
         when(store.scheduledSessionsOfCourse(COURSE)).thenReturn(List.of(41L));
-        when(sessions.cancelScheduled(41L)).thenReturn(true);
+        when(sessions.cancelIfScheduled(41L)).thenReturn(true);
 
         service.archiveCourse(ADMIN, ORG, COURSE);
 
-        verify(sessions).cancelScheduled(41L);
+        verify(sessions).cancelIfScheduled(41L);
         verify(store).archiveCourse(COURSE, NOW);
     }
 
@@ -349,6 +352,9 @@ class OrgRosterServiceTest {
         Occurrence created = service.createOccurrence(ADMIN, ORG, COURSE, new OccurrenceRequest(start, null));
 
         assertThat(created.sessionId()).isEqualTo(41L);
+        org.mockito.InOrder lockOrder = org.mockito.Mockito.inOrder(users, store);
+        lockOrder.verify(users).lockActiveAccount(TEACHER_USER);
+        lockOrder.verify(store).lockCourse(ORG, COURSE);
         verify(sessions).createScheduled(new ScheduledRoom(ORG, COURSE, "수학 A", "수학", TEACHER_USER, 30, start,
                 start.plus(Duration.ofMinutes(50)), List.of(STUDENT_USER)));
         verify(store).audit(eq(ORG), eq(ADMIN), eq(OrgAudit.OCCURRENCE_CREATED), eq(OrgAudit.SESSION), eq(41L),

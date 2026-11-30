@@ -238,6 +238,11 @@ class OrgStore {
                 utc(now), utc(now), courseId);
     }
 
+    Optional<CourseRow> course(long orgId, long courseId) {
+        return jdbc.query("SELECT " + COURSE_COLUMNS + " FROM courses WHERE org_id = ? AND id = ?",
+                (row, i) -> course(row), orgId, courseId).stream().findFirst();
+    }
+
     Optional<CourseRow> lockCourse(long orgId, long courseId) {
         return jdbc.query("SELECT " + COURSE_COLUMNS + " FROM courses WHERE org_id = ? AND id = ? FOR UPDATE",
                 (row, i) -> course(row), orgId, courseId).stream().findFirst();

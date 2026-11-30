@@ -52,8 +52,9 @@ class OrgWithdrawalTest {
     void unopenedRoomsAreCancelledNeverHandedToAnAdminAndRosterRowsAreRemovedBeforeTheFlush() {
         when(store.scheduledOrgRoomsOwnedBy(USER)).thenReturn(List.of(new OwnedRoom(41L, 1L),
                 new OwnedRoom(42L, 2L)));
-        when(sessions.cancelScheduled(41L)).thenReturn(true);
-        when(sessions.cancelScheduled(42L)).thenReturn(true);
+        when(sessions.cancelIfScheduled(41L)).thenReturn(true);
+        when(sessions.cancelIfScheduled(42L)).thenReturn(true);
+        when(store.coursesTaughtBy(200L)).thenReturn(List.of(500L));
         when(store.liveMembershipsOf(USER)).thenReturn(List.of(
                 new MemberRow(200L, 1L, USER, OrgRole.ORG_TEACHER, null, "선생님", OrgMemberStatus.ACTIVE, null, NOW,
                         NOW),
@@ -63,10 +64,12 @@ class OrgWithdrawalTest {
         withdrawal.releaseOf(USER);
 
         InOrder order = inOrder(sessions, store, entityManager);
-        order.verify(sessions).cancelScheduled(41L);
+        order.verify(store).liveMembershipsOf(USER);
+        order.verify(store).lockCourses(List.of(500L));
+        order.verify(sessions).cancelIfScheduled(41L);
         order.verify(store).audit(eq(1L), isNull(), eq(OrgAudit.OCCURRENCE_CANCELLED), eq(OrgAudit.SESSION),
                 eq(41L), anyString(), eq(NOW));
-        order.verify(sessions).cancelScheduled(42L);
+        order.verify(sessions).cancelIfScheduled(42L);
         order.verify(store).audit(eq(2L), isNull(), eq(OrgAudit.OCCURRENCE_CANCELLED), eq(OrgAudit.SESSION),
                 eq(42L), anyString(), eq(NOW));
         order.verify(store).clearTeacher(200L, NOW);
@@ -84,7 +87,7 @@ class OrgWithdrawalTest {
 
         withdrawal.releaseOf(USER);
 
-        verify(sessions, never()).cancelScheduled(any());
+        verify(sessions, never()).cancelIfScheduled(any());
         verify(entityManager).flush();
     }
 }

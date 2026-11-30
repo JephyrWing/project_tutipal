@@ -198,6 +198,22 @@ class StudySessionOrgRoomTest {
     }
 
     @Test
+    void cancelIfScheduledLeavesARoomTheSchedulerAlreadyOpened() {
+        orgRoom.open();
+        assertThat(service.cancelIfScheduled(ORG_ROOM)).isFalse();
+        assertThat(orgRoom.isEnded()).isFalse();
+        assertThat(orgRoom.getStatus()).isEqualTo(SessionStatus.OPEN);
+        verify(publisher, never()).publishEvent(any(Object.class));
+        assertThat(service.cancelIfScheduled(PERSONAL_ROOM)).isFalse();
+    }
+
+    @Test
+    void cancelIfScheduledCancelsAnUnopenedRoom() {
+        assertThat(service.cancelIfScheduled(ORG_ROOM)).isTrue();
+        assertThat(orgRoom.getStatus()).isEqualTo(SessionStatus.CANCELLED);
+    }
+
+    @Test
     void ownerTransferSwapsTheTeacherParticipantAndSkipsEndedRooms() {
         when(participants.findBySessionIdAndUserId(ORG_ROOM, ADMIN)).thenReturn(Optional.empty());
 

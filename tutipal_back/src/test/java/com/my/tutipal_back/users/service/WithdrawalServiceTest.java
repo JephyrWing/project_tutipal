@@ -58,7 +58,7 @@ class WithdrawalServiceTest {
         }
     }
 
-    /** PT-134: org rooms are handed over (or cancelled) before the owned open rooms are read and closed. */
+    /** PT-134: unopened org rooms are cancelled (roster → course → room locks) before the class rows are locked. */
     @Test
     void releasesOrgRoomsAfterLockingAndBeforeClosingOwnedRooms() {
         when(locks.lockForWithdrawal(7L)).thenReturn(true);
@@ -69,8 +69,8 @@ class WithdrawalServiceTest {
 
         InOrder order = inOrder(locks, cleanup, orgs, studySessions);
         order.verify(locks).lockForWithdrawal(7L);
-        order.verify(cleanup).lockHelpSessions(7L);
         order.verify(orgs).releaseOf(7L);
+        order.verify(cleanup).lockHelpSessions(7L);
         order.verify(cleanup).openOwnedSessionIds(7L);
         order.verify(studySessions).end(7L, 5L);
         order.verify(cleanup).anonymize(7L);

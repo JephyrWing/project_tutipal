@@ -228,7 +228,7 @@ public class OrgRosterService {
         }
         Instant now = clock.instant();
         for (Long sessionId : store.scheduledSessionsOfCourse(courseId)) {
-            if (sessions.cancelScheduled(sessionId)) {
+            if (sessions.cancelIfScheduled(sessionId)) {
                 store.audit(orgId, actorId, OrgAudit.OCCURRENCE_CANCELLED, OrgAudit.SESSION, sessionId,
                         "course archived", now);
             }
@@ -300,7 +300,7 @@ public class OrgRosterService {
     public Occurrence createOccurrence(long actorId, long orgId, long courseId, OccurrenceRequest request) {
         users.lockActiveAccount(actorId);
         access.requireOrgRole(actorId, orgId, OrgRole.ORG_ADMIN);
-        CourseRow course = lockOpenCourse(orgId, courseId);
+        CourseRow course = lockCourseForRooms(orgId, courseId);
         long teacherUserId = activeTeacherUser(orgId, course);
         Instant start = request.startsAt();
         Instant end = request.endsAt() != null ? request.endsAt()
@@ -327,7 +327,7 @@ public class OrgRosterService {
     public List<Occurrence> generateOccurrences(long actorId, long orgId, long courseId, GenerateRequest request) {
         users.lockActiveAccount(actorId);
         access.requireOrgRole(actorId, orgId, OrgRole.ORG_ADMIN);
-        CourseRow course = lockOpenCourse(orgId, courseId);
+        CourseRow course = lockCourseForRooms(orgId, courseId);
         CourseFields f = course.fields();
         if (f.weekday() == null || f.startTime() == null) {
             throw new ApiException(HttpStatus.CONFLICT, "강좌에 요일과 시작 시각을 먼저 정해 주세요");
@@ -403,6 +403,26 @@ public class OrgRosterService {
         store.audit(orgId, actorId, OrgAudit.OCCURRENCE_CREATED, OrgAudit.SESSION, sessionId,
                 "courseId=" + course.id() + "; scheduledAt=" + start, now);
         return sessionId;
+    }
+
+    /**
+     * 회차를 만들 때의 잠금: 담당 선생님 계정(users FOR SHARE) → 강좌 행 순서. 회원 탈퇴(users → 명단 → 강좌 → 수업)와 같은
+     * 순서라 교착이 없다. 잠그는 사이 담당이 바뀌었으면 409.
+     */
+    private CourseRow lockCourseForRooms(long orgId, long courseId) {
+        CourseRow peek = store.course(orgId, courseId).orElseThrow(OrgRosterService::courseNotFound);
+        Long teacherMemberId = peek.fields().teacherMemberId();
+        if (teacherMemberId != null) {
+            Long teacherUser = store.member(orgId, teacherMemberId).map(MemberRow::userId).orElse(null);
+            if (teacherUser != null && store.accountActive(teacherUser)) {
+                users.lockActiveAccount(teacherUser);
+            }
+        }
+        CourseRow course = lockOpenCourse(orgId, courseId);
+        if (!Objects.equals(course.fields().teacherMemberId(), teacherMemberId)) {
+            throw new ApiException(HttpStatus.CONFLICT, "강좌 담당이 방금 바뀌었어요. 다시 시도해 주세요");
+        }
+        return course;
     }
 
     private CourseRow lockOpenCourse(long orgId, long courseId) {

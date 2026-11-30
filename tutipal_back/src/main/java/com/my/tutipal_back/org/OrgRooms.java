@@ -51,7 +51,7 @@ class OrgRooms {
         int cancelled = 0;
         for (Long courseId : courseIds) {
             for (Long sessionId : store.scheduledSessionsOfCourse(courseId)) {
-                if (sessions.cancelScheduled(sessionId)) {
+                if (sessions.cancelIfScheduled(sessionId)) {
                     cancelled++;
                     store.audit(orgId, actorId, OrgAudit.OCCURRENCE_CANCELLED, OrgAudit.SESSION, sessionId, reason,
                             now);
