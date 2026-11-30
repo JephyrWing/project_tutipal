@@ -33,7 +33,7 @@ async function seed(app) {
       CASE WHEN n=25 THEN interval '19.5 seconds' ELSE n*interval '1 second' END,now(),${b}+100+n,${id},
       CASE WHEN n=24 THEN NULL ELSE 0 END,CASE WHEN n=24 THEN '<script>내 서술 답</script>' ELSE NULL END,
       CASE WHEN n=23 THEN NULL ELSE n%2=0 END,
-      CASE WHEN n=23 THEN NULL ELSE 'TEACHER' END,'비공개 피드백' FROM generate_series(1,28)n;
+      CASE WHEN n=23 THEN NULL ELSE 'TEACHER' END,'비공개 피드백' FROM generate_series(1,28)n WHERE n<>27;
   `)
   return { id, b }
 }
@@ -115,15 +115,18 @@ test('목록 자격은 실제 마감·판정과 재판정을 반영하며 조회
   const regraded=await get(app,'?size=100')
   expect(regraded.body.items.find(item=>item.quizId===b+101).practiceEligibility).toEqual({eligible:false,reason:'NOT_WRONG'})
   expect((await get(app,'?verdict=INCORRECT&size=100')).body.items.some(item=>item.quizId===b+101)).toBe(false)
-  // Existing ownership/ended-class SQL boundary applies before any eligibility is added.
+  // Participant deletion retains owned history without calling active-class checks.
   await sql(`DELETE FROM session_participants WHERE user_id=${id} AND session_id=${b+1}`)
-  expect((await get(app,'?sessionId='+(b+1))).body.items).toEqual([])
+  const former = await get(app,'?sessionId='+(b+1)+'&size=100')
+  expect(former.status).toBe(200)
+  expect(former.body.totalCount).toBe(23)
+  for (const item of former.body.items) expect(item.practiceEligibility).toEqual({eligible:false,reason:'SESSION_LEFT'})
 })
 
 test('재판정·실제 나가기·수업 종료 후 새 조회에서 판정과 노출 범위를 갱신', async ({ apps }) => {
   const app = await apps.launch(), teacher = await apps.launch()
   await login(app, 6); await login(teacher, 1)
-  const { b } = await seed(app)
+  const { id, b } = await seed(app)
   const teacherId = await teacher.page.evaluate(async () => (await (await fetch('/api/users/me')).json()).id)
   if (!Number.isSafeInteger(teacherId) || teacherId < 1) throw new Error('Invalid synthetic teacher')
   await sql(`
@@ -150,15 +153,33 @@ test('재판정·실제 나가기·수업 종료 후 새 조회에서 판정과 
   }, b + 1)
   expect(status).toBe(204)
   await app.page.getByRole('button', { name: '새로고침', exact: true }).click()
-  await expect(app.page.getByText('전체 2개 · 최근 제출 순', { exact: true })).toBeVisible()
-  await expect(app.page.getByText('1 / 1 페이지')).toBeVisible()
+  await expect(app.page.getByText('전체 25개 · 최근 제출 순', { exact: true })).toBeVisible()
+  await expect(app.page.getByText('2 / 2 페이지')).toBeVisible()
+  await expect(app.page.getByText('나가거나 내보내진 수업의 기록은 읽기 전용이에요.').first()).toBeVisible()
+  const request = (actor, path, method, body) => actor.page.evaluate(async ({path,method,body}) => {
+    const csrf=await (await fetch('/api/auth/csrf')).json()
+    return (await fetch(path,{method,headers:{'Content-Type':'application/json',[csrf.headerName]:csrf.token},
+      ...(body ? {body:JSON.stringify(body)} : {})})).status
+  },{path,method,body})
+  const variantRequest = (sessionId,variantQuizId) => ({topic:'수학',sessionId,variantQuizId,
+    messages:[{role:'user',content:'변형 연습'}]})
+  expect(await request(app,'/api/tutor/chat','POST',variantRequest(b+1,b+101))).toBe(404)
+  expect(await request(app,`/api/quizzes/${b+101}/answers`,'POST',{choiceIndex:0})).toBe(404)
+  expect(await request(teacher,`/api/sessions/${b+2}/participants/${id}`,'DELETE')).toBe(204)
+  const kicked=await get(app,'?sessionId='+(b+2))
+  expect(kicked.status).toBe(200)
+  expect(kicked.body.items).toMatchObject([{text:'<script>내 서술 답</script>',
+    practiceEligibility:{eligible:false,reason:'SESSION_LEFT'}}])
+  expect(await request(app,'/api/tutor/chat','POST',variantRequest(b+2,b+124))).toBe(404)
+  expect(await request(app,'/api/sessions/join','POST',{code:String(b+2).padStart(6,'0')})).toBe(200)
+  expect((await get(app,'?sessionId='+(b+2))).body.items[0].practiceEligibility).toEqual({eligible:true,reason:null})
   const closed = await teacher.page.evaluate(async id => {
     const csrf = await (await fetch('/api/auth/csrf')).json()
     return (await fetch(`/api/sessions/${id}/end`, { method: 'POST', headers: { [csrf.headerName]: csrf.token } })).status
   }, b + 2)
   expect(closed).toBe(200)
   await app.page.getByRole('button', { name: '새로고침', exact: true }).click()
-  await expect(app.page.getByText('전체 2개 · 최근 제출 순', { exact: true })).toBeVisible()
+  await expect(app.page.getByText('전체 25개 · 최근 제출 순', { exact: true })).toBeVisible()
   await app.page.getByRole('combobox', { name: '수업', exact: true }).selectOption(String(b + 2))
   const ended = app.page.locator('.result-row').filter({ hasText: '기록 024' })
   await expect(ended.getByText('종료된 수업의 기록은 읽기 전용이에요.')).toBeVisible()
