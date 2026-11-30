@@ -396,21 +396,23 @@ export function StudentHelp({ sessionId, reloadKey, draft }) {
       {endState?.id === mine?.id && endState?.error && <span role="alert" className="error-text small">{endState.error}</span>}
       {open && (
         <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="선생님에게 도움 요청">
-          <form className="card modal" onSubmit={(e) => void onSubmit(e)}>
+          <form className="card modal modal-resize" onSubmit={(e) => void onSubmit(e)}>
             <header className="quiz-modal-head">
               <Mascot mood="happy" size={80} />
               <h2>선생님에게 도움 요청</h2>
             </header>
-            {fromDraft && (
-              <p className="muted small">AI 조교가 만든 요약이에요. 질문 원문은 들어 있지 않아요. 고치거나 지운 뒤 보내 주세요.</p>
-            )}
-            <textarea className="input" rows={4} maxLength={HELP_MESSAGE_MAX} value={message} onChange={(e) => setMessage(e.target.value)}
-              placeholder="어디서 막혔는지 적어 주세요" autoFocus required />
-            <label className="check-row">
-              <input type="checkbox" checked={share} onChange={(e) => setShare(e.target.checked)} />
-              화면 공유로 도움받기 <span className="muted small">(수락 후 공유할 창을 고르고 동의해요)</span>
-            </label>
-            {error && <p className="error-text">{error}</p>}
+            <div className="modal-scroll modal-fields">
+              {fromDraft && (
+                <p className="muted small">AI 조교가 만든 요약이에요. 질문 원문은 들어 있지 않아요. 고치거나 지운 뒤 보내 주세요.</p>
+              )}
+              <textarea className="input" rows={4} maxLength={HELP_MESSAGE_MAX} value={message} onChange={(e) => setMessage(e.target.value)}
+                placeholder="어디서 막혔는지 적어 주세요" autoFocus required />
+              <label className="check-row">
+                <input type="checkbox" checked={share} onChange={(e) => setShare(e.target.checked)} />
+                화면 공유로 도움받기 <span className="muted small">(수락 후 공유할 창을 고르고 동의해요)</span>
+              </label>
+              {error && <p className="error-text">{error}</p>}
+            </div>
             <div className="consent-actions">
               <button type="button" className="btn" onClick={() => setOpen(false)}>닫기</button>
               <button className="btn btn-primary" disabled={!message.trim()}>요청 보내기</button>

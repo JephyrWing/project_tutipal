@@ -87,13 +87,15 @@ export function TeacherQuizTab({ sessionId, reloadKey }) {
         conceptNames={conceptNames} onCreated={onCreated} onClose={() => setFormMode(null)} />}
       {reviewedQuiz && (
         <TeacherQuizDialog title="학생별 답안 관리" onClose={() => setReviewId(null)}>
-          <p className="quiz-question">{reviewedQuiz.question}</p>
-          <p className="muted small">
-            응답 {reviewedQuiz.answered}/{reviewedQuiz.studentCount} · 정답 {reviewedQuiz.correct} · 채점 대기 {reviewedQuiz.pending}
-          </p>
-          {tags && <QuizConceptEditor key={reviewedQuiz.id}
-            quizId={reviewedQuiz.id} tags={tags[reviewedQuiz.id] ?? []} suggestions={conceptNames} onSaved={loadTags} />}
-          <AnswerReview key={reviewedQuiz.id} quiz={reviewedQuiz} reloadKey={reloadKey} onChanged={load} />
+          <div className="modal-scroll">
+            <p className="quiz-question">{reviewedQuiz.question}</p>
+            <p className="muted small">
+              응답 {reviewedQuiz.answered}/{reviewedQuiz.studentCount} · 정답 {reviewedQuiz.correct} · 채점 대기 {reviewedQuiz.pending}
+            </p>
+            {tags && <QuizConceptEditor key={reviewedQuiz.id}
+              quizId={reviewedQuiz.id} tags={tags[reviewedQuiz.id] ?? []} suggestions={conceptNames} onSaved={loadTags} />}
+            <AnswerReview key={reviewedQuiz.id} quiz={reviewedQuiz} reloadKey={reloadKey} onChanged={load} />
+          </div>
         </TeacherQuizDialog>
       )}
     </div>
@@ -109,7 +111,7 @@ function TeacherQuizDialog({ title, onClose, closeDisabled, children }) {
   }, [])
 
   return (
-    <dialog ref={dialog} className="card modal teacher-quiz-dialog" aria-label={title} onCancel={(event) => {
+    <dialog ref={dialog} className="card modal modal-resize teacher-quiz-dialog" aria-label={title} onCancel={(event) => {
       event.preventDefault()
       if (!closeDisabled) onClose()
     }}>
@@ -234,61 +236,63 @@ function QuizForm({ sessionId, aiMode, conceptNames, onCreated, onClose }) {
 
   return (
     <TeacherQuizDialog title={aiMode ? 'AI 문제 생성' : '직접 문제 출제'} onClose={onClose} closeDisabled={busy === 'send' || busy === 'approve'}>
-      <form className="session-body quiz-form" onSubmit={onSubmit}>
-        <div className="row-between">
-          <div className="seg" role="tablist" aria-label="질문 종류">
-            <button type="button" role="tab" aria-selected={type === 'CHOICE'} disabled={!!busy} onClick={() => changeType('CHOICE')}>객관식</button>
-            <button type="button" role="tab" aria-selected={type === 'TEXT'} disabled={!!busy} onClick={() => changeType('TEXT')}>주관식</button>
-          </div>
-          {aiMode && <div className="ai-gen">
-            <input value={hint} disabled={!!busy} onChange={(e) => setHint(e.target.value)} maxLength={200} placeholder="수업 내용 (예: 자바 반복문)" aria-label="AI 문제 힌트" />
-            <button type="button" className="btn btn-outline" onClick={() => void generate()} disabled={busy !== '' || !!aiLock}>
-              ✦ {busy === 'ai' ? '만드는 중…' : 'AI로 문제 만들기'}
-            </button>
-          </div>}
-        </div>
-        {(!aiMode || draftState !== 'empty') && <fieldset className="quiz-fields" disabled={!!busy}>
-          <textarea className="input" value={question} onChange={(e) => edit(setQuestion, e.target.value)} maxLength={1000} rows={3} placeholder="질문" aria-label="질문" required />
-          {type === 'CHOICE' ? (
-            <div className="choice-edit">
-              {choices.map((c, i) => (
-                <label key={i} className={`choice-row${answerIndex === i ? ' correct' : ''}`}>
-                  <input type="radio" name="answer" checked={answerIndex === i} onChange={() => edit(setAnswerIndex, i)} aria-label={`${i + 1}번을 정답으로`} />
-                  <input className="input" value={c} maxLength={200} placeholder={`보기 ${i + 1}`}
-                    onChange={(e) => edit(setChoices, choices.map((x, j) => (j === i ? e.target.value : x)))} />
-                </label>
-              ))}
-              <span className="muted small">동그라미를 눌러 정답을 고르세요. 빈 보기는 빠져요.</span>
+      <form className="session-body quiz-form modal-form-layout" onSubmit={onSubmit}>
+        <div className="modal-scroll modal-fields">
+          <div className="row-between">
+            <div className="seg" role="tablist" aria-label="질문 종류">
+              <button type="button" role="tab" aria-selected={type === 'CHOICE'} disabled={!!busy} onClick={() => changeType('CHOICE')}>객관식</button>
+              <button type="button" role="tab" aria-selected={type === 'TEXT'} disabled={!!busy} onClick={() => changeType('TEXT')}>주관식</button>
             </div>
-          ) : (
-            <label className="field small-label">
-              <strong>모범 답안 <span className="muted">(AI 채점 기준)</span></strong>
-              <textarea className="input" value={modelAnswer} onChange={(e) => edit(setModelAnswer, e.target.value)} maxLength={2000} rows={3} required />
-            </label>
-          )}
-          <div className="quiz-concepts">
-            <span className="muted small">개념 태그 (선택, 최대 3개) — 개념 분석 탭의 숙련도 표에 쓰여요</span>
-            <ConceptTagInput names={conceptTags} onChange={setConceptTags} suggestions={conceptNames}
-              idPrefix="new-quiz" />
+            {aiMode && <div className="ai-gen">
+              <input value={hint} disabled={!!busy} onChange={(e) => setHint(e.target.value)} maxLength={200} placeholder="수업 내용 (예: 자바 반복문)" aria-label="AI 문제 힌트" />
+              <button type="button" className="btn btn-outline" onClick={() => void generate()} disabled={busy !== '' || !!aiLock}>
+                ✦ {busy === 'ai' ? '만드는 중…' : 'AI로 문제 만들기'}
+              </button>
+            </div>}
           </div>
-          <div className="row-between">
-            <label className="muted">
-              제한 시간{' '}
-              <select value={timeLimitSec} onChange={(e) => setTimeLimitSec(Number(e.target.value))}>
-                {[30, 60, 120, 300].map((s) => <option key={s} value={s}>{mmss(s)}</option>)}
-              </select>
-            </label>
-          </div>
-          <div className="row-between">
-            {aiMode && draftState !== 'approved' && (
-              <button type="button" className="btn" disabled={!validQuestion || draftId == null} onClick={() => void approve()}>초안 승인</button>
+          {(!aiMode || draftState !== 'empty') && <fieldset className="quiz-fields" disabled={!!busy}>
+            <textarea className="input" value={question} onChange={(e) => edit(setQuestion, e.target.value)} maxLength={1000} rows={3} placeholder="질문" aria-label="질문" required />
+            {type === 'CHOICE' ? (
+              <div className="choice-edit">
+                {choices.map((c, i) => (
+                  <label key={i} className={`choice-row${answerIndex === i ? ' correct' : ''}`}>
+                    <input type="radio" name="answer" checked={answerIndex === i} onChange={() => edit(setAnswerIndex, i)} aria-label={`${i + 1}번을 정답으로`} />
+                    <input className="input" value={c} maxLength={200} placeholder={`보기 ${i + 1}`}
+                      onChange={(e) => edit(setChoices, choices.map((x, j) => (j === i ? e.target.value : x)))} />
+                  </label>
+                ))}
+                <span className="muted small">동그라미를 눌러 정답을 고르세요. 빈 보기는 빠져요.</span>
+              </div>
+            ) : (
+              <label className="field small-label">
+                <strong>모범 답안 <span className="muted">(AI 채점 기준)</span></strong>
+                <textarea className="input" value={modelAnswer} onChange={(e) => edit(setModelAnswer, e.target.value)} maxLength={2000} rows={3} required />
+              </label>
             )}
-            <button type="submit" className="btn btn-primary" disabled={!validQuestion || (aiMode && draftState !== 'approved')}>
-              <Icon name="send" size={18} /> 전체 학생에게 보내기
-            </button>
-          </div>
-        </fieldset>}
-        <span className="muted" role="status">{status}</span>
+            <div className="quiz-concepts">
+              <span className="muted small">개념 태그 (선택, 최대 3개) — 개념 분석 탭의 숙련도 표에 쓰여요</span>
+              <ConceptTagInput names={conceptTags} onChange={setConceptTags} suggestions={conceptNames}
+                idPrefix="new-quiz" />
+            </div>
+            <div className="row-between">
+              <label className="muted">
+                제한 시간{' '}
+                <select value={timeLimitSec} onChange={(e) => setTimeLimitSec(Number(e.target.value))}>
+                  {[30, 60, 120, 300].map((s) => <option key={s} value={s}>{mmss(s)}</option>)}
+                </select>
+              </label>
+            </div>
+          </fieldset>}
+          <span className="muted" role="status">{status}</span>
+        </div>
+        {(!aiMode || draftState !== 'empty') && <div className="row-between modal-footer">
+          {aiMode && draftState !== 'approved' && (
+            <button type="button" className="btn" disabled={!!busy || !validQuestion || draftId == null} onClick={() => void approve()}>초안 승인</button>
+          )}
+          <button type="submit" className="btn btn-primary" disabled={!!busy || !validQuestion || (aiMode && draftState !== 'approved')}>
+            <Icon name="send" size={18} /> 전체 학생에게 보내기
+          </button>
+        </div>}
       </form>
     </TeacherQuizDialog>
   )
@@ -420,7 +424,7 @@ export function StudentQuizModal({ quiz, onAnswered, onClose }) {
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="선생님 질문">
       {mine ? <QuizResult mine={mine} onClose={onClose} /> : (
-        <form className="card modal quiz-modal" onSubmit={onSubmit}>
+        <form className="card modal modal-resize quiz-modal" onSubmit={onSubmit}>
           <header className="quiz-modal-head">
             <Mascot mood={quiz.type === 'CHOICE' ? 'happy' : 'curious'} size={84} />
             <div>
@@ -428,21 +432,23 @@ export function StudentQuizModal({ quiz, onAnswered, onClose }) {
               <span className="muted"><Icon name="clock" size={16} /> 남은 시간 {mmss(left)}</span>
             </div>
           </header>
-          <p className="quiz-question">{quiz.question}</p>
-          {quiz.type === 'CHOICE' ? (
-            <div className="choice-list">
-              {quiz.choices?.map((c, i) => (
-                <label key={i} className={`radio-card${choice === i ? ' on' : ''}`}>
-                  <input type="radio" name="choice" checked={choice === i} onChange={() => setChoice(i)} />
-                  {c}
-                </label>
-              ))}
-            </div>
-          ) : (
-            <textarea className="input" rows={5} value={text} onChange={(e) => setText(e.target.value)} maxLength={2000}
-              placeholder="답을 적어 주세요" autoFocus />
-          )}
-          {error && <p className="error-text">{error}</p>}
+          <div className="modal-scroll modal-fields">
+            <p className="quiz-question">{quiz.question}</p>
+            {quiz.type === 'CHOICE' ? (
+              <div className="choice-list">
+                {quiz.choices?.map((c, i) => (
+                  <label key={i} className={`radio-card${choice === i ? ' on' : ''}`}>
+                    <input type="radio" name="choice" checked={choice === i} onChange={() => setChoice(i)} />
+                    {c}
+                  </label>
+                ))}
+              </div>
+            ) : (
+              <textarea className="input" rows={5} value={text} onChange={(e) => setText(e.target.value)} maxLength={2000}
+                placeholder="답을 적어 주세요" autoFocus />
+            )}
+            {error && <p className="error-text">{error}</p>}
+          </div>
           <button className="btn btn-primary btn-lg"
             disabled={busy || left === 0 || (quiz.type === 'CHOICE' ? choice === null : !text.trim())}>
             {left === 0 ? '시간이 끝났어요' : busy ? '제출 중…' : '제출'}
@@ -457,35 +463,37 @@ export function StudentQuizModal({ quiz, onAnswered, onClose }) {
 function QuizResult({ mine, onClose }) {
   const pending = mine.gradedBy === null
   return (
-    <div className="card modal quiz-result" aria-live="polite">
-      {pending && !mine.feedback ? (
-        <>
-          <h2>AI 가 채점하고 있어요…</h2>
-          <Mascot mood="think" size={130} float />
-          <p className="muted">결과가 나오면 여기에 바로 보여요</p>
-        </>
-      ) : pending ? (
-        <>
-          <h2>선생님이 확인 중이에요</h2>
-          <Mascot mood="listen" size={130} />
-          <p className="muted">{mine.feedback}</p>
-        </>
-      ) : mine.correct ? (
-        <>
-          <h2><span className="result-icon ok">✓</span> 정답이에요!</h2>
-          <Mascot mood="happy" size={130} float />
-          {mine.feedback && <p className="muted">{mine.feedback}</p>}
-        </>
-      ) : (
-        <>
-          <h2>
-            <span className="result-icon warn">!</span> 조금 아쉬워요
-            {mine.gradedBy === 'AI' && <span className="badge">AI 채점</span>}
-          </h2>
-          <Mascot mood="curious" size={130} />
-          {mine.feedback && <p className="muted">{mine.feedback}</p>}
-        </>
-      )}
+    <div className="card modal modal-resize quiz-result" aria-live="polite">
+      <div className="modal-scroll quiz-result-content">
+        {pending && !mine.feedback ? (
+          <>
+            <h2>AI 가 채점하고 있어요…</h2>
+            <Mascot mood="think" size={130} float />
+            <p className="muted">결과가 나오면 여기에 바로 보여요</p>
+          </>
+        ) : pending ? (
+          <>
+            <h2>선생님이 확인 중이에요</h2>
+            <Mascot mood="listen" size={130} />
+            <p className="muted">{mine.feedback}</p>
+          </>
+        ) : mine.correct ? (
+          <>
+            <h2><span className="result-icon ok">✓</span> 정답이에요!</h2>
+            <Mascot mood="happy" size={130} float />
+            {mine.feedback && <p className="muted">{mine.feedback}</p>}
+          </>
+        ) : (
+          <>
+            <h2>
+              <span className="result-icon warn">!</span> 조금 아쉬워요
+              {mine.gradedBy === 'AI' && <span className="badge">AI 채점</span>}
+            </h2>
+            <Mascot mood="curious" size={130} />
+            {mine.feedback && <p className="muted">{mine.feedback}</p>}
+          </>
+        )}
+      </div>
       <button className="btn" onClick={onClose}>닫기</button>
     </div>
   )
