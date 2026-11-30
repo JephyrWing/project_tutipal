@@ -224,7 +224,7 @@ function TeacherView({ session, onChange, reload }) {
     }
     if (e.type === 'ended') reload()
     if (e.type === 'joined' || e.type === 'left' || e.type === 'presence') setPeopleKey((k) => k + 1)
-    if (e.type === 'quizStats' || e.type === 'quiz' || e.type === 'quizClosed') setQuizKey((k) => k + 1)
+    if (e.type === 'quizStats' || e.type === 'quiz' || e.type === 'quizClosed' || e.type === 'quizPredraft') setQuizKey((k) => k + 1)
     if (e.type === 'notice' || e.type === 'notices') setBoardKeys((v) => ({ ...v, notice: v.notice + 1 }))
     if (e.type === 'posts') setBoardKeys((v) => ({ ...v, board: v.board + 1 }))
     if (e.type === 'materials' || e.type === 'materialAlert') setBoardKeys((v) => ({ ...v, materials: v.materials + 1 }))

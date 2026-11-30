@@ -178,6 +178,17 @@ app:
     schedule-interval: 1m
     # 강좌 일정으로 한 번에 만들 수 있는 회차 수
     max-generated-occurrences: 200
+  # PT-138 기관 회차 수업의 사전 퀴즈 초안 (선생님이 켠 수업만, 기존 AI 문제 만들기 · 선생님 QUIZ_GENERATE 한도)
+  quiz:
+    predraft:
+      # 한 번에 만드는 초안 수 (1..5, 초안 하나 = AI 문제 만들기 1회)
+      count: 3
+      # 수업 시작 이만큼 전부터 만든다
+      window: 24h
+      # 다가오는 수업을 훑는 주기 (자료 인덱싱 직후에도 바로 시도한다)
+      scan-interval: 5m
+      # 이보다 오래 "만드는 중" 이면 실패로 표시
+      stale-after: 30m
   livekit:
     api-key: ${LIVEKIT_API_KEY:}
     api-secret: ${LIVEKIT_API_SECRET:}

@@ -7,6 +7,7 @@ import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -37,12 +38,13 @@ class MaterialIndexWorker {
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transaction;
     private final SessionEvents events;
+    private final ApplicationEventPublisher publisher;
     /** PT-86: tutipal.materials.chunker. 새로 인덱싱하는 자료에만 적용되고 material_chunks.chunker 에 기록된다. */
     private final String chunker;
 
     MaterialIndexWorker(MaterialRepository materials, MaterialObjectStore objects, MaterialTextExtractor extractor,
                         AiClient ai, AiSlots slots, JdbcTemplate jdbc, PlatformTransactionManager transactionManager,
-                        SessionEvents events,
+                        SessionEvents events, ApplicationEventPublisher publisher,
                         @Value("${tutipal.materials.chunker:" + Chunker.CHAR_V1 + "}") String chunker) {
         if (!Chunker.CHAR_V1.equals(chunker) && !Chunker.SECTION_V1.equals(chunker)) {
             throw new IllegalArgumentException("tutipal.materials.chunker 는 " + Chunker.CHAR_V1 + " 또는 "
@@ -57,6 +59,7 @@ class MaterialIndexWorker {
         this.jdbc = jdbc;
         this.transaction = new TransactionTemplate(transactionManager);
         this.events = events;
+        this.publisher = publisher;
     }
 
     @Scheduled(fixedDelay = 1000)
@@ -150,6 +153,7 @@ class MaterialIndexWorker {
                     VALUES (?, ?, ?, ?, ?::vector, ?, ?)
                     """, rows);
         }
+        publisher.publishEvent(new MaterialIndexed(material.getSessionId(), id));
         return material.getSessionId();
     }
 

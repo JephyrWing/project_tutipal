@@ -46,7 +46,7 @@ class MaterialIndexWorkerChunkerTest {
     private final SessionEvents events = mock(SessionEvents.class);
 
     private MaterialIndexWorker worker(String chunker) {
-        return new MaterialIndexWorker(materials, objects, extractor, ai, slots, jdbc, tx, events, chunker);
+        return new MaterialIndexWorker(materials, objects, extractor, ai, slots, jdbc, tx, events, event -> { }, chunker);
     }
 
     @ParameterizedTest

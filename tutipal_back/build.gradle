@@ -54,6 +54,7 @@ tasks.named('test') {
     exclude '**/DemoSeedPostgresTest.class'
     exclude '**/AdminUsersPostgresTest.class'
     exclude '**/OrgStorePostgresTest.class'
+    exclude '**/QuizPredraftStorePostgresTest.class'
 }
 
 tasks.register('materialDbTest', Test) {
@@ -145,6 +146,17 @@ tasks.register('orgDbTest', Test) {
     classpath = sourceSets.test.runtimeClasspath
     useJUnitPlatform()
     include '**/OrgStorePostgresTest.class'
+}
+
+// PT-138: V35 사전 퀴즈 초안 테이블 · QuizPredraftStore SQL 을 일회용 PostgreSQL 에서 확인한다. env 누락은 실패한다.
+// PREDRAFT_TEST_DB_URL=jdbc:postgresql://127.0.0.1:PORT/tutipal_predraft_e2e, PREDRAFT_TEST_DB_ALLOW_RESET=disposable,
+// PREDRAFT_TEST_DB_PASSWORD (user tutipal_predraft_e2e). Flyway clean 을 먼저 한다.
+tasks.register('predraftDbTest', Test) {
+    description = 'Runs PT-138 quiz pre-draft storage checks against disposable PostgreSQL'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform()
+    include '**/QuizPredraftStorePostgresTest.class'
 }
 
 // PT-86: RAG 평가 하네스 (src/ragEval). test · build 에 포함되지 않는다. 사용법은 docs/PT-86_RAG_EVAL.md
