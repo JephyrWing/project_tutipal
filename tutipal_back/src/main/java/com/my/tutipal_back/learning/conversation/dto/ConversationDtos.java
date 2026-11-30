@@ -5,6 +5,11 @@ import java.util.List;
 import java.util.UUID;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import tools.jackson.core.JsonParser;
+import tools.jackson.core.JsonToken;
+import tools.jackson.databind.DeserializationContext;
+import tools.jackson.databind.annotation.JsonDeserialize;
+import tools.jackson.databind.deser.jdk.StringDeserializer;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -30,15 +35,32 @@ public final class ConversationDtos {
     public record MessageRequest(@NotBlank(message = "질문을 입력해 주세요")
                                  @Size(max = 8000, message = "질문은 8000자까지 쓸 수 있어요") String content,
                                  @Pattern(regexp = UUID_PATTERN, message = "clientMessageId 형식이 올바르지 않아요")
-                                 String clientMessageId) {
+                                 String clientMessageId,
+                                 @Size(max = 4000, message = "화면 요약은 4000자까지 보낼 수 있어요")
+                                 @JsonDeserialize(using = ScreenSummaryDeserializer.class) String screenSummary) {
 
         public MessageRequest(String content) {
-            this(content, null);
+            this(content, null, null);
+        }
+
+        public MessageRequest(String content, String clientMessageId) {
+            this(content, clientMessageId, null);
         }
 
         /** Parsed key (validated by the pattern above), or null when not sent. */
         public UUID clientMessageIdValue() {
             return clientMessageId == null ? null : UUID.fromString(clientMessageId);
+        }
+    }
+
+    /** Reject scalar coercion for this optional field without changing other API consumers. */
+    public static final class ScreenSummaryDeserializer extends StringDeserializer {
+        @Override
+        public String deserialize(JsonParser parser, DeserializationContext context) {
+            if (!parser.hasToken(JsonToken.VALUE_STRING)) {
+                return context.reportInputMismatch(String.class, "screenSummary must be a string or null");
+            }
+            return parser.getString();
         }
     }
 

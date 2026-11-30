@@ -23,7 +23,7 @@ PT-110부터 서버는 두 대다. 그림·Cloudflare/Access 준비·PC 실행·
 | 서버 | EC2 `t3.large`(2 vCPU/8 GiB), gp3 30 GiB, Elastic IP | `LIVEKIT_NODE_IP`, `EC2_HOST` |
 | 운영 방식 | 필요할 때만 켜고 쓰지 않을 때 중지(총 사용 시간 예상 24시간 안팎) | — |
 | 자료 저장소 | S3 버킷(서울, 퍼블릭 차단). 이 버킷 Get/Put/Delete/List만 허용한 EC2 IAM 역할로 접근한다. 실제 이름은 Jira | `MATERIAL_STORAGE=s3`, `S3_BUCKET` |
-| AI 계산 | PT-110: 팀 PC의 FastAPI + Ollama(GPU: gemma3:4b, bge-m3)를 AI 전용 Tunnel ②(`ai.faultfinder.link`)와 Cloudflare Access 서비스 토큰으로 연결. EC2에서는 FastAPI를 띄우지 않는다(이전 방식은 `--profile ec2-ai`). 외부 API(OpenAI)는 PM 승인 전 쓰지 않는다 | EC2: `FAST_API_BASE_URL`, `AI_INTERNAL_KEY`, `CF_ACCESS_*` / PC: `infra/.env.ai-node` |
+| AI 계산 | PT-110: 팀 PC의 FastAPI + Ollama(GPU: qwen3.5:4b, bge-m3)를 AI 전용 Tunnel ②(`ai.faultfinder.link`)와 Cloudflare Access 서비스 토큰으로 연결. EC2에서는 FastAPI를 띄우지 않는다(이전 방식은 `--profile ec2-ai`). 외부 API(OpenAI)는 PM 승인 전 쓰지 않는다 | EC2: `FAST_API_BASE_URL`, `AI_INTERNAL_KEY`, `CF_ACCESS_*` / PC: `infra/.env.ai-node` |
 | PM 승인 | 담당 변경·일정·비용·`ENABLE_CD` | Jira |
 
 비용(서울, 대략): `t3.large` 시간당 약 $0.104 + 디스크·Elastic IP 월 $6~7. 월 100 GB까지 인터넷 송신 무료라 4명 시연의 화면공유 트래픽은 추가 비용이 거의 없다.

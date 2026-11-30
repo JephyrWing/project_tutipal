@@ -226,6 +226,10 @@ docker build -t tutipal-eval-sandbox:1 -f eval/sandbox.Dockerfile eval
 
 `gradeset`은 형식 불량을 검사 결과(1)로 보지만, `leakcheck`는 형식이 맞아야 비교할 수 있어 같은 문제를 입력 오류(2)로 낸다.
 
+## 복습 연결 추천 평가 (`eval.review_rec`)
+
+복습 기록(화면 요약)에서 내 오답 문항·수업 자료 조각을 추천하는 신호(임베딩·BM25·그래프·RRF·리랭커) 비교와 PT-53 묶음 판정(코사인 vs 코사인+BM25) 하네스. 데이터는 저장소 밖 JSONL, 사전 등록·결과·실행 명령은 `docs/REVIEW_REC_EVAL.md`. 하네스는 표준 라이브러리 + pypdf(코퍼스 PDF 조각낼 때만)만 쓴다.
+
 ## 변형 문항 출제 검증 (PT-89 ①)
 
 PT-84 `generate_question_variant`의 전(검증 없이 1회 생성)/후(검증 파이프라인)를 원본 30문항(`eval/variant_originals.jsonl`)으로 비교한다. 판정은 **Codex CLI 자동 판정**(읽기 전용, 블라인드)이며 사람 판정이 아니다. 생성은 추론 서버 코드를 import하므로 `tutipal_ai/.venv`로 `eval.variant_generate`를, 블라인드 목록·판정·집계는 이 폴더 `.venv`로 `eval.variant_eval prep|judge|report`를 실행한다. 출력 폴더는 저장소 밖이어야 한다. 방법·결과는 [`docs/PT-89_VARIANT_EVAL.md`](../../docs/PT-89_VARIANT_EVAL.md).
