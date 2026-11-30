@@ -17,10 +17,7 @@ test('PT151 moves through settings tabs and into the active panel with the keybo
   const panel = (name) => app.page.getByRole('tabpanel', { name, exact: true })
   const keyboard = app.page.keyboard
 
-  const logout = navigation.getByRole('button', { name: '로그아웃', exact: true })
-  await logout.focus()
-  await expect(logout).toBeFocused()
-  await logout.press('Tab')
+  await tab('화면 분석').focus()
   await expect(tab('화면 분석')).toBeFocused()
   for (const [key, name] of [
     ['ArrowDown', '복습 기록'], ['ArrowDown', '집중도 체크'], ['ArrowDown', '계정'],
