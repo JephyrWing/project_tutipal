@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api } from '../api/client'
 import { reviewApi } from '../api/review'
@@ -8,32 +8,63 @@ import Mascot from '../components/Mascot'
 import { FocusConsentSettings } from './FocusPanels'
 
 const TABS = [
-  { id: 'screen', icon: 'screen', label: '화면 분석' },
-  { id: 'review', icon: 'book', label: '복습 기록' },
-  { id: 'focus', icon: 'shield', label: '집중도 체크' },
-  { id: 'account', icon: 'user', label: '계정' },
+  { id: 'screen', icon: 'screen', label: '화면 분석', Panel: ScreenTab },
+  { id: 'review', icon: 'book', label: '복습 기록', Panel: ReviewTab },
+  { id: 'focus', icon: 'shield', label: '집중도 체크', Panel: FocusTab },
+  { id: 'account', icon: 'user', label: '계정', Panel: AccountTab },
 ]
 const PROVIDER = { kakao: '카카오', naver: '네이버', google: '구글', dev: '개발용' }
 
 /** 목업 05 설정: 화면 분석 시작·중지, 복습 기록 전체 삭제, 집중도 동의 철회(PT-90), 계정, 로그아웃, 회원 탈퇴 */
 export default function SettingsPage() {
   const [tab, setTab] = useState('screen')
+  const tabButtons = useRef([])
+
+  function moveTabFocus(event, index) {
+    let next
+    switch (event.key) {
+      case 'ArrowUp':
+        next = (index + TABS.length - 1) % TABS.length
+        break
+      case 'ArrowDown':
+        next = (index + 1) % TABS.length
+        break
+      case 'Home':
+        next = 0
+        break
+      case 'End':
+        next = TABS.length - 1
+        break
+      default:
+        return
+    }
+    event.preventDefault()
+    setTab(TABS[next].id)
+    tabButtons.current[next].focus()
+  }
+
   return (
     <div className="page">
       <section className="settings-page">
-        <nav className="card settings-menu" role="tablist" aria-label="설정 메뉴">
-          {TABS.map((t) => (
-            <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}>
+        <nav className="card settings-menu" role="tablist" aria-label="설정 메뉴" aria-orientation="vertical">
+          {TABS.map((t, index) => (
+            <button key={t.id} type="button" id={`settings-tab-${t.id}`} role="tab"
+              ref={(node) => { tabButtons.current[index] = node }}
+              aria-controls={`settings-panel-${t.id}`} aria-selected={tab === t.id} tabIndex={tab === t.id ? 0 : -1}
+              onClick={() => setTab(t.id)} onKeyDown={(event) => moveTabFocus(event, index)}>
               <Icon name={t.icon} /> {t.label}
             </button>
           ))}
         </nav>
-        <div className="card settings-body">
-          {tab === 'screen' && <ScreenTab />}
-          {tab === 'review' && <ReviewTab />}
-          {tab === 'focus' && <FocusTab />}
-          {tab === 'account' && <AccountTab />}
-        </div>
+        {TABS.map(({ id, Panel }) => {
+          const selected = tab === id
+          return (
+            <div key={id} id={`settings-panel-${id}`} role="tabpanel" aria-labelledby={`settings-tab-${id}`}
+              hidden={!selected} tabIndex={selected ? 0 : undefined} className={selected ? 'card settings-body' : undefined}>
+              {selected && <Panel />}
+            </div>
+          )
+        })}
       </section>
     </div>
   )
