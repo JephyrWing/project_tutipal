@@ -5,13 +5,14 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Optional;
+
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.authentication.TestingAuthenticationToken;
-
-import java.util.Optional;
 
 import com.my.tutipal_back.users.entity.Role;
 import com.my.tutipal_back.users.repository.AccountLocks;
@@ -53,6 +54,7 @@ class AppLoginSuccessHandlerTest {
         handler.onAuthenticationSuccess(request(session), response, new TestingAuthenticationToken("7", null, "ROLE_USER"));
 
         assertThat(response.getStatus()).isEqualTo(403);
+        assertThat(response.getContentAsString(StandardCharsets.UTF_8)).contains("\"code\":\"ACCOUNT_SUSPENDED\"");
         assertThat(response.getRedirectedUrl()).isNull();
         assertThat(session.isInvalid()).isTrue();
     }

@@ -43,19 +43,25 @@ public class AppLoginSuccessHandler implements AuthenticationSuccessHandler {
         if (!(challenge instanceof String c) || !AppLoginService.validChallenge(c)) {
             Long userId = Long.valueOf(authentication.getName());
             AtomicBoolean allowed = new AtomicBoolean(true);
+            AtomicBoolean suspended = new AtomicBoolean(false);
             activeSessions.exclusiveForUser(userId, () -> {
                 String role = accounts.currentRole(userId).map(value -> "ROLE_" + value.name()).orElse(null);
                 boolean sameRole = role != null && authentication.getAuthorities().stream()
                         .anyMatch(authority -> role.equals(authority.getAuthority()));
                 // 역할이 그사이 바뀌었으면(PT-121) 이전 역할의 브라우저 로그인을 남기지 않는다 (다시 로그인하면 새 역할)
-                if (!accounts.isActive(userId) || accounts.isSuspended(userId) || !sameRole) {
+                suspended.set(accounts.isSuspended(userId));
+                if (!accounts.isActive(userId) || suspended.get() || !sameRole) {
                     allowed.set(false);
                     invalidate(session);
                 }
             });
             if (!allowed.get()) {
                 SecurityContextHolder.clearContext();
-                response.sendError(HttpServletResponse.SC_FORBIDDEN);
+                if (suspended.get()) {
+                    SocialLoginFailureHandler.writeSuspended(response);
+                } else {
+                    response.sendError(HttpServletResponse.SC_FORBIDDEN);
+                }
                 return;
             }
             response.sendRedirect("/");

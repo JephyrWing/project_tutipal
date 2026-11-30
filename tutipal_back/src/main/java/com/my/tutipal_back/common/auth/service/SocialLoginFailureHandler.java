@@ -26,13 +26,18 @@ public class SocialLoginFailureHandler implements AuthenticationFailureHandler {
     public void onAuthenticationFailure(HttpServletRequest request, HttpServletResponse response,
                                         AuthenticationException exception) throws IOException, ServletException {
         if (exception instanceof OAuth2AuthenticationException oauth && SUSPENDED.equals(oauth.getError().getErrorCode())) {
-            var body = SessionLogin.suspended();
-            response.setStatus(body.getStatus().value());
-            response.setContentType("application/json;charset=UTF-8");
-            response.getOutputStream().write(("{\"status\":" + body.getStatus().value() + ",\"message\":\"" + body.getMessage()
-                    + "\",\"code\":\"" + body.getCode() + "\"}").getBytes(StandardCharsets.UTF_8));
+            writeSuspended(response);
             return;
         }
         fallback.onAuthenticationFailure(request, response, exception);
+    }
+
+    /** 403 {status, message, code: ACCOUNT_SUSPENDED} (SessionLogin.suspended 와 같은 본문). */
+    static void writeSuspended(HttpServletResponse response) throws IOException {
+        var body = SessionLogin.suspended();
+        response.setStatus(body.getStatus().value());
+        response.setContentType("application/json;charset=UTF-8");
+        response.getOutputStream().write(("{\"status\":" + body.getStatus().value() + ",\"message\":\"" + body.getMessage()
+                + "\",\"code\":\"" + body.getCode() + "\"}").getBytes(StandardCharsets.UTF_8));
     }
 }
