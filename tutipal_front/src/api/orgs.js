@@ -47,6 +47,19 @@ export function orgAdmin(orgId) {
       request(`${course(courseId)}/occurrences/generate`, send('POST', { from: from || null, to: to || null })),
     cancelOccurrence: (courseId, sessionId) =>
       request(`${course(courseId)}/occurrences/${id(sessionId)}`, { method: 'DELETE' }),
+    /** PT-147 회차 하나의 출석 (학습 데이터 없음). 보관 기간 지남 410, held=false 면 진행되지 않은 회차 */
+    occurrenceAttendance: (courseId, sessionId, signal) =>
+      request(`${course(courseId)}/occurrences/${id(sessionId)}/attendance`, { signal }),
+    /** PT-147 강좌 출석 개요 (from · to = 기관 시간대 날짜, 생략 가능) */
+    courseAttendance(courseId, { from, to } = {}, signal) {
+      const params = new URLSearchParams()
+      if (from) params.set('from', from)
+      if (to) params.set('to', to)
+      const query = params.toString()
+      return request(`${course(courseId)}/attendance${query ? `?${query}` : ''}`, { signal })
+    },
+    /** PT-146 담당 선생님이 없는 강좌 경고 ([] = 없음) */
+    alerts: (signal) => request(`${base}/alerts`, { signal }),
     audit(before, signal) {
       const query = before === null || before === undefined ? '' : `?before=${id(before)}`
       return request(`${base}/audit${query}`, { signal })

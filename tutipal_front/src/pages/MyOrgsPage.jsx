@@ -25,7 +25,10 @@ export default function MyOrgsPage() {
                 <li key={org.orgId}>
                   <span><strong>{org.name}</strong> <span className="muted small">{org.roles.map((role) => ROLE_LABEL[role] ?? role).join(' · ')}</span></span>
                   {org.roles.includes('ORG_ADMIN') && (
-                    <Link className="btn btn-sm" to={`/orgs/${org.orgId}/admin`} aria-label={`${org.name} 기관 관리`}>기관 관리</Link>
+                    <span className="row-gap">
+                      {org.alertCount > 0 && <span className="badge badge-bad">경고 {org.alertCount}</span>}
+                      <Link className="btn btn-sm" to={`/orgs/${org.orgId}/admin`} aria-label={`${org.name} 기관 관리`}>기관 관리</Link>
+                    </span>
                   )}
                 </li>
               ))}

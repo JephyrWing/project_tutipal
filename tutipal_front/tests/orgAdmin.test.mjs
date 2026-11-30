@@ -27,3 +27,15 @@ test('claim code input is normalized to XXXX-XXXX-XXXX', () => {
   assert.equal(isCompleteClaimCode('ABCD-EFGH-JKMN'), true)
   assert.equal(isCompleteClaimCode('ABCD-EFGH-JKM'), false)
 })
+
+test('alert remaining time and total count', async () => {
+  const { remainingText, totalAlertCount } = await import('../src/utils/orgAlerts.js')
+  const now = Date.parse('2026-11-30T00:00:00Z')
+  assert.equal(remainingText('2026-12-02T03:30:00Z', now), '2일 3시간 남음')
+  assert.equal(remainingText('2026-11-30T05:20:00Z', now), '5시간 20분 남음')
+  assert.equal(remainingText('2026-11-30T00:09:30Z', now), '9분 남음')
+  assert.equal(remainingText('2026-11-29T23:00:00Z', now), '곧 회차가 취소돼요')
+  assert.equal(remainingText('bad', now), '')
+  assert.equal(totalAlertCount({ orgs: [{ alertCount: 2 }, { alertCount: 0 }, {}] }), 2)
+  assert.equal(totalAlertCount(null), 0)
+})

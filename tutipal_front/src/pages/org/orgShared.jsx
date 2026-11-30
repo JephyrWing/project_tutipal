@@ -18,12 +18,15 @@ export function StatusBadge({ status }) {
   return <span className={`badge ${tone}`}>{label}</span>
 }
 
-/** GET 하나를 불러와 { data } | { error } 로. reload 가 바뀌면 다시 부른다. 404 는 notFound 로 따로 알려 준다. */
-export function useLoad(load, deps) {
+/**
+ * GET 하나를 불러와 { data } | { error, status } 로. deps 가 바뀌면 다시 부른다.
+ * keep = true 면 다시 부르는 동안 이전 결과를 그대로 둔다 (열어 둔 상세 화면이 잠깐 사라지지 않게).
+ */
+export function useLoad(load, deps, { keep = false } = {}) {
   const [state, setState] = useState(null)
   useEffect(() => {
     const control = new AbortController()
-    setState(null)
+    if (!keep) setState(null)
     load(control.signal).then(
       (data) => { if (!control.signal.aborted) setState({ data }) },
       (error) => {

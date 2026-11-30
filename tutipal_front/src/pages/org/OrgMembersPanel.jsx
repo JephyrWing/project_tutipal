@@ -3,7 +3,7 @@ import { orgAdmin } from '../../api/orgs'
 import { ClaimCodeReveal, ErrorText, MEMBER_STATUS_LABEL, ROLE_LABEL, showTime, useLoad } from './orgShared'
 
 /** 명단: 역할 · 상태로 거르기, 선생님 · 학생 초대, 빼기, 연결 코드 재발급 (코드는 한 번만 보임) */
-export default function OrgMembersPanel({ orgId, active = true }) {
+export default function OrgMembersPanel({ orgId, active = true, onChanged }) {
   const api = useMemo(() => orgAdmin(orgId), [orgId])
   const [role, setRole] = useState('')
   const [status, setStatus] = useState('')
@@ -24,6 +24,7 @@ export default function OrgMembersPanel({ orgId, active = true }) {
     try {
       done(await action())
       setRefresh((n) => n + 1)
+      onChanged?.()
       return true
     } catch (failure) {
       setError(failure)

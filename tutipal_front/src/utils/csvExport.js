@@ -16,7 +16,13 @@ export function toCsv(rows) {
 }
 
 export function downloadCsv(filename, rows) {
-  const url = URL.createObjectURL(new Blob([toCsv(rows)], { type: 'text/csv;charset=utf-8' }))
+  downloadBlob(filename, new Blob([toCsv(rows)], { type: 'text/csv;charset=utf-8' }))
+}
+
+/** 서버가 만든 CSV 글(이미 수식 주입 방지 처리됨) 이나 Blob 을 파일로 내려받는다. */
+export function downloadBlob(filename, content) {
+  const blob = content instanceof Blob ? content : new Blob([content], { type: 'text/csv;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
   link.download = filename

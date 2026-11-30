@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { orgAdmin } from '../../api/orgs'
 import { SUBJECTS } from '../../components/SubjectPicker'
 import { ErrorText, useLoad } from './orgShared'
@@ -43,15 +43,22 @@ function problemOf(form) {
 }
 
 /** 강좌 목록 · 만들기 · 고치기 · 보관, 선생님 지정, 학생 명단, 회차 */
-export default function OrgCoursesPanel({ orgId }) {
+export default function OrgCoursesPanel({ orgId, focus = null, onChanged }) {
   const api = useMemo(() => orgAdmin(orgId), [orgId])
   const [refresh, setRefresh] = useState(0)
   const [selectedId, setSelectedId] = useState(null)
   const [creating, setCreating] = useState(false)
-  const courses = useLoad((signal) => api.courses(signal), [api, refresh])
+  const courses = useLoad((signal) => api.courses(signal), [api, refresh], { keep: true })
   const teachers = useLoad((signal) => api.members({ role: 'ORG_TEACHER' }, signal), [api])
   const teacherOptions = (teachers?.data ?? []).filter((member) => member.status !== 'REMOVED')
   const selected = courses?.data?.find((course) => course.id === selectedId) ?? null
+  const changed = () => { setRefresh((n) => n + 1); onChanged?.() }
+  // 경고의 "담당 선생님 지정" 으로 왔으면 그 강좌를 열고 담당 선생님 칸으로 옮긴다.
+  useEffect(() => {
+    if (!focus) return
+    setSelectedId(focus.courseId)
+    setCreating(false)
+  }, [focus])
 
   return (
     <div className="org-panel">
@@ -61,7 +68,7 @@ export default function OrgCoursesPanel({ orgId }) {
       {creating && (
         <CourseForm key="new" title="새 강좌" teachers={teacherOptions} submitLabel="강좌 만들기"
           onSubmit={(body) => api.createCourse(body)} onCancel={() => setCreating(false)}
-          onSaved={(course) => { setCreating(false); setSelectedId(course.id); setRefresh((n) => n + 1) }} />
+          onSaved={(course) => { setCreating(false); setSelectedId(course.id); changed() }} />
       )}
       {!courses && <p role="status">강좌를 불러오는 중이에요.</p>}
       <ErrorText error={courses?.error} />
@@ -85,18 +92,25 @@ export default function OrgCoursesPanel({ orgId }) {
         </table>
       ) : <p className="muted">아직 강좌가 없어요.</p>)}
       {selected && <CourseDetail key={selected.id} api={api} course={selected} teachers={teacherOptions}
-        onChanged={() => setRefresh((n) => n + 1)} onClose={() => setSelectedId(null)} />}
+        focusTeacher={focus?.courseId === selected.id ? focus.nonce : null}
+        onChanged={changed} onClose={() => setSelectedId(null)} />}
     </div>
   )
 }
 
-function CourseForm({ title, initial, teachers, submitLabel, onSubmit, onSaved, onCancel, disabled }) {
+function CourseForm({ title, initial, teachers, submitLabel, onSubmit, onSaved, onCancel, disabled, focusTeacher = null }) {
   const [form, setForm] = useState(() => formOf(initial))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const problem = problemOf(form)
   const set = (key) => (event) => setForm((current) => ({ ...current, [key]: event.target.value }))
   const off = busy || disabled
+  const teacherRef = useRef(null)
+  useEffect(() => {
+    if (focusTeacher === null || !teacherRef.current) return
+    teacherRef.current.scrollIntoView?.({ block: 'center' })
+    teacherRef.current.focus()
+  }, [focusTeacher])
 
   async function submit(event) {
     event.preventDefault()
@@ -130,8 +144,11 @@ function CourseForm({ title, initial, teachers, submitLabel, onSubmit, onSaved, 
         </datalist>
       </label>
       <label>담당 선생님
-        <select className="input" value={form.teacherMemberId} disabled={off} onChange={set('teacherMemberId')}>
+        <select ref={teacherRef} className="input" value={form.teacherMemberId} disabled={off} onChange={set('teacherMemberId')}>
           <option value="">정하지 않음</option>
+          {form.teacherMemberId && !teachers.some((member) => String(member.id) === form.teacherMemberId) && (
+            <option value={form.teacherMemberId}>{initial?.teacherName ?? '이전 선생님'} (지금은 지정할 수 없음)</option>
+          )}
           {teachers.map((member) => (
             <option key={member.id} value={member.id}>
               {member.displayName}{member.status === 'INVITED' ? ' (연결 전)' : ''}
@@ -175,7 +192,7 @@ function CourseForm({ title, initial, teachers, submitLabel, onSubmit, onSaved, 
   )
 }
 
-function CourseDetail({ api, course, teachers, onChanged, onClose }) {
+function CourseDetail({ api, course, teachers, focusTeacher, onChanged, onClose }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const [notice, setNotice] = useState('')
@@ -208,7 +225,7 @@ function CourseDetail({ api, course, teachers, onChanged, onClose }) {
       {notice && <p role="status">{notice}</p>}
       <ErrorText error={error} />
       <CourseForm key={`${course.id}:${course.archived}`} title="강좌 정보" initial={course} teachers={teachers}
-        submitLabel="저장" disabled={course.archived}
+        submitLabel="저장" disabled={course.archived} focusTeacher={focusTeacher}
         onSubmit={(body) => api.updateCourse(course.id, body)}
         onSaved={() => { setNotice('강좌 정보를 저장했어요.'); onChanged() }} />
       <CourseStudents api={api} course={course} onChanged={onChanged} />

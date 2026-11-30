@@ -1,8 +1,7 @@
 import { useState } from 'react'
-import { attendance } from '../../api/attendance'
+import { ATTENDANCE_LABELS } from '../../api/attendance'
 import { ErrorText, showTime, StatusBadge, useLoad } from './orgShared'
 
-const ATTENDANCE_LABEL = { PRESENT: '출석', LATE: '지각', ABSENT: '결석' }
 const LIVE = new Set(['SCHEDULED', 'OPEN'])
 
 /** datetime-local 값(내 PC 시간대) → ISO 시각 */
@@ -128,41 +127,94 @@ export default function CourseOccurrences({ api, course }) {
           </tbody>
         </table>
       ) : <p className="muted">아직 회차가 없어요.</p>)}
-      {attendanceOf !== null && <AttendanceSummary key={attendanceOf} sessionId={attendanceOf} />}
+      {attendanceOf !== null && <AttendanceSummary key={attendanceOf} api={api} courseId={course.id} sessionId={attendanceOf} />}
+      <CourseAttendanceOverview api={api} courseId={course.id} refresh={refresh} />
     </div>
   )
 }
 
-/** PT-135 출석 요약. 서버가 아직 없거나(404) 담당 선생님만 볼 수 있으면(403) 안내만 한다. */
-function AttendanceSummary({ sessionId }) {
-  const roster = useLoad((signal) => attendance.roster(sessionId, signal), [sessionId])
+const percent = (rate) => (rate === null || rate === undefined ? '-' : `${Math.round(rate * 100)}%`)
+
+/** PT-147 회차 하나의 출석 (기관 관리자용, 학습 데이터 없음). 410 = 보관 기간 지남, held=false = 진행되지 않은 회차. */
+function AttendanceSummary({ api, courseId, sessionId }) {
+  const roster = useLoad((signal) => api.occurrenceAttendance(courseId, sessionId, signal), [api, courseId, sessionId])
   if (!roster) return <p role="status">출석을 불러오는 중이에요.</p>
-  if (roster.status === 404 || roster.status === 403) {
-    return <p className="muted" role="status">이 회차의 출석은 담당 선생님 화면에서 볼 수 있어요.</p>
-  }
+  if (roster.status === 410) return <p className="muted" role="status">보관 기간이 지나 이 회차의 출석 기록이 없어요.</p>
   if (roster.error) return <ErrorText error={roster.error} />
-  const students = roster.data?.students ?? []
-  const count = (status) => students.filter((student) => student.status === status).length
+  const data = roster.data
+  if (!data.held) return <p className="muted" role="status">진행되지 않은 회차예요. 결석으로 처리하지 않아요.</p>
   return (
     <div className="org-subsection" aria-label="출석 요약">
       <p>
-        출석 {count('PRESENT')} · 지각 {count('LATE')} · 결석 {count('ABSENT')}
-        {roster.data?.lateAfterMinutes !== undefined && <span className="muted small"> (시작 {roster.data.lateAfterMinutes}분 뒤부터 지각)</span>}
+        출석 {data.counts.present} · 지각 {data.counts.late} · 결석 {data.counts.absent} (전체 {data.counts.total}명)
+        <span className="muted small"> · 시작 {data.lateAfterMinutes}분 뒤부터 지각</span>
       </p>
-      {students.length > 0 && (
+      {data.students.length > 0 && (
         <table className="table">
-          <thead><tr><th>학생</th><th>상태</th><th>머문 시간</th></tr></thead>
+          <thead><tr><th>학생</th><th>상태</th><th>처음 들어온 시각</th><th>머문 시간</th></tr></thead>
           <tbody>
-            {students.map((student) => (
+            {data.students.map((student) => (
               <tr key={student.userId}>
-                <td>{student.name}</td>
-                <td>{ATTENDANCE_LABEL[student.status] ?? student.status}</td>
+                <td>{student.displayName}{!student.participant && <span className="muted small"> · 나감</span>}</td>
+                <td>{ATTENDANCE_LABELS[student.status] ?? student.status}</td>
+                <td>{showTime(student.firstJoinedAt)}</td>
                 <td>{student.dwellMinutes}분</td>
               </tr>
             ))}
           </tbody>
         </table>
       )}
+    </div>
+  )
+}
+
+/** PT-147 강좌 출석 개요: 기간 안 회차별 출석률 (날짜는 기관 시간대, 비우면 서버 기본 기간) */
+function CourseAttendanceOverview({ api, courseId, refresh }) {
+  const [from, setFrom] = useState('')
+  const [to, setTo] = useState('')
+  const [range, setRange] = useState({ from: '', to: '' })
+  const overview = useLoad((signal) => api.courseAttendance(courseId, range, signal), [api, courseId, range, refresh])
+  const data = overview?.data
+
+  function apply(event) {
+    event.preventDefault()
+    setRange({ from, to })
+  }
+
+  return (
+    <div className="org-subsection" aria-label="강좌 출석 개요">
+      <h3>출석 개요</h3>
+      <form className="org-form-row org-attendance-range" onSubmit={apply}>
+        <label>부터
+          <input className="input" type="date" value={from} onChange={(event) => setFrom(event.target.value)} />
+        </label>
+        <label>까지
+          <input className="input" type="date" value={to} onChange={(event) => setTo(event.target.value)} />
+        </label>
+        <button type="submit" className="btn btn-sm" disabled={!!from && !!to && to < from}>기간 보기</button>
+      </form>
+      {!overview && <p role="status">출석 개요를 불러오는 중이에요.</p>}
+      <ErrorText error={overview?.error} />
+      {data && <>
+        <p className="muted small">{data.from} ~ {data.to} ({data.timeZone} 기준) · 시작 {data.lateAfterMinutes}분 뒤부터 지각</p>
+        {data.occurrences.length ? (
+          <table className="table" aria-label="회차별 출석률">
+            <thead><tr><th>시작</th><th>상태</th><th>출석 · 지각 · 결석</th><th>출석률</th></tr></thead>
+            <tbody>
+              {data.occurrences.map((row) => (
+                <tr key={row.sessionId}>
+                  <td>{showTime(row.scheduledAt)}</td>
+                  <td><StatusBadge status={row.status} /></td>
+                  <td>{row.expired ? '보관 기간 지남' : !row.held ? '진행되지 않음'
+                    : row.counts ? `${row.counts.present} · ${row.counts.late} · ${row.counts.absent}` : '-'}</td>
+                  <td>{percent(row.rate)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : <p className="muted">이 기간에 회차가 없어요.</p>}
+        {data.truncated && <p className="muted small">회차가 많아 앞의 100개만 보여요. 기간을 좁혀 주세요.</p>}
+      </>}
     </div>
   )
 }

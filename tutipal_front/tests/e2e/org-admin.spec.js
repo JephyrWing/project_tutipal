@@ -109,6 +109,38 @@ test('PT137 시스템 관리자가 기관과 관리자를 만들고, 기관 관�
   await expect(course.getByText('회차를 만들었어요.', { exact: true })).toBeVisible()
   await expect(course.getByRole('table', { name: '회차 목록' }).getByText('예정', { exact: true })).toBeVisible()
 
+  await expect(course.getByRole('table', { name: '회차별 출석률' }).getByText('예정', { exact: true })).toBeVisible()
+
+  // PT-146: 담당 선생님을 비우면 경고 배너 · 메뉴 배지, 페이지를 다시 열면 경고 창 → 지정하면 사라진다.
+  const banner = orgAdmin.page.getByRole('alert', { name: '담당 선생님 미지정 경고' })
+  await expect(banner).toHaveCount(0)
+  // 같은 dev 계정이 이전 실행의 다른 기관에서도 관리자일 수 있어서, 메뉴 배지는 시작 값과 비교한다.
+  const badgeCount = async () => {
+    const badge = orgAdmin.page.getByRole('link', { name: '내 기관', exact: true }).locator('.side-badge')
+    return (await badge.count()) ? Number(await badge.innerText()) : 0
+  }
+  const badgeBefore = await badgeCount()
+  const courseInfo = course.getByRole('form', { name: '강좌 정보' })
+  await courseInfo.getByRole('combobox', { name: /담당 선생님/ }).selectOption('')
+  await courseInfo.getByRole('button', { name: '저장', exact: true }).click()
+  await expect(course.getByText('강좌 정보를 저장했어요.', { exact: true })).toBeVisible()
+  await expect(banner).toContainText('담당 선생님이 없는 강좌 1개')
+  await expect.poll(badgeCount).toBe(badgeBefore + 1)
+  await orgAdmin.page.reload()
+  const alertDialog = orgAdmin.page.getByRole('dialog', { name: '담당 선생님이 없는 강좌' })
+  await expect(alertDialog).toContainText(courseTitle)
+  await expect(alertDialog).toContainText('남음')
+  await alertDialog.getByRole('button', { name: `${courseTitle} 담당 선생님 지정` }).click()
+  await expect(alertDialog).toHaveCount(0)
+  const reopened = orgAdmin.page.getByRole('region', { name: `${courseTitle} 강좌` })
+  const teacherSelect = reopened.getByRole('form', { name: '강좌 정보' }).getByRole('combobox', { name: /담당 선생님/ })
+  await expect(teacherSelect).toBeFocused()
+  await teacherSelect.selectOption({ label: teacherName })
+  await reopened.getByRole('form', { name: '강좌 정보' }).getByRole('button', { name: '저장', exact: true }).click()
+  await expect(reopened.getByText('강좌 정보를 저장했어요.', { exact: true })).toBeVisible()
+  await expect(banner).toHaveCount(0)
+  await expect.poll(badgeCount).toBe(badgeBefore)
+
   await orgAdmin.page.getByRole('tab', { name: '감사 기록' }).click()
   await expect(orgAdmin.page.getByRole('table', { name: '감사 기록' }).getByText('회차 만듦')).toBeVisible()
 
