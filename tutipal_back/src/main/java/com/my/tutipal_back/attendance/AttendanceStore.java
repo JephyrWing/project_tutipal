@@ -5,13 +5,19 @@ import java.sql.SQLException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
 import com.my.tutipal_back.common.realtime.Presence.Online;
+import com.my.tutipal_back.sessions.entity.SessionStatus;
+import com.my.tutipal_back.users.entity.User;
 
 /**
  * PT-135 session_attendance (V30). Every write is one conditional statement, so concurrent joins of the same student
@@ -133,25 +139,127 @@ class AttendanceStore {
      * longer participants (left or were removed). Participants first in join order, then the others.
      */
     List<Row> roster(long sessionId) {
-        return jdbc.sql("""
-                        SELECT p.user_id, TRUE AS participant, a.first_joined_at, a.last_left_at, a.open_since,
-                               COALESCE(a.dwell_seconds, 0) AS dwell_seconds, p.id AS ord
+        return rosters(List.of(sessionId)).getOrDefault(sessionId, List.of());
+    }
+
+    /**
+     * {@link #roster} of several sessions in one query (PT-147 org admin overview), keyed by session id. Sessions
+     * without any student are absent from the map. Callers bound the list (PT-147: at most 100 ids).
+     */
+    Map<Long, List<Row>> rosters(Collection<Long> sessionIds) {
+        Map<Long, List<Row>> result = new HashMap<>();
+        if (sessionIds.isEmpty()) {
+            return result;
+        }
+        jdbc.sql("""
+                        SELECT p.session_id, p.user_id, TRUE AS participant, a.first_joined_at, a.last_left_at,
+                               a.open_since, COALESCE(a.dwell_seconds, 0) AS dwell_seconds, p.id AS ord
                         FROM session_participants p
                         LEFT JOIN session_attendance a ON a.session_id = p.session_id AND a.user_id = p.user_id
-                        WHERE p.session_id = :s AND p.role = 'STUDENT'
+                        WHERE p.session_id IN (:ids) AND p.role = 'STUDENT'
                         UNION ALL
-                        SELECT a.user_id, FALSE, a.first_joined_at, a.last_left_at, a.open_since, a.dwell_seconds,
-                               NULL
+                        SELECT a.session_id, a.user_id, FALSE, a.first_joined_at, a.last_left_at, a.open_since,
+                               a.dwell_seconds, NULL
                         FROM session_attendance a
-                        WHERE a.session_id = :s AND NOT EXISTS (SELECT 1 FROM session_participants p
+                        WHERE a.session_id IN (:ids) AND NOT EXISTS (SELECT 1 FROM session_participants p
                               WHERE p.session_id = a.session_id AND p.user_id = a.user_id)
-                        ORDER BY participant DESC, ord ASC NULLS LAST, first_joined_at ASC, user_id ASC
+                        ORDER BY session_id, participant DESC, ord ASC NULLS LAST, first_joined_at ASC, user_id ASC
                         """)
-                .param("s", sessionId)
-                .query((rs, n) -> new Row(rs.getLong("user_id"), rs.getBoolean("participant"),
-                        instant(rs, "first_joined_at"), instant(rs, "last_left_at"), instant(rs, "open_since"),
-                        rs.getLong("dwell_seconds")))
+                .param("ids", List.copyOf(sessionIds))
+                .query(rs -> {
+                    result.computeIfAbsent(rs.getLong("session_id"), k -> new ArrayList<>()).add(new Row(
+                            rs.getLong("user_id"), rs.getBoolean("participant"), instant(rs, "first_joined_at"),
+                            instant(rs, "last_left_at"), instant(rs, "open_since"), rs.getLong("dwell_seconds")));
+                });
+        return result;
+    }
+
+    // ---- PT-147 org admin reads (study_sessions / courses / organizations / org_members only) ----
+
+    /**
+     * An org course occurrence. startedAt = what the LATE rule counts from (SessionStartTimeResolver);
+     * attended = at least one attendance row exists (someone joined at least once).
+     */
+    record OccurrenceRow(long sessionId, long courseId, SessionStatus status, Instant scheduledAt,
+                         Instant scheduledEndAt, Instant startedAt, Instant endedAt, boolean attended) {
+    }
+
+    private String occurrenceColumns() {
+        return "s.id, s.course_id, s.status, s.scheduled_at, s.scheduled_end_at, " + start.startSql("s")
+                + " AS started_at, s.ended_at,"
+                + " EXISTS (SELECT 1 FROM session_attendance a WHERE a.session_id = s.id) AS attended";
+    }
+
+    private static OccurrenceRow occurrence(ResultSet rs) throws SQLException {
+        return new OccurrenceRow(rs.getLong("id"), rs.getLong("course_id"),
+                SessionStatus.valueOf(rs.getString("status")), instant(rs, "scheduled_at"),
+                instant(rs, "scheduled_end_at"), instant(rs, "started_at"), instant(rs, "ended_at"),
+                rs.getBoolean("attended"));
+    }
+
+    /** The course exists in that org (archived courses included: their records stay readable). */
+    boolean courseInOrg(long orgId, long courseId) {
+        return Boolean.TRUE.equals(jdbc.sql("SELECT EXISTS (SELECT 1 FROM courses WHERE org_id = :o AND id = :c)")
+                .param("o", orgId).param("c", courseId).query(Boolean.class).single());
+    }
+
+    Optional<String> orgTimeZone(long orgId) {
+        return jdbc.sql("SELECT time_zone FROM organizations WHERE id = :o").param("o", orgId)
+                .query(String.class).optional();
+    }
+
+    /** One occurrence, only when it belongs to that org and that course (otherwise empty). */
+    Optional<OccurrenceRow> orgOccurrence(long orgId, long courseId, long sessionId) {
+        return jdbc.sql("SELECT " + occurrenceColumns() + " FROM study_sessions s"
+                        + " WHERE s.id = :s AND s.org_id = :o AND s.course_id = :c")
+                .param("s", sessionId).param("o", orgId).param("c", courseId)
+                .query((rs, n) -> occurrence(rs))
+                .optional();
+    }
+
+    /** Occurrences of the course starting in [from, to), earliest first, at most {@code limit}. */
+    List<OccurrenceRow> orgOccurrences(long orgId, long courseId, Instant from, Instant to, int limit) {
+        String started = start.startSql("s");
+        return jdbc.sql("SELECT " + occurrenceColumns() + " FROM study_sessions s"
+                        + " WHERE s.org_id = :o AND s.course_id = :c"
+                        + " AND " + started + " >= CAST(:from AS TIMESTAMPTZ)"
+                        + " AND " + started + " < CAST(:to AS TIMESTAMPTZ)"
+                        + " ORDER BY started_at ASC, s.id ASC LIMIT :limit")
+                .param("o", orgId).param("c", courseId).param("from", time(from)).param("to", time(to))
+                .param("limit", limit)
+                .query((rs, n) -> occurrence(rs))
                 .list();
+    }
+
+    /**
+     * How the org shows a student: their ORG_STUDENT roster row in that org (a live row first, then the newest
+     * removed one); memberId / displayName are null when there is none. withdrawn = the account was withdrawn.
+     */
+    record OrgStudent(long userId, Long memberId, String displayName, String accountName, boolean withdrawn) {
+    }
+
+    Map<Long, OrgStudent> orgStudents(long orgId, Collection<Long> userIds) {
+        Map<Long, OrgStudent> result = new HashMap<>();
+        if (userIds.isEmpty()) {
+            return result;
+        }
+        jdbc.sql("""
+                        SELECT u.id, u.name, u.provider = :withdrawn AS withdrawn, m.id AS member_id, m.display_name
+                        FROM users u
+                        LEFT JOIN LATERAL (SELECT om.id, om.display_name FROM org_members om
+                                           WHERE om.org_id = :o AND om.user_id = u.id AND om.org_role = 'ORG_STUDENT'
+                                           ORDER BY (om.status = 'REMOVED') ASC, om.id DESC LIMIT 1) m ON TRUE
+                        WHERE u.id IN (:ids)
+                        """)
+                .param("withdrawn", User.WITHDRAWN_PROVIDER).param("o", orgId).param("ids", List.copyOf(userIds))
+                .query(rs -> {
+                    long memberId = rs.getLong("member_id");
+                    Long member = rs.wasNull() ? null : memberId;
+                    long id = rs.getLong("id");
+                    result.put(id, new OrgStudent(id, member, rs.getString("display_name"), rs.getString("name"),
+                            rs.getBoolean("withdrawn")));
+                });
+        return result;
     }
 
     record HistoryRow(long sessionId, String title, Instant startedAt, Instant endedAt, Instant firstJoinedAt,

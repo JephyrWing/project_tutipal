@@ -1,6 +1,7 @@
 # TUTIPAL API 명세서
 
 > 기준 develop b50079d + 회원 탈퇴 전체 세션 종료(d5e3536), 2026-11-26 · WBS "API·업무 이벤트·검사 기준 계약 설계"
+> 부분 갱신: 2.16 기관 관리자 출석(PT-147, develop 3372700 기준), 2026-11-30.
 > 대상: Electron 앱(`tutipal_front`) ↔ Spring(`tutipal_back`) HTTP · SSE · STOMP, Spring → FastAPI(`tutipal_ai`) 내부 호출.
 > 근거: `tutipal_back/src/main/java/**` 의 controller · record DTO · `SecurityConfig` · `WebSocketConfig` · `SessionEvents` · `LiveKitProxy` · `GlobalExceptionHandler`. Spring에는 springdoc/OpenAPI가 없으므로 **이 문서와 DTO 코드가 계약**이다.
 > 기능별 상세(정책·동시성·보관)는 각 문서가 원본이고, 여기서는 표와 링크만 둔다.
@@ -96,6 +97,7 @@
 | 참가자 | 수업 참가자(아니면 404). `+활성` = 끝난 수업이면 410 (`requireActiveRole`) |
 | 교사 | 그 수업 TEACHER (`requireTeacherOf`: 비참가 404, 학생 403) |
 | 학생 | 그 수업 STUDENT (교사면 403) |
+| 기관 관리자 | 그 기관의 ACTIVE `ORG_ADMIN` (`OrgAccess.requireOrgRole`: 아니면 403, 없는 기관도 403). 시스템 ADMIN 도 예외 없음. 다른 기관의 강좌 · 다른 강좌의 회차 id 는 404 |
 
 ---
 
@@ -297,6 +299,16 @@ id는 모두 문자열. `Detail{id, topic, title, sessionId, messageCount, creat
 | GET | `/api/sessions/{id}/attendance` | 교사(끝난 수업 포함) | — | 200 `SessionAttendanceResponse{sessionId, startedAt, endedAt, lateAfterMinutes, students[]{userId, name, status, firstJoinedAt, lastLeftAt, dwellMinutes, inClass, participant}}` (결석 학생 포함, 나간 학생은 `participant=false`, 탈퇴 계정은 `탈퇴한 사용자`) | 403 학생, 404 참가자 아님, 410 보관 기간 지남 |
 | GET | `/api/users/me/attendance` | 로그인 | — | 200 `MyAttendanceResponse[]{sessionId, title, startedAt, endedAt, status, firstJoinedAt, dwellMinutes}` (내 학생 수업, 최근 시작 순 최대 100, 보관 기간 지난 수업 제외) | — |
 
+### 2.16 기관 관리자 출석 (PT-147, `OrgAttendanceController`)
+
+기관 관리자 API(`/api/orgs/{orgId}/admin/...`)의 읽기 전용 출석 조회. 출석은 운영 데이터라 기관 관리자에게 보이지만, 수업 안 학습 데이터(퀴즈 · 채팅 · 집중도 · 인사이트)와 실시간 접속 표시(`inClass`)는 주지 않는다. 기관 관리자는 방장이 아니므로 수업 교사 권한(`requireTeacherOf`)을 거치지 않는다. 명단 · 지각 · 머문 시간 규칙은 2.15 와 같다(`AttendanceStore.rosters` · `AttendancePolicy`). 조회는 감사 기록을 남기지 않는다.
+회차가 **열리지 않음**(`held=false`): `SCHEDULED`, 또는 학생이 한 명도 접속하지 않은 `ENDED` · `CANCELLED` → `counts` 모두 0, `students` 빈 배열. "연 시각" 기록이 없고 스케줄러가 서버 중단 뒤 `SCHEDULED` 회차를 바로 `ENDED` 로 닫을 수 있어, "아무도 안 옴"과 "열리지 않음"을 구별할 수 없으므로 결석을 매기지 않는다. 접속 기록이 있는 `ENDED` · `CANCELLED`(열린 뒤 취소)는 명단대로 센다. `OPEN` 은 지금까지의 출석(아직 안 온 학생은 `ABSENT`).
+
+| 메서드 | 경로 | 권한 | 요청 | 응답 | 주요 오류 |
+| --- | --- | --- | --- | --- | --- |
+| GET | `/api/orgs/{orgId}/admin/courses/{courseId}/occurrences/{sessionId}/attendance` | 기관 관리자 | — | 200 `OccurrenceAttendance{sessionId, courseId, status, scheduledAt, scheduledEndAt, startedAt, endedAt, held, lateAfterMinutes, counts{present, late, absent, total}, students[]{userId, memberId?, displayName, status, firstJoinedAt, dwellMinutes, participant}}`. `startedAt` = 지각 기준 시각(기관 회차는 `scheduledAt`). `displayName`/`memberId` = 그 기관의 ORG_STUDENT 명단 행(ACTIVE 우선), 명단 행이 없으면 계정 이름 · `memberId=null`, 탈퇴 계정은 `탈퇴한 사용자` · `memberId=null`. 나간 · 내보낸 학생은 `participant=false` | 403 기관 관리자 아님, 404 강좌 · 회차 없음(다른 기관 · 다른 강좌), 410 보관 기간(`tutipal.attendance.retention-days`) 지남 |
+| GET | `/api/orgs/{orgId}/admin/courses/{courseId}/attendance?from=&to=` | 기관 관리자 | `from`, `to` = `YYYY-MM-DD`(기관 시간대, 둘 다 포함). 기본 `to`=오늘, `from`=`to`-29일(`from` 만 주면 `to`=`from`+29일). 최대 366일 | 200 `CourseAttendance{courseId, from, to, timeZone, lateAfterMinutes, occurrences[]{sessionId, status, scheduledAt, scheduledEndAt, startedAt, endedAt, held, expired, counts?, rate?}, truncated}`. 시작 시각 이른 순 최대 100개, 더 있으면 `truncated=true`(기간을 줄여 다시 조회). `rate` = (present+late)/total (0~1), 열리지 않음 · total 0 · 보관 기간 지남이면 `null`. `expired=true` 이면 `counts=null` | 400 `from`>`to` · 366일 초과 · 날짜 형식, 403, 404 강좌 없음 |
+
 ---
 
 ## 3. SSE 스트림
@@ -421,6 +433,7 @@ FastAPI 오류는 Spring에서 `AiUnavailableException` → 503 또는 기능별
 | 2.12 · 3.2 저장 대화 SSE | `ConversationControllerWebTest`, `ConversationTurnWebTest`, `ConversationTurnIdempotencyWebTest`, `ConversationTurnEmptyAnswerTest`, `ConversationTurnAgentIntegrationTest`, `conversation/service/**`, `JdbcConversationStore*SqlTest` | `tests/conversations*.test.mjs`, `e2e/ai-conversations.spec.js` |
 | 2.13 복습·학습 결과 | `ReviewHistoryWebTest`, `ReviewPrivacyWebTest`, `ReviewService*Test`, `ReviewStorePostgresTest`, `LearningResultsWebTest` | `e2e/review-history.spec.js`, `review-explain.spec.js`, `learning-results.spec.js`, [PT-73_REVIEW_EXPLAIN_CHECKS.md](PT-73_REVIEW_EXPLAIN_CHECKS.md) |
 | 2.14 집중도 | `FocusControllerWebTest`, `FocusConsentWebTest`, `FocusService*Test`, `FocusSubmit*Test`, `FocusIsolationTest`, `FocusStorePostgresTest`(`./gradlew focusDbTest`) | `tests/focus*.test.mjs` |
+| 2.15 출석 · 2.16 기관 관리자 출석 | `attendance/AttendanceServiceTest`, `AttendanceWebTest`, `OrgAttendanceServiceTest`, `OrgAttendanceWebSecurityTest`, `AttendancePostgresTest`(`./gradlew attendanceDbTest`) | — |
 | 4.1~4.3 STOMP | `common/realtime/StompAuthInterceptorTest`, `SessionEventAccessInterceptorTest`, `SessionWebSocketGuardTest` | (구독 경로를 직접 확인하는 프론트 검사 없음. e2e 흐름이 간접 확인) |
 | 5 FastAPI 내부 | `ai/client/AiClient*Test`, `ClusterClientTest`, `RerankClient*Test`, `FocusClientTest`, `AiSlotsTest` | `tutipal_ai` pytest, [PT-84_HANDOFF.md](PT-84_HANDOFF.md) |
 
