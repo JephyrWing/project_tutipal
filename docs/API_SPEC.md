@@ -302,7 +302,7 @@ id는 모두 문자열. `Detail{id, topic, title, sessionId, messageCount, creat
 ### 2.16 기관 관리자 출석 (PT-147, `OrgAttendanceController`)
 
 기관 관리자 API(`/api/orgs/{orgId}/admin/...`)의 읽기 전용 출석 조회. 출석은 운영 데이터라 기관 관리자에게 보이지만, 수업 안 학습 데이터(퀴즈 · 채팅 · 집중도 · 인사이트)와 실시간 접속 표시(`inClass`)는 주지 않는다. 기관 관리자는 방장이 아니므로 수업 교사 권한(`requireTeacherOf`)을 거치지 않는다. 명단 · 지각 · 머문 시간 규칙은 2.15 와 같다(`AttendanceStore.rosters` · `AttendancePolicy`). 조회는 감사 기록을 남기지 않는다.
-회차가 **열리지 않음**(`held=false`): `SCHEDULED`, 또는 아무도 접속하지 않은 채 `CANCELLED` → `counts` 모두 0, `students` 빈 배열(열리지 않은 수업에 결석을 매기지 않음). 열린 뒤 취소된 회차(접속 기록 있음)는 끝난 수업처럼 센다. `OPEN` 은 지금까지의 출석(아직 안 온 학생은 `ABSENT`).
+회차가 **열리지 않음**(`held=false`): `SCHEDULED`, 또는 학생이 한 명도 접속하지 않은 `ENDED` · `CANCELLED` → `counts` 모두 0, `students` 빈 배열. "연 시각" 기록이 없고 스케줄러가 서버 중단 뒤 `SCHEDULED` 회차를 바로 `ENDED` 로 닫을 수 있어, "아무도 안 옴"과 "열리지 않음"을 구별할 수 없으므로 결석을 매기지 않는다. 접속 기록이 있는 `ENDED` · `CANCELLED`(열린 뒤 취소)는 명단대로 센다. `OPEN` 은 지금까지의 출석(아직 안 온 학생은 `ABSENT`).
 
 | 메서드 | 경로 | 권한 | 요청 | 응답 | 주요 오류 |
 | --- | --- | --- | --- | --- | --- |

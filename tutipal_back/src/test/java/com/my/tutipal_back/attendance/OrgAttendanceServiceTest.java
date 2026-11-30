@@ -136,6 +136,14 @@ class OrgAttendanceServiceTest {
         assertThat(service.occurrence(ADMIN, ORG, COURSE, SESSION).held()).isFalse();
         verify(store, never()).roster(anyLong());
 
+        // ended by the scheduler without ever opening (server down through the slot): nobody marked absent
+        when(store.orgOccurrence(ORG, COURSE, SESSION))
+                .thenReturn(Optional.of(occ(SESSION, SessionStatus.ENDED, START, NOW, false)));
+        OccurrenceAttendance unattended = service.occurrence(ADMIN, ORG, COURSE, SESSION);
+        assertThat(unattended.held()).isFalse();
+        assertThat(unattended.counts()).isEqualTo(new AttendanceCounts(0, 0, 0, 0));
+        verify(store, never()).roster(anyLong());
+
         // cancelled while open, after students joined: counted like an ended class
         when(store.orgOccurrence(ORG, COURSE, SESSION))
                 .thenReturn(Optional.of(occ(SESSION, SessionStatus.CANCELLED, START, NOW, true)));
@@ -190,7 +198,7 @@ class OrgAttendanceServiceTest {
         OccurrenceRow scheduled = occ(804L, SessionStatus.SCHEDULED, NOW.plus(Duration.ofDays(1)), null, false);
         when(store.orgOccurrences(eq(ORG), eq(COURSE), any(), any(), eq(101)))
                 .thenReturn(List.of(expired, ended, empty, scheduled));
-        when(store.rosters(List.of(802L, 803L))).thenReturn(Map.of(802L, fourStudents()));
+        when(store.rosters(List.of(802L))).thenReturn(Map.of(802L, fourStudents()));
 
         CourseAttendance r = service.course(ADMIN, ORG, COURSE, LocalDate.of(2026, 8, 1), LocalDate.of(2026, 12, 31));
 
@@ -204,6 +212,7 @@ class OrgAttendanceServiceTest {
         OccurrenceSummary held = r.occurrences().get(1);
         assertThat(held.counts()).isEqualTo(new AttendanceCounts(2, 1, 1, 4));
         assertThat(held.rate()).isEqualTo(0.75);
+        assertThat(r.occurrences().get(2).held()).isFalse();     // ended, nobody ever joined
         assertThat(r.occurrences().get(2).counts()).isEqualTo(new AttendanceCounts(0, 0, 0, 0));
         assertThat(r.occurrences().get(2).rate()).isNull();
         OccurrenceSummary s = r.occurrences().get(3);

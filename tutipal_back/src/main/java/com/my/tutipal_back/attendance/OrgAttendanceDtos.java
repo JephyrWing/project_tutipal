@@ -28,8 +28,8 @@ public final class OrgAttendanceDtos {
 
     /**
      * One occurrence. startedAt = what the LATE rule counts from (the scheduled start for course rooms).
-     * held = false for a SCHEDULED occurrence, and for a CANCELLED one nobody ever joined: counts are then all 0 and
-     * students is empty (nobody is marked absent for a class that did not take place).
+     * held = false for a SCHEDULED occurrence, and for an ENDED / CANCELLED one no student ever joined (it cannot be
+     * told from one that never opened): counts are then all 0 and students is empty (nobody is marked absent).
      */
     public record OccurrenceAttendance(long sessionId, long courseId, SessionStatus status, Instant scheduledAt,
                                        Instant scheduledEndAt, Instant startedAt, Instant endedAt, boolean held,

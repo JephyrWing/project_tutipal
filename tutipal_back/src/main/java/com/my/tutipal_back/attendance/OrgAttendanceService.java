@@ -115,14 +115,16 @@ class OrgAttendanceService {
     }
 
     /**
-     * Took place (or is taking place): OPEN or ENDED, or CANCELLED after someone joined (an open class can be
-     * cancelled). A SCHEDULED occurrence, or one cancelled before anyone joined, is not held.
+     * Took place (or is taking place): OPEN, or ENDED / CANCELLED with at least one student join. SCHEDULED is not
+     * held. An ENDED or CANCELLED occurrence nobody ever joined is not held either: there is no "opened at" record,
+     * and the scheduler can end a SCHEDULED room directly (server down through the whole slot) or an admin can cancel
+     * an open one, so "nobody came" cannot be told from "never opened"; nobody is marked absent then.
      */
     private static boolean held(OccurrenceRow o) {
         return switch (o.status()) {
             case SCHEDULED -> false;
-            case CANCELLED -> o.attended();
-            case OPEN, ENDED -> true;
+            case OPEN -> true;
+            case ENDED, CANCELLED -> o.attended();
         };
     }
 
