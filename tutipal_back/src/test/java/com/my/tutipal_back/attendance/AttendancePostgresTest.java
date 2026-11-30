@@ -28,8 +28,11 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import com.my.tutipal_back.attendance.AttendanceStore.HistoryRow;
+import com.my.tutipal_back.attendance.AttendanceStore.OccurrenceRow;
+import com.my.tutipal_back.attendance.AttendanceStore.OrgStudent;
 import com.my.tutipal_back.attendance.AttendanceStore.Row;
 import com.my.tutipal_back.common.realtime.Presence.Online;
+import com.my.tutipal_back.sessions.entity.SessionStatus;
 import com.my.tutipal_back.users.entity.User;
 import com.my.tutipal_back.users.repository.AccountCleanup;
 
@@ -49,6 +52,11 @@ class AttendancePostgresTest {
     private static final long ENDED_OLD = 91002L;
     private static final long ENDED_RECENT = 91003L;
     private static final Instant NOW = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+    private static final long ORG = 9201L;
+    private static final long OTHER_ORG = 9202L;
+    private static final long COURSE = 92001L;
+    private static final long OTHER_COURSE = 92002L;
+    private static final long FOREIGN_COURSE = 92003L;
 
     private static DriverManagerDataSource dataSource;
     private static JdbcTemplate jdbc;
@@ -84,6 +92,12 @@ class AttendancePostgresTest {
     @BeforeEach
     void seed() {
         jdbc.update("DELETE FROM session_attendance");
+        jdbc.update("DELETE FROM session_participants WHERE session_id IN (SELECT id FROM study_sessions"
+                + " WHERE org_id IN (?,?))", ORG, OTHER_ORG);
+        jdbc.update("DELETE FROM study_sessions WHERE org_id IN (?,?)", ORG, OTHER_ORG);
+        jdbc.update("DELETE FROM courses WHERE org_id IN (?,?)", ORG, OTHER_ORG);
+        jdbc.update("DELETE FROM org_members WHERE org_id IN (?,?)", ORG, OTHER_ORG);
+        jdbc.update("DELETE FROM organizations WHERE id IN (?,?)", ORG, OTHER_ORG);
         jdbc.update("DELETE FROM session_participants WHERE user_id IN (?,?,?,?)", TEACHER, STUDENT, OTHER, OUTSIDER);
         jdbc.update("DELETE FROM study_sessions WHERE owner_id IN (?,?,?,?)", TEACHER, STUDENT, OTHER, OUTSIDER);
         jdbc.update("DELETE FROM users WHERE id IN (?,?,?,?)", TEACHER, STUDENT, OTHER, OUTSIDER);
@@ -308,5 +322,117 @@ class AttendancePostgresTest {
         jdbc.update("DELETE FROM session_participants WHERE session_id = ?", ENDED_RECENT);
         jdbc.update("DELETE FROM study_sessions WHERE id = ?", ENDED_RECENT);
         assertThat(count()).isZero();
+    }
+
+    // ---- PT-147 org admin reads ----
+
+    /** Two orgs; COURSE and OTHER_COURSE in ORG, FOREIGN_COURSE in OTHER_ORG. */
+    private static void seedOrgs() {
+        for (long org : List.of(ORG, OTHER_ORG)) {
+            jdbc.update("INSERT INTO organizations(id,name,time_zone,created_by,created_at,updated_at)"
+                    + " VALUES (?,?,'Asia/Seoul',?,now(),now())", org, "attendance-org-" + org, TEACHER);
+        }
+        jdbc.update("INSERT INTO courses(id,org_id,title,topic,created_at,updated_at) VALUES"
+                + " (?,?,'c','java',now(),now()),(?,?,'c2','java',now(),now()),(?,?,'f','java',now(),now())",
+                COURSE, ORG, OTHER_COURSE, ORG, FOREIGN_COURSE, OTHER_ORG);
+    }
+
+    /** An org course room with STUDENT and OTHER as students. */
+    private static void orgRoom(long id, long org, long course, Instant scheduledAt, String status, Instant endedAt) {
+        jdbc.update("INSERT INTO study_sessions(id,created_at,updated_at,title,topic,invite_code,owner_id,ended_at,"
+                        + "ai_retention_days,org_id,course_id,scheduled_at,scheduled_end_at,status)"
+                        + " VALUES (?,?,now(),'org class','java',?,?,?,90,?,?,?,?,?)", id,
+                time(scheduledAt.minus(Duration.ofDays(7))), "O" + (id % 100000), TEACHER,
+                endedAt == null ? null : time(endedAt), org, course, time(scheduledAt),
+                time(scheduledAt.plus(Duration.ofMinutes(50))), status);
+        jdbc.update("INSERT INTO session_participants(created_at,updated_at,session_id,user_id,role)"
+                + " VALUES (now(),now(),?,?,'TEACHER'),(now(),now(),?,?,'STUDENT'),(now(),now(),?,?,'STUDENT')",
+                id, TEACHER, id, STUDENT, id, OTHER);
+    }
+
+    @Test
+    void orgOccurrenceIsScopedToItsOrgAndCourseAndStartsAtTheSchedule() {
+        seedOrgs();
+        Instant scheduled = NOW.minus(Duration.ofHours(2));
+        orgRoom(92101L, ORG, COURSE, scheduled, "ENDED", scheduled.plus(Duration.ofMinutes(50)));
+        orgRoom(92102L, OTHER_ORG, FOREIGN_COURSE, scheduled, "OPEN", null);
+
+        OccurrenceRow o = store.orgOccurrence(ORG, COURSE, 92101L).orElseThrow();
+        assertThat(o.status()).isEqualTo(SessionStatus.ENDED);
+        assertThat(o.startedAt()).isEqualTo(scheduled);
+        assertThat(o.scheduledEndAt()).isEqualTo(scheduled.plus(Duration.ofMinutes(50)));
+        assertThat(o.attended()).isFalse();
+        jdbc.update("INSERT INTO session_attendance(session_id,user_id,first_joined_at,last_seen_at,updated_at)"
+                + " VALUES (?,?,?,?,now())", 92101L, STUDENT, time(scheduled), time(scheduled));
+        assertThat(store.orgOccurrence(ORG, COURSE, 92101L).orElseThrow().attended()).isTrue();
+
+        assertThat(store.orgOccurrence(ORG, OTHER_COURSE, 92101L)).isEmpty();       // another course
+        assertThat(store.orgOccurrence(OTHER_ORG, COURSE, 92101L)).isEmpty();       // another org
+        assertThat(store.orgOccurrence(ORG, FOREIGN_COURSE, 92102L)).isEmpty();     // course of another org
+        assertThat(store.orgOccurrence(ORG, COURSE, SESSION)).isEmpty();            // personal room
+        assertThat(store.courseInOrg(ORG, COURSE)).isTrue();
+        assertThat(store.courseInOrg(ORG, FOREIGN_COURSE)).isFalse();
+        assertThat(store.orgTimeZone(ORG)).contains("Asia/Seoul");
+        assertThat(store.orgTimeZone(9299L)).isEmpty();
+    }
+
+    @Test
+    void orgOccurrencesFilterByPeriodInStartOrderWithALimit() {
+        seedOrgs();
+        Instant base = NOW.minus(Duration.ofDays(3));
+        orgRoom(92111L, ORG, COURSE, base.plus(Duration.ofDays(2)), "SCHEDULED", null);
+        orgRoom(92112L, ORG, COURSE, base, "ENDED", base.plus(Duration.ofMinutes(50)));
+        orgRoom(92113L, ORG, COURSE, base.plus(Duration.ofDays(1)), "CANCELLED", base.plus(Duration.ofDays(1)));
+        orgRoom(92114L, ORG, OTHER_COURSE, base, "ENDED", base.plus(Duration.ofMinutes(50)));
+        orgRoom(92115L, ORG, COURSE, base.minus(Duration.ofDays(10)), "ENDED", base.minus(Duration.ofDays(10)));
+
+        List<OccurrenceRow> found = store.orgOccurrences(ORG, COURSE, base, base.plus(Duration.ofDays(2)), 10);
+        assertThat(found).extracting(OccurrenceRow::sessionId).containsExactly(92112L, 92113L);   // to is exclusive
+        assertThat(found).extracting(OccurrenceRow::status)
+                .containsExactly(SessionStatus.ENDED, SessionStatus.CANCELLED);
+        assertThat(store.orgOccurrences(ORG, COURSE, base, base.plus(Duration.ofDays(3)), 2))
+                .extracting(OccurrenceRow::sessionId).containsExactly(92112L, 92113L);
+        assertThat(store.orgOccurrences(OTHER_ORG, COURSE, base, base.plus(Duration.ofDays(3)), 10)).isEmpty();
+    }
+
+    @Test
+    void rostersOfSeveralSessionsMatchTheSingleRoster() {
+        store.open(SESSION, STUDENT, NOW);
+        store.close(SESSION, STUDENT, NOW.plusSeconds(60));
+        jdbc.update("INSERT INTO session_attendance(session_id,user_id,first_joined_at,last_seen_at,dwell_seconds,"
+                + "updated_at) VALUES (?,?,?,?,300,now())", ENDED_RECENT, OUTSIDER,
+                time(NOW.minus(Duration.ofDays(10))), time(NOW.minus(Duration.ofDays(10))));
+
+        Map<Long, List<Row>> rosters = store.rosters(List.of(SESSION, ENDED_RECENT, 99999L));
+
+        assertThat(rosters.get(SESSION)).isEqualTo(store.roster(SESSION));
+        assertThat(rosters.get(ENDED_RECENT)).isEqualTo(store.roster(ENDED_RECENT));
+        assertThat(rosters.get(ENDED_RECENT)).extracting(Row::userId).containsExactly(STUDENT, OTHER, OUTSIDER);
+        assertThat(rosters).doesNotContainKey(99999L);
+        assertThat(store.rosters(List.of())).isEmpty();
+        assertThat(store.roster(99999L)).isEmpty();
+    }
+
+    @Test
+    void orgStudentsUseTheLiveRosterRowOfThatOrgAndFlagWithdrawnAccounts() {
+        seedOrgs();
+        jdbc.update("INSERT INTO org_members(id,org_id,user_id,org_role,display_name,status,removed_at,created_at,"
+                + "updated_at) VALUES"
+                + " (92201,?,?,'ORG_STUDENT','old name','REMOVED',now(),now(),now()),"
+                + " (92202,?,?,'ORG_STUDENT','live name','ACTIVE',NULL,now(),now()),"
+                + " (92203,?,?,'ORG_STUDENT','other org name','ACTIVE',NULL,now(),now()),"
+                + " (92204,?,?,'ORG_TEACHER','teacher row','ACTIVE',NULL,now(),now()),"
+                + " (92205,?,?,'ORG_STUDENT','before withdrawal','REMOVED',now(),now(),now())",
+                ORG, STUDENT, ORG, STUDENT, OTHER_ORG, OTHER, ORG, OTHER, ORG, OUTSIDER);
+        assertThat(new AccountCleanup(JdbcClient.create(dataSource)).anonymize(OUTSIDER)).isEqualTo(1);
+
+        Map<Long, OrgStudent> people = store.orgStudents(ORG, List.of(STUDENT, OTHER, OUTSIDER));
+
+        assertThat(people.get(STUDENT)).isEqualTo(new OrgStudent(STUDENT, 92202L, "live name", "synthetic", false));
+        assertThat(people.get(OTHER).memberId()).isNull();     // only a teacher row in this org, a student elsewhere
+        assertThat(people.get(OTHER).displayName()).isNull();
+        assertThat(people.get(OUTSIDER).withdrawn()).isTrue();
+        assertThat(people.get(OUTSIDER).memberId()).isEqualTo(92205L);   // the service hides it for withdrawn
+        assertThat(store.orgStudents(ORG, List.of())).isEmpty();
     }
 }
