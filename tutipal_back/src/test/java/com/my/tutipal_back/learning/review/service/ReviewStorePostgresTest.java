@@ -43,7 +43,11 @@ class ReviewStorePostgresTest {
         jdbc.update("INSERT INTO review_items(user_id,summary,embedding,embedding_model,seen_count,seen_seconds,first_seen,last_seen) "
                 + "VALUES (101,'migration preservation',?::vector,'synthetic:1024',1,40,now(),now())", vector());
         long priorCount = jdbc.queryForObject("SELECT count(*) FROM review_items", Long.class);
+        // Regression: PT-142 V36 may already be applied; review V37 must then migrate without repair.
+        Flyway.configure().dataSource(ds).target("36").load().migrate();
+        assertThat(jdbc.queryForObject("SELECT seen_count FROM review_items WHERE summary='migration preservation'", Integer.class)).isEqualTo(1);
         Flyway.configure().dataSource(ds).load().migrate();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM flyway_schema_history WHERE version='37' AND success", Long.class)).isEqualTo(1L);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM review_items", Long.class)).isEqualTo(priorCount);
         assertThat(jdbc.queryForObject("SELECT review_generation FROM users WHERE id=101", Long.class)).isZero();
         assertThat(jdbc.queryForObject("SELECT seen_count FROM review_items WHERE summary='migration preservation'", Integer.class)).isZero();

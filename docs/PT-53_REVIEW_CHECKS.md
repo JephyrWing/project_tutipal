@@ -101,12 +101,12 @@ PT-54 PR #27의 history 목록·페이지·설정 변경과 별도다. ReviewSer
 | 집계 창 | 7일 근사 | 30일 근사. 별도 visit_window_start 기준 초기화 |
 | 횟수 | 유사 요약마다 +1 | 해당 묶음 마지막 관찰 공백 >=180초인 다음 관찰만 +1 |
 | 연속 관찰/짧은 전환 | 재요약으로 증가 가능 | 해당 내용 공백 <180초이면 같은 방문 |
-| 이전 데이터 | 과거 요약 횟수 | V36 legacy_seen_count/seconds 보존, 새 집계0부터 시작 |
+| 이전 데이터 | 과거 요약 횟수 | V37 legacy_seen_count/seconds 보존, 새 집계0부터 시작 |
 | 시간 | 입력 초 합산 | 첫 관찰/긴 공백0, 서버 간격·클라이언트 확인시간·120초 상한 중 최소 |
 | 재전송 | 식별 없음 | 선택 observationId 사용자별30일 중복방지. 삭제 후에도 ID만 유지 |
 | 제안 | 3회 OR600초, 서버제안24시간 | 유지. 동시 제안 CAS 유지 |
 
-기존 V1~35, 실제 env/DB·이미지·모델·대화/화면 취소 계약·배포는 수정하지 않는다. 적용은 신규 V36을 포함하는 배포가 필요하다. 기존 기록의 최초/최근/서버제안 시각·요약·벡터는 보존한다. 정확한 rolling·실제 집중도·학습 효과는 검증 범위 밖이다.
+기존 V1~35, 실제 env/DB·이미지·모델·대화/화면 취소 계약·배포는 수정하지 않는다. 적용은 신규 V37을 포함하는 배포가 필요하다. 기존 기록의 최초/최근/서버제안 시각·요약·벡터는 보존한다. 정확한 rolling·실제 집중도·학습 효과는 검증 범위 밖이다.
 
 실행 결과·시각·최종 SHA·최초 실패·재실행·통합 및 PM 대기는 PT-53의 이번 실행 댓글에 기록한다. 명령:
 
@@ -131,3 +131,12 @@ npx --no-install playwright test tests/e2e/review-widget.spec.js
 - JAR SHA256 `c14fcecb2a619a37c33bb1595fcfecc47ef937e3c854409c4a7bf0254f3468f7`.
 - 최초 실행 장애: 샌드박스 기본 Gradle cache 경로(C:/.gradle) 생성 실패 후 기존 사용자 캐시로 실행; Gradle 복합 명령에서 --tests 위치 오류(15:17:42~15:18:02, exit1)를 위 최종 명령으로 수정. Electron 최초15:19:51~15:20:24는 전용DB의 vector 확장 생성 권한으로 앱 기동 실패(기능 검사0). 해당 일회용DB에 확장을 미리 생성해 위 재실행4/4 통과. 제품 원인 수정으로 보고하지 않음.
 - 검사 뒤 원격 develop `44712146ff0b35d3adac3b1da0d8ca8eb0f8e9d2`로 기준 이동. 추가 변경은 auth-recovery.spec.js 한 파일이며 이 실행의 제품/검사 경로와 겹치지 않음. 최종 head의 CI·실제 merge·브랜치 정리·중앙 반영/PM 확인은 Jira 별도 기록.
+
+
+## PT53-MIGRATION-RENUMBER-20261130-v1 — 통합 번호 중복 보완
+
+PR149 merge `f03686f1a30a0eff221a71a385865b3e8abd7e5d`의 통합 확인에서 PT142 PR147의 `V36__quiz_answer_gradings.sql`(검사 대기 중 먼저 병합)과 복습 V36 중복을 발견했다. 열린 PR의 번호 예약 대조 누락을 [PT53 11321](https://gad03302.atlassian.net/browse/PT-53?focusedCommentId=11321)에 정정했다. 이전 최종 head CI 성공과 실제 통합 결과를 구분한다.
+
+사용자의 명시 예외 승인 [11322](https://gad03302.atlassian.net/browse/PT-53?focusedCommentId=11322)으로 **복습 파일만 V37로 이름을 변경**한다. SQL 본문 SHA256은 원래 V36과 동일하며 PT142 V36 및 이미 적용된 DB 이력은 수정하지 않는다. 관련 공유 범위는 [PT142 11323](https://gad03302.atlassian.net/browse/PT-142?focusedCommentId=11323)에 연결했다. 기능·API·집계 임계값·보관 정책 변경은 없다. 운영 DB repair/초기화·배포는 수행하지 않는다.
+
+이번 기준 `f03686f1a30a0eff221a71a385865b3e8abd7e5d`에서 reviewDbTest는 V14 기존 기록을 보존한 채 **V36 퀴즈 선적용→V37 복습 이행**을 명시적으로 검증한다. schemaDbTest의 기존 퀴즈 V36 이관·제약 검사도 함께 실행한다. 과거 V36 단독 head의 검사 기록은 당시 증거로 보존하며, 아래 새 결과·최종 head CI와 혼동하지 않는다. 실제 명령/시각/수집·실행·통과·실패·skip·SHA와 후속 PR·통합은 같은 Jira 작업에 기록한다.
