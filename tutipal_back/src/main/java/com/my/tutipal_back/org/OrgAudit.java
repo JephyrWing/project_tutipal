@@ -18,6 +18,9 @@ final class OrgAudit {
     static final String OCCURRENCE_CREATED = "OCCURRENCE_CREATED";
     static final String OCCURRENCE_CANCELLED = "OCCURRENCE_CANCELLED";
     static final String SESSION_OWNER_TRANSFERRED = "SESSION_OWNER_TRANSFERRED";
+    /** PT-136: 파일 가져오기로 이름을 바꾼 명단 행 · 반영한 가져오기 (target ORG). */
+    static final String MEMBER_UPDATED = "MEMBER_UPDATED";
+    static final String IMPORT_COMMITTED = "IMPORT_COMMITTED";
 
     static final String ORG = "ORG";
     static final String MEMBER = "MEMBER";

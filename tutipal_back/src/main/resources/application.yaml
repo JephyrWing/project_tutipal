@@ -184,6 +184,16 @@ app:
     schedule-interval: 1m
     # 강좌 일정으로 한 번에 만들 수 있는 회차 수
     max-generated-occurrences: 200
+    # PT-136 명단 · 강좌 CSV 가져오기 (미리보기 → 반영)
+    import:
+      # 올릴 수 있는 CSV 크기 (multipart 한도 10MB 보다 작게)
+      max-file-size: 1MB
+      # 머리글을 뺀 데이터 줄 수 상한
+      max-rows: 1000
+      max-students-per-course: 500
+      # 미리보기를 반영할 수 있는 시간 (반영 기록도 반영 뒤 이 시간만 보관, 그 뒤 정리 작업이 지움)
+      batch-ttl: 1h
+      cleanup-interval: 10m
   livekit:
     api-key: ${LIVEKIT_API_KEY:}
     api-secret: ${LIVEKIT_API_SECRET:}
