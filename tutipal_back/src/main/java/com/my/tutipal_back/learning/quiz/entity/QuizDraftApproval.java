@@ -47,7 +47,38 @@ public class QuizDraftApproval {
 
     private Long sentQuizId;
 
+    /** PT-138 사전 초안이면 생성 실행 id (선생님이 직접 만든 AI 초안은 null: 내용은 화면에만 돌려준다). */
+    private Long predraftRunId;
+
+    @Enumerated(EnumType.STRING)
+    @Column(length = 20)
+    private QuizType draftType;
+
+    @Column(length = 1000)
+    private String draftQuestion;
+
+    @JdbcTypeCode(SqlTypes.ARRAY)
+    @Column(columnDefinition = "text[]")
+    private List<String> draftChoices;
+
+    private Integer draftAnswerIndex;
+
+    @Column(length = 2000)
+    private String draftModelAnswer;
+
     protected QuizDraftApproval() {
+    }
+
+    /** PT-138: 수업 전에 서버가 만든 초안. 승인 · 보내기는 직접 만든 초안과 같은 규칙을 따른다. */
+    public static QuizDraftApproval predraft(long sessionId, long teacherId, long runId, QuizDraft generated) {
+        QuizDraftApproval draft = new QuizDraftApproval(sessionId, teacherId);
+        draft.predraftRunId = runId;
+        draft.draftType = generated.type();
+        draft.draftQuestion = generated.question();
+        draft.draftChoices = generated.choices();
+        draft.draftAnswerIndex = generated.answerIndex();
+        draft.draftModelAnswer = generated.modelAnswer();
+        return draft;
     }
 
     public QuizDraftApproval(long sessionId, long teacherId) {
@@ -68,7 +99,14 @@ public class QuizDraftApproval {
                 approvedAnswerIndex, approvedModelAnswer);
     }
 
+    /** 사전 초안의 AI 생성 내용 (draftId 포함). 직접 만든 AI 초안이면 null. */
+    public QuizDraft generatedContent() {
+        return draftType == null ? null : new QuizDraft(draftType, draftQuestion, draftChoices, draftAnswerIndex,
+                draftModelAnswer, id);
+    }
+
     public void markSent(long quizId) { this.sentQuizId = quizId; }
     public Long getId() { return id; }
     public Long getSentQuizId() { return sentQuizId; }
+    public Long getPredraftRunId() { return predraftRunId; }
 }

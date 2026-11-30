@@ -28,6 +28,8 @@ const mmss = (sec) => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0
 export function TeacherQuizTab({ sessionId, reloadKey }) {
   const [list, setList] = useState([])
   const [formMode, setFormMode] = useState(null)
+  /** PT-138 사전 초안을 열면 AI 폼을 그 초안으로 채워 연다. */
+  const [openedDraft, setOpenedDraft] = useState(null)
   const [reviewId, setReviewId] = useState(null)
   const [sentId, setSentId] = useState(null)
   const [error, setError] = useState('')
@@ -64,6 +66,7 @@ export function TeacherQuizTab({ sessionId, reloadKey }) {
     setList((current) => current.some((item) => item.id === quiz.id) ? current : [...current, quiz])
     setSentId(quiz.id)
     setFormMode(null)
+    setOpenedDraft(null)
     setError(tagError ?? '')
     load()
     loadTags()
@@ -75,8 +78,10 @@ export function TeacherQuizTab({ sessionId, reloadKey }) {
       <section className="card session-body">
         <div className="row-between">
           <button className="btn" onClick={() => setFormMode('manual')}>직접 문제 출제</button>
-          <button className="btn btn-primary" onClick={() => setFormMode('ai')}>AI 문제 생성</button>
+          <button className="btn btn-primary" onClick={() => { setOpenedDraft(null); setFormMode('ai') }}>AI 문제 생성</button>
         </div>
+        <PredraftPanel sessionId={sessionId} reloadKey={reloadKey}
+          onOpen={(draft) => { setOpenedDraft(draft); setFormMode('ai') }} />
         <strong className="section-title"><Icon name="chart" size={18} /> 질문별 정답률</strong>
         {error && <p className="error-text">{error}</p>}
         {list.length === 0 && <p className="muted">아직 보낸 질문이 없어요</p>}
@@ -84,8 +89,10 @@ export function TeacherQuizTab({ sessionId, reloadKey }) {
           <QuizRow key={q.id} quiz={q} tags={tags?.[q.id]} justSent={q.id === sentId} onOpen={() => setReviewId(q.id)} />
         ))}
       </section>
-      {formMode && <QuizForm key={`${sessionId}:${formMode}`} sessionId={sessionId} aiMode={formMode === 'ai'}
-        conceptNames={conceptNames} onCreated={onCreated} onClose={() => setFormMode(null)} />}
+      {formMode && <QuizForm key={`${sessionId}:${formMode}:${openedDraft?.draftId ?? ''}`} sessionId={sessionId}
+        aiMode={formMode === 'ai'} initialDraft={formMode === 'ai' ? openedDraft : null}
+        conceptNames={conceptNames} onCreated={onCreated}
+        onClose={() => { setFormMode(null); setOpenedDraft(null) }} />}
       {reviewedQuiz && (
         <TeacherQuizDialog title="학생별 답안 관리" onClose={() => setReviewId(null)}>
           <div className="modal-scroll">
@@ -125,21 +132,86 @@ function TeacherQuizDialog({ title, onClose, closeDisabled, children }) {
   )
 }
 
-const EMPTY_CHOICES = ['', '', '', '']
+const PREDRAFT_TEXT = {
+  OFF: '꺼짐 · 켜면 수업 전에 자료로 AI 문제 초안을 미리 만들어요',
+  WAITING_MATERIAL: '자료 인덱싱이 끝나면 초안을 만들어요',
+  WAITING: '수업 시작 하루 전부터 자동으로 초안을 만들어요',
+  RUNNING: '초안을 만드는 중이에요…',
+}
 
-function QuizForm({ sessionId, aiMode, conceptNames, onCreated, onClose }) {
-  const [type, setType] = useState('CHOICE')
-  const [question, setQuestion] = useState('')
-  const [choices, setChoices] = useState(EMPTY_CHOICES)
-  const [answerIndex, setAnswerIndex] = useState(null)
-  const [modelAnswer, setModelAnswer] = useState('')
+function predraftText(status) {
+  if (status.state === 'READY') {
+    return `초안 ${status.draftCount}개를 만들었어요. 열어서 확인하고 승인해 주세요${status.reason ? ` (${status.reason})` : ''}`
+  }
+  if (status.state === 'FAILED') return `초안을 만들지 못했어요: ${status.reason ?? '알 수 없는 오류'}`
+  return PREDRAFT_TEXT[status.state] ?? ''
+}
+
+/** PT-138 시작 전 기관 회차 수업: "사전 퀴즈 초안" 켜기 + 상태 + 보내지 않은 사전 초안. 해당 없는 수업이면 숨긴다 */
+function PredraftPanel({ sessionId, reloadKey, onOpen }) {
+  const [status, setStatus] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const request = useRef(0)
+
+  useEffect(() => {
+    const id = ++request.current
+    quizzes.predraft(sessionId).then(
+      (s) => { if (id === request.current) setStatus(s) },
+      () => undefined,
+    )
+  }, [sessionId, reloadKey])
+
+  if (!status || (!status.available && status.drafts.length === 0)) return null
+
+  async function toggle(enabled) {
+    setBusy(true)
+    setError('')
+    try {
+      ++request.current
+      setStatus(await quizzes.setPredraft(sessionId, enabled))
+    } catch (e) {
+      setError(errText(e, '바꾸지 못했어요'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="predraft">
+      {status.available && (
+        <label className="row-between small-label">
+          <span><input type="checkbox" checked={status.enabled} disabled={busy}
+            onChange={(e) => void toggle(e.target.checked)} /> 사전 퀴즈 초안</span>
+          <span className="muted small" role="status">{predraftText(status)}</span>
+        </label>
+      )}
+      {error && <p className="error-text">{error}</p>}
+      {status.drafts.map((d, i) => (
+        <button key={d.draftId} type="button" className="btn btn-sm" onClick={() => onOpen(d)}>
+          초안 {i + 1} · {d.question.length > 30 ? `${d.question.slice(0, 30)}…` : d.question}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+const EMPTY_CHOICES = ['', '', '', '']
+const draftChoices = (d) => (d?.choices ? [...d.choices, ...EMPTY_CHOICES].slice(0, Math.max(4, d.choices.length)) : EMPTY_CHOICES)
+
+function QuizForm({ sessionId, aiMode, initialDraft, conceptNames, onCreated, onClose }) {
+  const [type, setType] = useState(initialDraft?.type ?? 'CHOICE')
+  const [question, setQuestion] = useState(initialDraft?.question ?? '')
+  const [choices, setChoices] = useState(() => draftChoices(initialDraft))
+  const [answerIndex, setAnswerIndex] = useState(initialDraft?.answerIndex ?? null)
+  const [modelAnswer, setModelAnswer] = useState(initialDraft?.modelAnswer ?? '')
   const [timeLimitSec, setTimeLimitSec] = useState(60)
   const [hint, setHint] = useState('')
   const [conceptTags, setConceptTags] = useState([])
   const [busy, setBusy] = useState('')
-  const [status, setStatus] = useState('')
-  const [draftState, setDraftState] = useState('empty')
-  const [draftId, setDraftId] = useState(null)
+  const [status, setStatus] = useState(initialDraft ? '수업 전에 만든 초안이에요. 문제와 정답을 확인하고 승인해 주세요.' : '')
+  const [draftState, setDraftState] = useState(initialDraft ? 'review' : 'empty')
+  const [draftId, setDraftId] = useState(initialDraft?.draftId ?? null)
   /** AI 문제 만들기 한도(429)를 다 쓰면 기다릴 시간 동안(대화상자가 열려 있는 동안) "AI로 문제 만들기" 를 막는다. 직접 출제 · 보내기는 그대로. */
   const [aiLock, lockAi] = useRetryLock()
   const kept = choices.map((value, index) => ({ value: value.trim(), index })).filter(({ value }) => value)
@@ -171,9 +243,7 @@ function QuizForm({ sessionId, aiMode, conceptNames, onCreated, onClose }) {
 
   function fillQuestion(draft) {
     setQuestion(draft.question)
-    setChoices(draft.choices
-      ? [...draft.choices, ...EMPTY_CHOICES].slice(0, Math.max(4, draft.choices.length))
-      : EMPTY_CHOICES)
+    setChoices(draftChoices(draft))
     setAnswerIndex(draft.answerIndex ?? null)
     setModelAnswer(draft.modelAnswer ?? '')
   }

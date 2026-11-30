@@ -326,7 +326,7 @@ class MaterialReconciliationPostgresTest {
         var ai = mock(AiClient.class);
         doReturn(new AiClient.EmbedResponse(MODEL, List.of(VECTOR))).when(ai).embedWithModel(anyList());
         return new MaterialIndexWorker(materials, objects, extractor, ai, new AiSlots(1, Duration.ofSeconds(1)),
-                jdbc, transactions, events, Chunker.CHAR_V1);
+                jdbc, transactions, events, event -> { }, Chunker.CHAR_V1);
     }
 
     private long upload(long session) {
