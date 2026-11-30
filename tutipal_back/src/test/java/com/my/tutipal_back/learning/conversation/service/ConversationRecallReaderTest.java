@@ -58,12 +58,11 @@ class ConversationRecallReaderTest {
         ConversationRecallReader reader = mock(ConversationRecallReader.class);
         when(reader.read(anyLong(), anyLong(), eq(5L), anyLong(), eq(10L), anyInt(), anyInt()))
                 .thenReturn(new ConversationRecallReader.Snapshot(true, List.of(), null, List.of()));
-        ConversationBinding binding = new ConversationBinding();
-        StoredConversationMemory port = new StoredConversationMemory(reader, binding);
+        StoredConversationMemory port = new StoredConversationMemory(reader);
         AgentDtos.Scope scope = AgentDtos.Scope.session(10L);
 
-        binding.run(new ConversationBinding.Bound(ME, scope, 7L, 5L, 12L),
-                () -> port.recall(ME, scope, "질문", List.of()));
+        port.recall(ME, scope, "질문", List.of(),
+                new ConversationMemory.StoredConversation(ME, scope, 7L, 5L, 12L));
 
         verify(reader).read(ME, 7L, 5L, 12L, 10L, ConversationService.MAX_HISTORY,
                 StoredConversationMemory.MAX_MEMORIES);
@@ -89,11 +88,10 @@ class ConversationRecallReaderTest {
         assertThat(snapshot.summary()).isNull();
         assertThat(snapshot.memories()).extracting(ConversationStore.Memory::id).containsExactly(keptMemory.id());
 
-        ConversationBinding binding = new ConversationBinding();
-        StoredConversationMemory port = new StoredConversationMemory(store, binding);
+        StoredConversationMemory port = new StoredConversationMemory(store);
         ConversationMemory.Recall[] recall = new ConversationMemory.Recall[1];
-        binding.run(new ConversationBinding.Bound(ME, AgentDtos.Scope.personal(), gone.id(), summary.id(), 0L),
-                () -> recall[0] = port.recall(ME, AgentDtos.Scope.personal(), "질문", List.of()));
+        recall[0] = port.recall(ME, AgentDtos.Scope.personal(), "질문", List.of(),
+                new ConversationMemory.StoredConversation(ME, AgentDtos.Scope.personal(), gone.id(), summary.id(), 0L));
         assertThat(recall[0].messages()).isEmpty();
         assertThat(recall[0].summary()).isNull();
         assertThat(recall[0].memories()).extracting(ConversationMemory.StoredMemory::id)

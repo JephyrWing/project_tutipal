@@ -36,22 +36,37 @@ async def _provider(settings, model_name: str, *, embedding: bool = False) -> st
 
 async def stream_chat(request: ChatRequest) -> AsyncIterator[str]:
     settings = load_model_settings()
+    grading = request.purpose == "grade"
+    json_mode = request.json_mode or grading
     messages = [{"role": "system", "content": request.system}]
     messages.extend(message.model_dump(exclude_none=True) for message in request.messages)
     emitted = False
     try:
         async with asyncio.timeout(300):
-            provider = await _provider(settings, settings.name)
-            client = ollama_client if provider == "ollama" else openai_client
+            provider = await _provider(settings, settings.grade_model if grading else settings.name)
+            if grading:
+                # PT-88: a grade answered by anything but the configured grading model must be visible in logs.
+                if provider == "ollama":
+                    log.info("grade model=%s dedicated=%s", settings.grade_model, bool(settings.grade_name))
+                else:
+                    log.warning("grade served by %s instead of local model=%s", provider, settings.grade_model)
             try:
-                async for delta in client.chat_stream(settings, messages, request.json_mode):
+                if provider != "ollama":
+                    stream = openai_client.chat_stream(settings, messages, json_mode)
+                elif grading:
+                    stream = ollama_client.chat_stream(settings, messages, json_mode, grading=True)
+                else:
+                    stream = ollama_client.chat_stream(settings, messages, json_mode)
+                async for delta in stream:
                     emitted = True
                     yield json.dumps({"delta": delta}, ensure_ascii=False) + "\n"
             except (ModelUnavailable, httpx.HTTPError, TimeoutError):
                 # 일부 답변을 이미 보낸 뒤에는 다른 모델의 답변을 덧붙이지 않는다.
                 if provider != "ollama" or settings.provider != "auto" or not settings.openai_api_key or emitted:
                     raise
-                async for delta in openai_client.chat_stream(settings, messages, request.json_mode):
+                if grading:
+                    log.warning("grade served by openai after local model=%s failed", settings.grade_model)
+                async for delta in openai_client.chat_stream(settings, messages, json_mode):
                     emitted = True
                     yield json.dumps({"delta": delta}, ensure_ascii=False) + "\n"
     except (ModelUnavailable, httpx.HTTPError, TimeoutError) as error:

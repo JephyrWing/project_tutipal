@@ -47,41 +47,77 @@ def _base_url(settings: ModelSettings) -> str:
     return settings.base_url
 
 
-async def chat_stream(settings: ModelSettings, messages: list[dict], json_mode: bool) -> AsyncIterator[str]:
-    payload = {"model": settings.name, "messages": messages, "stream": True}
-    if json_mode:
+# PT-88: the grading model was trained and measured with thinking off, greedy decoding (eval seed 0) and the
+# eval --grade-num-predict 512 output cap.
+# num_ctx is left to the server/Modelfile: a different num_ctx would make Ollama reload a shared model.
+GRADE_OPTIONS = {"temperature": 0, "seed": 0, "num_predict": 512}
+
+
+THINK_REJECTION_LIMIT = 4096
+
+
+async def _rejects_think(response: httpx.Response) -> bool:
+    """True when Ollama refused the request because of the `think` field (400 "... does not support thinking")."""
+    if response.status_code != 400:
+        return False
+    raw = bytearray()
+    async for part in response.aiter_bytes():
+        raw.extend(part)
+        if len(raw) > THINK_REJECTION_LIMIT:
+            return False
+    return b"think" in raw.lower()
+
+
+async def chat_stream(settings: ModelSettings, messages: list[dict], json_mode: bool, *,
+                      grading: bool = False) -> AsyncIterator[str]:
+    payload = {"model": settings.grade_model if grading else settings.name, "messages": messages, "stream": True}
+    if json_mode or grading:
         payload["format"] = "json"
+    if grading:
+        payload["think"] = False
+        payload["options"] = dict(GRADE_OPTIONS)
+    else:
+        # Ollama turns thinking on by default for thinking-capable models (qwen3.5 etc.) when `think` is absent, and
+        # the hidden thinking can use the whole context before any answer text. Always send it explicitly.
+        payload["think"] = settings.think
     output_size = 0
     # 한 번의 모델 호출은 최대 5분. 클라이언트 중단 시 HTTP 스트림도 닫힌다.
     async with asyncio.timeout(300), httpx.AsyncClient(timeout=TIMEOUT, trust_env=False) as client:
-        async with client.stream("POST", f"{_base_url(settings)}/api/chat", json=payload) as response:
-            if response.status_code != 200:
-                raise ModelUnavailable("model rejected request")
-            async for line in response.aiter_lines():
-                if not line.strip():
-                    continue
-                if len(line) > 1_000_000:
-                    raise ModelUnavailable("model response too large")
-                try:
-                    event = json.loads(line)
-                except (ValueError, TypeError) as error:
-                    raise ModelUnavailable("invalid model response") from error
-                if not isinstance(event, dict) or event.get("error"):
-                    raise ModelUnavailable("invalid model response")
-                message = event.get("message") or {}
-                if not isinstance(message, dict):
-                    raise ModelUnavailable("invalid model message")
-                delta = message.get("content") or ""
-                if not isinstance(delta, str):
-                    raise ModelUnavailable("invalid model delta")
-                output_size += len(delta)
-                if output_size > 1_000_000:
-                    raise ModelUnavailable("model response too large")
-                if delta:
-                    yield delta
-                if event.get("done"):
-                    return
-            raise ModelUnavailable("model stream ended before completion")
+        for attempt in range(2):
+            async with client.stream("POST", f"{_base_url(settings)}/api/chat", json=payload) as response:
+                if response.status_code != 200:
+                    # A model without thinking support refuses think=true with 400: retry once without the field.
+                    # Never for think=false (grading, MODEL_THINK=false): dropping it would turn thinking back on.
+                    if attempt == 0 and payload.get("think") is True and await _rejects_think(response):
+                        payload = {key: value for key, value in payload.items() if key != "think"}
+                        continue
+                    raise ModelUnavailable("model rejected request")
+                async for line in response.aiter_lines():
+                    if not line.strip():
+                        continue
+                    if len(line) > 1_000_000:
+                        raise ModelUnavailable("model response too large")
+                    try:
+                        event = json.loads(line)
+                    except (ValueError, TypeError) as error:
+                        raise ModelUnavailable("invalid model response") from error
+                    if not isinstance(event, dict) or event.get("error"):
+                        raise ModelUnavailable("invalid model response")
+                    message = event.get("message") or {}
+                    if not isinstance(message, dict):
+                        raise ModelUnavailable("invalid model message")
+                    # Only `content` is answer text. `message.thinking` (sent when thinking is on) is never forwarded.
+                    delta = message.get("content") or ""
+                    if not isinstance(delta, str):
+                        raise ModelUnavailable("invalid model delta")
+                    output_size += len(delta)
+                    if output_size > 1_000_000:
+                        raise ModelUnavailable("model response too large")
+                    if delta:
+                        yield delta
+                    if event.get("done"):
+                        return
+                raise ModelUnavailable("model stream ended before completion")
 
 
 async def embed_texts(settings: ModelSettings, texts: list[str]) -> list[list[float]]:

@@ -84,3 +84,15 @@ test('SSE error and disconnect are failures without automatic retransmission',as
   assert.equal(calls.filter(c=>c.url==='/api/tutor/chat').length,1)
  }
 })
+
+test('server liveness comments (:check, :ping) between events are ignored and keep the event order', async () => {
+  // Spring writes ":check" right before a model call and on Agent lines (WBS 91), ":ping" every 15 seconds
+  const body = ':check\n\n' + sse(['sources', { items: ['a.pdf p.1'] }]) + ':check\n\n'
+    + sse(['delta', { t: 'a' }]) + ':ping\n\n' + sse(['delta', { t: 'b' }], ['agent', AGENT]) + ':check\n\n'
+    + sse(['done', {}])
+  stubFetch(body)
+  const order = []
+  await streamChat('수학', [{ role: 'user', content: '질문' }], (d) => order.push(`delta:${d}`), undefined, 10,
+    (items) => order.push(`sources:${items.join(',')}`), () => order.push('agent'))
+  assert.deepEqual(order, ['sources:a.pdf p.1', 'delta:a', 'delta:b', 'agent'])
+})
