@@ -14,6 +14,8 @@ export default function OrgSystemAdminPage() {
 function SystemOrgsPanel() {
   const [refresh, setRefresh] = useState(0)
   const [selected, setSelected] = useState(null)
+  // 한 번만 보이는 관리자 코드는 패널을 닫거나 다른 기관을 열어도 남도록 여기서 모아 둔다.
+  const [issued, setIssued] = useState([])
   const orgs = useLoad((signal) => systemOrgs.list(signal), [refresh])
 
   return (
@@ -44,8 +46,11 @@ function SystemOrgsPanel() {
           </table>
         ) : <p className="muted">아직 만든 기관이 없어요.</p>)}
       </section>
+      <ClaimCodeReveal issued={issued} onClose={() => setIssued([])} filename="org-admin-codes.csv" />
       {selected && <OrgAdminsPanel key={selected.id} org={selected} onClose={() => setSelected(null)}
-        onChanged={() => setRefresh((n) => n + 1)} />}
+        onChanged={() => setRefresh((n) => n + 1)}
+        onIssued={(row) => setIssued((list) => [...list.filter((item) => item.memberId !== row.memberId), row])}
+        onRevoked={(memberId) => setIssued((list) => list.filter((item) => item.memberId !== memberId))} />}
     </div>
   )
 }
@@ -88,13 +93,12 @@ function CreateOrgForm({ onCreated }) {
   )
 }
 
-function OrgAdminsPanel({ org, onClose, onChanged }) {
+function OrgAdminsPanel({ org, onClose, onChanged, onIssued, onRevoked }) {
   const [refresh, setRefresh] = useState(0)
   const [mode, setMode] = useState('invite')
   const [value, setValue] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
-  const [issued, setIssued] = useState(null)
   const [notice, setNotice] = useState('')
   const admins = useLoad((signal) => systemOrgs.admins(org.id, signal), [org.id, refresh])
   const valid = mode === 'invite' ? value.trim().length > 0 : /^[1-9]\d{0,15}$/.test(value.trim())
@@ -110,7 +114,9 @@ function OrgAdminsPanel({ org, onClose, onChanged }) {
       const result = await systemOrgs.appoint(org.id, target)
       setValue('')
       if (result.claimCode) {
-        setIssued([{ ...result.claimCode, displayName: result.member.displayName, orgRole: result.member.orgRole }])
+        onIssued({ ...result.claimCode, memberId: result.member.id, orgName: org.name,
+          displayName: result.member.displayName, orgRole: result.member.orgRole })
+        setNotice(`${result.member.displayName} 님을 초대했어요. 아래 연결 코드를 전달해 주세요.`)
       } else {
         setNotice(`${result.member.displayName} 님을 기관 관리자로 임명했어요.`)
       }
@@ -129,6 +135,7 @@ function OrgAdminsPanel({ org, onClose, onChanged }) {
     setError(null)
     try {
       await systemOrgs.revoke(org.id, member.id)
+      onRevoked(member.id)
       setNotice(`${member.displayName} 님의 권한을 해제했어요.`)
       setRefresh((n) => n + 1)
       onChanged()
@@ -160,7 +167,6 @@ function OrgAdminsPanel({ org, onClose, onChanged }) {
       </form>
       {notice && <p role="status">{notice}</p>}
       <ErrorText error={error} />
-      <ClaimCodeReveal issued={issued} onClose={() => setIssued(null)} filename={`org-${org.id}-admin-code.csv`} />
       {!admins && <p role="status">관리자 목록을 불러오는 중이에요.</p>}
       <ErrorText error={admins?.error} />
       {admins?.data && (admins.data.length ? (

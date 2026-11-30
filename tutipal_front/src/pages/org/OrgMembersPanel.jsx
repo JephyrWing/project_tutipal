@@ -3,7 +3,7 @@ import { orgAdmin } from '../../api/orgs'
 import { ClaimCodeReveal, ErrorText, MEMBER_STATUS_LABEL, ROLE_LABEL, showTime, useLoad } from './orgShared'
 
 /** 명단: 역할 · 상태로 거르기, 선생님 · 학생 초대, 빼기, 연결 코드 재발급 (코드는 한 번만 보임) */
-export default function OrgMembersPanel({ orgId }) {
+export default function OrgMembersPanel({ orgId, active = true }) {
   const api = useMemo(() => orgAdmin(orgId), [orgId])
   const [role, setRole] = useState('')
   const [status, setStatus] = useState('')
@@ -12,7 +12,9 @@ export default function OrgMembersPanel({ orgId }) {
   const [error, setError] = useState(null)
   const [notice, setNotice] = useState('')
   const [issued, setIssued] = useState([])
-  const members = useLoad((signal) => api.members({ role, status }, signal), [api, role, status, refresh])
+  // 다른 탭에서 돌아오면 (연결 상태가 바뀌었을 수 있으니) 다시 불러온다. 숨겨진 동안은 부르지 않는다.
+  const members = useLoad((signal) => (active ? api.members({ role, status }, signal) : new Promise(() => {})),
+    [api, role, status, refresh, active])
 
   async function run(action, done) {
     if (busy) return false

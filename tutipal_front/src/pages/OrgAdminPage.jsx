@@ -45,6 +45,11 @@ function NotAllowed() {
 
 function OrgAdminTabs({ org }) {
   const [tab, setTab] = useState('members')
+  // 명단 · 가져오기 탭은 한 번 열면 숨기기만 한다: 한 번만 보이는 연결 코드가 탭을 옮겨도 사라지지 않게.
+  // (강좌 · 감사 기록은 열 때마다 새로 불러온다.)
+  const [visited, setVisited] = useState(() => new Set(['members']))
+  const open = (id) => { setTab(id); setVisited((current) => new Set(current).add(id)) }
+  const panel = (id, element) => visited.has(id) && <div hidden={tab !== id}>{element}</div>
   return (
     <div className="page org-page">
       <section className="card session-body">
@@ -55,12 +60,12 @@ function OrgAdminTabs({ org }) {
         <div className="tabs" role="tablist" aria-label="기관 관리 메뉴">
           {TABS.map((item) => (
             <button key={item.id} type="button" role="tab" aria-selected={tab === item.id}
-              onClick={() => setTab(item.id)}>{item.label}</button>
+              onClick={() => open(item.id)}>{item.label}</button>
           ))}
         </div>
-        {tab === 'members' && <OrgMembersPanel orgId={org.orgId} />}
+        {panel('members', <OrgMembersPanel orgId={org.orgId} active={tab === 'members'} />)}
         {tab === 'courses' && <OrgCoursesPanel orgId={org.orgId} />}
-        {tab === 'import' && <OrgImportPanel orgId={org.orgId} />}
+        {panel('import', <OrgImportPanel orgId={org.orgId} />)}
         {tab === 'audit' && <OrgAuditPanel orgId={org.orgId} />}
       </section>
     </div>
