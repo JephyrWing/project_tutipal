@@ -6,6 +6,7 @@ import Icon from '../components/Icon'
 import Mascot from '../components/Mascot'
 import { useRetryLock } from '../utils/useRetryLock'
 import { ConceptTagInput, QuizConceptChips, QuizConceptEditor } from './InsightsPanels'
+import QuizReusePicker from './QuizReusePicker'
 
 const errText = (e, fallback) => (e instanceof Error ? e.message : fallback)
 
@@ -83,7 +84,7 @@ export function TeacherQuizTab({ sessionId, reloadKey }) {
           <QuizRow key={q.id} quiz={q} tags={tags?.[q.id]} justSent={q.id === sentId} onOpen={() => setReviewId(q.id)} />
         ))}
       </section>
-      {formMode && <QuizForm key={formMode} sessionId={sessionId} aiMode={formMode === 'ai'}
+      {formMode && <QuizForm key={`${sessionId}:${formMode}`} sessionId={sessionId} aiMode={formMode === 'ai'}
         conceptNames={conceptNames} onCreated={onCreated} onClose={() => setFormMode(null)} />}
       {reviewedQuiz && (
         <TeacherQuizDialog title="학생별 답안 관리" onClose={() => setReviewId(null)}>
@@ -168,6 +169,15 @@ function QuizForm({ sessionId, aiMode, conceptNames, onCreated, onClose }) {
     edit(setType, nextType)
   }
 
+  function fillQuestion(draft) {
+    setQuestion(draft.question)
+    setChoices(draft.choices
+      ? [...draft.choices, ...EMPTY_CHOICES].slice(0, Math.max(4, draft.choices.length))
+      : EMPTY_CHOICES)
+    setAnswerIndex(draft.answerIndex ?? null)
+    setModelAnswer(draft.modelAnswer ?? '')
+  }
+
   async function generate() {
     if (aiLock) return
     setDraftState('empty')
@@ -177,10 +187,7 @@ function QuizForm({ sessionId, aiMode, conceptNames, onCreated, onClose }) {
     try {
       const d = await quizzes.generate(sessionId, type, hint)
       setDraftId(d.draftId)
-      setQuestion(d.question)
-      setChoices(d.choices ? [...d.choices, ...EMPTY_CHOICES].slice(0, Math.max(4, d.choices.length)) : EMPTY_CHOICES)
-      setAnswerIndex(d.answerIndex ?? null)
-      setModelAnswer(d.modelAnswer ?? '')
+      fillQuestion(d)
       setDraftState('review')
       setStatus('문제와 정답을 확인하고 초안을 승인해 주세요.')
     } catch (e) {
@@ -238,6 +245,11 @@ function QuizForm({ sessionId, aiMode, conceptNames, onCreated, onClose }) {
     <TeacherQuizDialog title={aiMode ? 'AI 문제 생성' : '직접 문제 출제'} onClose={onClose} closeDisabled={busy === 'send' || busy === 'approve'}>
       <form className="session-body quiz-form modal-form-layout" onSubmit={onSubmit}>
         <div className="modal-scroll modal-fields">
+          {!aiMode && <QuizReusePicker sessionId={sessionId} disabled={!!busy} onCopy={draft => {
+            setType(draft.type)
+            fillQuestion(draft)
+            setStatus('문제를 복사했어요. 수정한 뒤 학생에게 보낼 수 있습니다.')
+          }} />}
           <div className="row-between">
             <div className="seg" role="tablist" aria-label="질문 종류">
               <button type="button" role="tab" aria-selected={type === 'CHOICE'} disabled={!!busy} onClick={() => changeType('CHOICE')}>객관식</button>
