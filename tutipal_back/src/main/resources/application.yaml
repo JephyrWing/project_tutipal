@@ -82,6 +82,12 @@ tutipal:
   # 값은 환경 변수로만 넣고 커밋하지 않는다. 절차: docs/OPERATIONS_POLICY.md "관리자 지정"
   admin:
     bootstrap: ${TUTIPAL_ADMIN_BOOTSTRAP:}
+  # PT-135 출석. 수업 시작(SessionStartTimeResolver: 기관 수업은 scheduled_at, 개인 수업은 방을 연 시각) + late-after 보다 늦게 처음 들어오면 지각
+  attendance:
+    late-after: 10m
+    # 끝난 지 N일 지난 수업의 출석 기록을 매시간 배치 삭제 (제안값, docs/OPERATIONS_POLICY.md 3). 지난 수업은 조회에서도 빠진다
+    retention-days: 90
+    retention-batch-size: 500
 
 app:
   # local 프로필(prod 제외)에서만 true 허용. 그 밖에서 true 면 DevLoginGuard 가 시작을 막는다.
