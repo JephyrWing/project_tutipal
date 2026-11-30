@@ -17,7 +17,7 @@ export default function CreateSessionPage() {
   const [created, setCreated] = useState(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [copied, setCopied] = useState(false)
+  const [copyStatus, setCopyStatus] = useState('idle')
   const retentionDays = parseAiRetentionDays(retention)
   const ready = !!title.trim() && !!topic.trim() && retentionDays !== null
 
@@ -36,9 +36,14 @@ export default function CreateSessionPage() {
   }
 
   async function copy() {
-    if (!created) return
-    await navigator.clipboard.writeText(created.inviteCode).catch(() => undefined)
-    setCopied(true)
+    if (!created || copyStatus === 'copying') return
+    setCopyStatus('copying')
+    try {
+      await navigator.clipboard.writeText(created.inviteCode)
+      setCopyStatus('copied')
+    } catch {
+      setCopyStatus('failed')
+    }
   }
 
   return (
@@ -79,8 +84,13 @@ export default function CreateSessionPage() {
             <Mascot mood="happy" size={120} float />
             <div className="code-row">
               <span className="invite-code">{created.inviteCode}</span>
-              <button type="button" className="btn" onClick={() => void copy()}>{copied ? '복사됨' : '복사'}</button>
+              <button type="button" className="btn" disabled={copyStatus === 'copying'} onClick={() => void copy()}>
+                {copyStatus === 'copying' ? '복사 중…' : copyStatus === 'copied' ? '복사됨' : '복사'}
+              </button>
             </div>
+            {copyStatus === 'failed' && (
+              <p className="error-text" role="alert">초대 코드를 복사하지 못했어요. 다시 시도하거나 화면에 보이는 코드를 직접 입력해 주세요.</p>
+            )}
             <p className="muted">학생에게 이 코드를 알려 주세요. 학생은 홈 → 방 참여하기에서 입력해요.</p>
             <p className="muted small">AI 대화 보관: {aiRetentionLabel(created.aiRetentionDays)} (방 설정에서 바꿀 수 있어요)</p>
             <Link to={`/sessions/${created.id}`} className="btn btn-primary">선생님 모드로 들어가기</Link>
