@@ -204,13 +204,18 @@ class OrgStore {
                 + " ORDER BY id FOR UPDATE", (row, i) -> member(row), userId);
     }
 
-    /** 이 기관의 ACTIVE ORG_ADMIN 중 가장 먼저 지정된 사람 (제외할 계정 · 탈퇴 계정 빼고). */
+    /**
+     * 이 기관의 ACTIVE ORG_ADMIN 중 가장 먼저 지정된 사람 (제외할 계정 · 탈퇴 계정 빼고). 고른 관리자의 명단 행과 users 행을
+     * FOR SHARE 로 잠근다: 그 관리자의 탈퇴(users FOR NO KEY UPDATE)는 이 트랜잭션이 끝난 뒤 진행돼 넘겨받은 방까지 다시
+     * 정리하고, 이미 진행 중이면 기다린 뒤 다시 확인해 탈퇴 계정은 고르지 않는다.
+     */
     Optional<Long> firstActiveAdmin(long orgId, long excludeUserId) {
         return jdbc.queryForList("""
                 SELECT m.user_id FROM org_members m JOIN users u ON u.id = m.user_id
                 WHERE m.org_id = ? AND m.org_role = 'ORG_ADMIN' AND m.status = 'ACTIVE' AND m.user_id <> ?
                   AND u.provider <> ?
                 ORDER BY m.id LIMIT 1
+                FOR SHARE OF m, u
                 """, Long.class, orgId, excludeUserId, User.WITHDRAWN_PROVIDER).stream().findFirst();
     }
 

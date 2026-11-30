@@ -44,6 +44,7 @@ class OrgStorePostgresTest {
     private static final AtomicInteger CODES = new AtomicInteger();
     private static final Instant NOW = Instant.now().truncatedTo(ChronoUnit.SECONDS);
 
+    private static DriverManagerDataSource dataSource;
     private static JdbcTemplate jdbc;
     private static TransactionTemplate tx;
     private OrgStore store;
@@ -59,7 +60,7 @@ class OrgStorePostgresTest {
         if (password == null || password.isBlank()) {
             throw new IllegalStateException("Missing disposable DB password");
         }
-        DriverManagerDataSource dataSource = new DriverManagerDataSource(url, "tutipal_org_e2e", password);
+        dataSource = new DriverManagerDataSource(url, "tutipal_org_e2e", password);
         Flyway.configure().dataSource(dataSource).cleanDisabled(false).load().clean();
         Flyway.configure().dataSource(dataSource).target("27").load().migrate();
         jdbc = new JdbcTemplate(dataSource);
@@ -228,6 +229,8 @@ class OrgStorePostgresTest {
         store.insertMember(org, ADMIN, OrgRole.ORG_ADMIN, null, "관리자", OrgMemberStatus.ACTIVE, null, null, NOW);
         assertThat(store.firstActiveAdmin(org, TEACHER)).contains(ADMIN);
         assertThat(store.firstActiveAdmin(org, ADMIN)).isEmpty();
+        // the chosen admin is locked: while that admin's withdrawal holds its users row, the lookup waits
+        assertAdminLookupWaitsFor(org, ADMIN);
         List<OrgStore.MemberRow> teacherRows = tx.execute(s -> store.liveMembershipsOf(TEACHER));
         assertThat(teacherRows).extracting(OrgStore.MemberRow::id).containsExactly(teacher);
         assertThat(store.dueToOpen(NOW.plus(Duration.ofMinutes(10)), 10)).containsExactly(dueOpen);
@@ -280,6 +283,25 @@ class OrgStorePostgresTest {
                 .containsExactly(0L);
         assertThatThrownBy(() -> store.audit(org, ADMIN, "X", "NOPE", 1, null, NOW))
                 .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    private void assertAdminLookupWaitsFor(long org, long adminUserId) {
+        try (java.sql.Connection withdrawal = dataSource.getConnection()) {
+            withdrawal.setAutoCommit(false);
+            try (var lock = withdrawal.prepareStatement("SELECT provider FROM users WHERE id = ? FOR NO KEY UPDATE")) {
+                lock.setLong(1, adminUserId);
+                lock.executeQuery().close();
+            }
+            assertThatThrownBy(() -> tx.executeWithoutResult(s -> {
+                jdbc.execute("SET LOCAL lock_timeout = '300ms'");
+                store.firstActiveAdmin(org, TEACHER);
+            })).isInstanceOf(org.springframework.dao.DataAccessException.class);
+            withdrawal.rollback();
+        } catch (java.sql.SQLException e) {
+            throw new IllegalStateException(e);
+        }
+        java.util.Optional<Long> chosen = tx.execute(s -> store.firstActiveAdmin(org, TEACHER));
+        assertThat(chosen).contains(adminUserId);
     }
 
     private static long room(long org, long course, Instant start, Instant end, String status, Instant endedAt) {
