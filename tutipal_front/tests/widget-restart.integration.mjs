@@ -135,6 +135,7 @@ async function stoppedState(item) {
   expect(await item.application.evaluate(() => global.pt119.captures)).toBe(0)
   expect(item.screenCalls).toBe(0)
   await expect(item.widget.getByText(SCREEN, { exact: true })).toHaveCount(0)
+  await expect(item.widget.getByText(/DB_REPLY_/)).toHaveCount(0)
   await expect(record(item)).toHaveCount(0)
   await expect(retry(item)).toHaveCount(0)
   expect(item.posts).toEqual([])
@@ -151,7 +152,8 @@ try {
     id = item.posts.at(-1).id
     expect(rows(id)).toBe(2)
     expect((await item.page.evaluate(() => window.desktop.getScreenSettings())).enabled).toBe(true)
-    await expect(item.widget.getByText(SCREEN, { exact: true })).toBeVisible()
+    // start() asserted the analysis summary; the successful question now replaces it with the answer.
+    await expect(item.widget.getByText(/DB_REPLY_/)).toBeVisible()
     const disk = JSON.parse(await readFile(path.join(firstProfile, 'screen.json'), 'utf8'))
     expect(disk.enabled).toBe(true)
     const calls = (await control()).calls.length
