@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 /** 방 만들기 · 주제 설정에서 고르는 과목. 코딩 · 영어 · 수학은 서버에 전용 챗봇 지시문이 있다 (TopicPrompt) */
 export const SUBJECTS = [
@@ -16,6 +16,20 @@ export const SUBJECT_MAX = 30
 /** 드롭다운에서 고르거나 "직접 입력" 을 골라 이름을 쓴다. value 는 과목 이름 문자열 */
 export default function SubjectPicker({ value, onChange, disabled }) {
   const [custom, setCustom] = useState(() => !!value && !ALL.includes(value))
+  const [draft, setDraft] = useState(value || '')
+  const committed = useRef(value)
+  useEffect(() => {
+    committed.current = value
+    setCustom(!!value && !ALL.includes(value))
+    setDraft(value || '')
+  }, [value])
+  function commit() {
+    const next = draft.trim()
+    if (!disabled && next && next !== committed.current) {
+      committed.current = next
+      onChange(next)
+    }
+  }
   return (
     <div className="subject-picker">
       <select
@@ -23,7 +37,8 @@ export default function SubjectPicker({ value, onChange, disabled }) {
         onChange={(e) => {
           const v = e.target.value
           setCustom(v === CUSTOM)
-          onChange(v === CUSTOM ? '' : v)
+          if (v === CUSTOM) setDraft(ALL.includes(value) ? '' : value || '')
+          else { committed.current = v; onChange(v) }
         }}
         disabled={disabled}
         aria-label="공부할 과목"
@@ -38,8 +53,15 @@ export default function SubjectPicker({ value, onChange, disabled }) {
       </select>
       {custom && (
         <input
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault()
+              if (!e.nativeEvent.isComposing && e.keyCode !== 229) commit()
+            }
+          }}
           maxLength={SUBJECT_MAX}
           placeholder="예: 드론 조종, 바리스타 자격증"
           disabled={disabled}

@@ -1,3 +1,4 @@
+import AnswerMarkdown from '../components/AnswerMarkdown'
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../auth'
@@ -107,7 +108,7 @@ function StoredSessionChat({ topic, sessionId, onRequestHelp }) {
         const meta = m.streaming ? pendingMeta : metadata[m.id]
         return <div key={m.id} className={`msg ${m.role === 'user' ? 'msg-user' : 'msg-ai'}`}>
           <div className={`bubble ${m.role === 'user' ? 'bubble-user' : 'bubble-ai'}`}>
-            {m.content || '답변을 생각하는 중…'}
+            {m.content ? (m.role === 'user' ? m.content : <AnswerMarkdown>{m.content}</AnswerMarkdown>) : '답변을 생각하는 중…'}
             {meta?.sources?.length > 0 && <span className="sources">📎 참고한 수업 자료: {meta.sources.join(', ')}</span>}
             {!busy && m.role === 'assistant' && meta?.helpDraft && onRequestHelp &&
               <div><button type="button" className="btn btn-sm" onClick={() => onRequestHelp(meta.helpDraft)}>✋ 선생님께 도움 요청</button></div>}
