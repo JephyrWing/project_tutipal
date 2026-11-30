@@ -85,17 +85,21 @@ test('PT96 제3자·타수업·미수락 접근 차단과 입력·멱등·동시
   expect((await api(student,path)).status).toBe(404);expect((await api(teacher,path)).status).toBe(410)
 })
 
-test('PT96 내보내기·재참가 후 새 도움·수업 종료 접근 회수',async({apps})=>{
+test('PT96 내보내기 뒤 재입장 거절과 다른 수업의 도움·종료 접근 회수',async({apps})=>{
   const {teacher,student,room,path}=await accepted(apps,'PT96 권한 회수')
   const studentId=(await api(student,'/api/users/me')).body.id
   expect((await api(teacher,`/api/sessions/${room.id}/participants/${studentId}`,'DELETE')).status).toBe(204)
   expect((await api(student,path)).status).toBe(404);expect((await api(teacher,path)).status).toBe(410)
-  expect((await api(student,'/api/sessions/join','POST',{code:room.code})).status).toBe(200)
-  const next=await api(student,`/api/sessions/${room.id}/help`,'POST',{message:'재참가 새 도움',shareScreen:false})
+  expect((await api(student,'/api/sessions/join','POST',{code:room.code})).status).toBe(403)
+  const nextRoom=await api(teacher,'/api/sessions','POST',{title:'PT96 다른 도움 수업',topic:'수학',aiRetentionDays:30})
+  expect(nextRoom.status).toBe(201)
+  expect((await api(student,'/api/sessions/join','POST',{code:nextRoom.body.inviteCode})).status).toBe(200)
+  expect((await api(student,path)).status).toBe(404)
+  const next=await api(student,`/api/sessions/${nextRoom.body.id}/help`,'POST',{message:'다른 수업 도움',shareScreen:false})
   expect(next.status).toBe(201);expect((await api(teacher,`/api/help/${next.body.id}/accept`,'POST')).status).toBe(200)
   const nextPath=`/api/help/${next.body.id}/messages`
   expect((await api(student,nextPath,'POST',{clientMessageId:crypto.randomUUID(),text:'종료 전'})).status).toBe(200)
-  expect((await api(teacher,`/api/sessions/${room.id}/end`,'POST')).status).toBe(200)
+  expect((await api(teacher,`/api/sessions/${nextRoom.body.id}/end`,'POST')).status).toBe(200)
   expect((await api(student,nextPath)).status).toBe(410);expect((await api(teacher,nextPath)).status).toBe(410)
 })
 

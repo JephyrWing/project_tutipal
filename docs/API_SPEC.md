@@ -143,7 +143,7 @@
 | 메서드 | 경로 | 권한 | 요청 | 응답 | 주요 오류 |
 | --- | --- | --- | --- | --- | --- |
 | POST | `/api/sessions` | 로그인(만든 사람 = 교사) | `CreateSessionRequest{title ≤50, topic ≤30}` | 201 `SessionResponse` | 401 탈퇴한 계정(탈퇴와 겹친 요청), 503 초대 코드 생성 실패 |
-| POST | `/api/sessions/join` | 로그인 | `JoinSessionRequest{code ≤20}` | 200 `SessionResponse` | 401 탈퇴한 계정(탈퇴와 겹친 요청), 404 코드 없음, 410 닫힌 방, 429 실패 5회/5분(+`Retry-After`), 409 동시 중복 |
+| POST | `/api/sessions/join` | 로그인 | `JoinSessionRequest{code ≤20}` | 200 `SessionResponse` | 401 탈퇴한 계정(탈퇴와 겹친 요청), 403 열린 개인 수업에서 강제퇴장된 계정, 404 코드 없음 또는 기관 회차 비참가자, 410 닫힌 방, 429 실패 5회/5분(+`Retry-After`), 409 동시 중복 |
 | GET | `/api/sessions` | 로그인 | — | 200 `SessionResponse[]` (끝나지 않은 내 수업, 즐겨찾기 먼저) | — |
 | GET | `/api/sessions/{id}` | 참가자 | — | 200 `SessionResponse` | 404 |
 | GET | `/api/sessions/{id}/participants` | 교사 | — | 200 `ParticipantResponse[]{userId, name, role, joinedAt, online}` | 403·404 |
@@ -151,7 +151,11 @@
 | PUT | `/api/sessions/{id}/pin` | 참가자 | `PinRequest{pinned: boolean}` | 204 | 404 |
 | POST | `/api/sessions/{id}/end` | 교사 | — | 200 `SessionResponse` | 403·404 |
 | DELETE | `/api/sessions/{id}/participants/me` | 학생 참가자 | — | 204 (열린 도움 요청도 닫힘) | 403 교사는 나갈 수 없음 |
-| DELETE | `/api/sessions/{id}/participants/{userId}` | 교사 | — | 204 | 400 교사 대상, 404 참가자 없음 |
+| DELETE | `/api/sessions/{id}/participants/{userId}` | 교사 | — | 204 (같은 회차 재입장 차단) | 400 교사 대상, 404 참가자 없음 |
+
+PT-15 / FR-SES-07. 강제퇴장은 회차와 계정 단위로 재입장을 막습니다. 개인 수업 자진퇴장 뒤에는 기존 초대 코드로 돌아올 수 있습니다.
+강제퇴장에 따른 403은 초대 코드 실패 횟수에 포함하지 않습니다. 기관 학생 명단 등록·연결은 차단된 회차만 건너뜁니다.
+기관 담당 변경 또는 교사 클레임이 차단된 계정을 같은 회차에 배정하면 회차 ID와 함께 409를 돌려주며 요청 전체를 되돌립니다.
 
 ### 2.5 퀴즈 · 채점 (`QuizController`)
 

@@ -123,17 +123,17 @@ test('목록 자격은 실제 마감·판정과 재판정을 반영하며 조회
   for (const item of former.body.items) expect(item.practiceEligibility).toEqual({eligible:false,reason:'SESSION_LEFT'})
 })
 
-test('재판정·실제 나가기·수업 종료 후 새 조회에서 판정과 노출 범위를 갱신', async ({ apps }) => {
+test('재판정·자진퇴장·강제퇴장·수업 종료 후 새 조회에서 판정과 권한을 갱신', async ({ apps }) => {
   const app = await apps.launch(), teacher = await apps.launch()
   await login(app, 6); await login(teacher, 1)
   const { id, b } = await seed(app)
   const teacherId = await teacher.page.evaluate(async () => (await (await fetch('/api/users/me')).json()).id)
   if (!Number.isSafeInteger(teacherId) || teacherId < 1) throw new Error('Invalid synthetic teacher')
   await sql(`
-    UPDATE study_sessions SET owner_id=${teacherId} WHERE id=${b+2};
+    UPDATE study_sessions SET owner_id=${teacherId} WHERE id IN (${b+1},${b+2});
     INSERT INTO session_participants(created_at,updated_at,session_id,user_id,role)
-    VALUES (now(),now(),${b+2},${teacherId},'TEACHER');
-    UPDATE quizzes SET closes_at=now()-interval '1 minute' WHERE id=${b+124};
+    VALUES (now(),now(),${b+1},${teacherId},'TEACHER'), (now(),now(),${b+2},${teacherId},'TEACHER');
+    UPDATE quizzes SET closes_at=now()-interval '1 minute' WHERE id IN (${b+101},${b+124});
     UPDATE quiz_answers SET correct=false WHERE quiz_id=${b+124};
   `)
   await open(app)
@@ -171,19 +171,24 @@ test('재판정·실제 나가기·수업 종료 후 새 조회에서 판정과 
   expect(kicked.body.items).toMatchObject([{text:'<script>내 서술 답</script>',
     practiceEligibility:{eligible:false,reason:'SESSION_LEFT'}}])
   expect(await request(app,'/api/tutor/chat','POST',variantRequest(b+2,b+124))).toBe(404)
-  expect(await request(app,'/api/sessions/join','POST',{code:String(b+2).padStart(6,'0')})).toBe(200)
-  expect((await get(app,'?sessionId='+(b+2))).body.items[0].practiceEligibility).toEqual({eligible:true,reason:null})
+  expect(await request(app,`/api/quizzes/${b+124}/answers`,'POST',{text:'새 서술 답'})).toBe(404)
+  expect(await request(app,'/api/sessions/join','POST',{code:String(b+2).padStart(6,'0')})).toBe(403)
+  expect((await get(app,'?sessionId='+(b+2))).body.items).toEqual(kicked.body.items)
+
+  expect(await request(app,'/api/sessions/join','POST',{code:String(b+1).padStart(6,'0')})).toBe(200)
+  const rejoined = (await get(app,'?sessionId='+(b+1)+'&size=100')).body.items
+  expect(rejoined.find(item => item.quizId === b+101).practiceEligibility).toEqual({eligible:true,reason:null})
   const closed = await teacher.page.evaluate(async id => {
     const csrf = await (await fetch('/api/auth/csrf')).json()
     return (await fetch(`/api/sessions/${id}/end`, { method: 'POST', headers: { [csrf.headerName]: csrf.token } })).status
-  }, b + 2)
+  }, b + 1)
   expect(closed).toBe(200)
   await app.page.getByRole('button', { name: '새로고침', exact: true }).click()
   await expect(app.page.getByText('전체 25개 · 최근 제출 순', { exact: true })).toBeVisible()
-  await app.page.getByRole('combobox', { name: '수업', exact: true }).selectOption(String(b + 2))
-  const ended = app.page.locator('.result-row').filter({ hasText: '기록 024' })
+  const sessionFilter = app.page.getByRole('combobox', { name: '수업', exact: true })
+  await sessionFilter.selectOption(String(b + 1))
+  const ended = app.page.locator('.result-row').filter({ hasText: '기록 023' })
   await expect(ended.getByText('종료된 수업의 기록은 읽기 전용이에요.')).toBeVisible()
-  await expect(ended.getByText('<script>내 서술 답</script>', { exact: false })).toBeVisible()
   await expect(ended.getByRole('button', { name: '변형 연습', exact: true })).toHaveCount(0)
   const denied = await app.page.evaluate(async ({ sessionId, variantQuizId }) => {
     const csrf = await (await fetch('/api/auth/csrf')).json()
@@ -192,8 +197,14 @@ test('재판정·실제 나가기·수업 종료 후 새 조회에서 판정과 
       headers: { 'Content-Type': 'application/json', [csrf.headerName]: csrf.token },
       body: JSON.stringify({ topic: '수학', sessionId, variantQuizId, messages: [{ role: 'user', content: '변형 연습' }] }),
     })).status
-  }, { sessionId: b + 2, variantQuizId: b + 124 })
+  }, { sessionId: b + 1, variantQuizId: b + 101 })
   expect(denied).toBe(410)
+
+  await sessionFilter.selectOption(String(b + 2))
+  const kickedRow = app.page.locator('.result-row').filter({ hasText: '기록 024' })
+  await expect(kickedRow.getByText('나가거나 내보내진 수업의 기록은 읽기 전용이에요.')).toBeVisible()
+  await expect(kickedRow.getByText('<script>내 서술 답</script>', { exact: false })).toBeVisible()
+  await expect(kickedRow.getByRole('button', { name: '변형 연습', exact: true })).toHaveCount(0)
 })
 
 test('로딩·실패 재시도와 늦은 이전 필터 응답 무시', async ({ apps }) => {

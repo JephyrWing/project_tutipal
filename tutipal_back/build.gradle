@@ -52,6 +52,7 @@ tasks.named('test') {
     exclude '**/ConversationRetentionPostgresTest.class'
     exclude '**/ConversationCancelSavePostgresTest.class'
     exclude '**/MaterialReconciliationPostgresTest.class'
+    exclude '**/SessionRejoinPostgresTest.class'
     exclude '**/DemoSeedPostgresTest.class'
     exclude '**/AdminUsersPostgresTest.class'
     exclude '**/OrgStorePostgresTest.class'
@@ -59,6 +60,15 @@ tasks.named('test') {
     exclude '**/AttendancePostgresTest.class'
     exclude '**/OrgImportPostgresTest.class'
     exclude '**/QuizPredraftStorePostgresTest.class'
+}
+
+// PT-15: separate loopback database for V38 upgrade, participation and row-lock checks.
+tasks.register('sessionRejoinDbTest', Test) {
+    description = 'Runs session rejoin checks against disposable PostgreSQL/pgvector'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform()
+    include '**/SessionRejoinPostgresTest.class'
 }
 
 tasks.register('materialDbTest', Test) {
