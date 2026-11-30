@@ -117,7 +117,9 @@ test('PT137 시스템 관리자가 기관과 관리자를 만들고, 기관 관�
   // 같은 dev 계정이 이전 실행의 다른 기관에서도 관리자일 수 있어서, 메뉴 배지는 시작 값과 비교한다.
   const badgeCount = async () => {
     const badge = orgAdmin.page.getByRole('link', { name: '내 기관', exact: true }).locator('.side-badge')
-    return (await badge.count()) ? Number(await badge.innerText()) : 0
+    // Read once: the badge may disappear between checking presence and reading text.
+    const [text] = await badge.allTextContents()
+    return Number(text ?? 0)
   }
   const badgeBefore = await badgeCount()
   const courseInfo = course.getByRole('form', { name: '강좌 정보' })
