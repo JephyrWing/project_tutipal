@@ -23,7 +23,8 @@ import com.my.tutipal_back.users.entity.User;
  *       the old provider / provider_id). Its row lock waits for a running withdrawal, and PostgreSQL then re-checks
  *       {@code provider <> 'withdrawn'}, so it updates 0 rows. A single statement also avoids the FOR SHARE → UPDATE
  *       upgrade deadlock two concurrent renames of the same user would have.</li>
- *   <li>{@link #isActive} is a plain read (no lock) for the login re-check inside ActiveSessions.exclusiveForUser.</li>
+ *   <li>{@link #isActive} and {@link #isSuspended} are plain reads (no lock) for the login re-check inside
+ *       ActiveSessions.exclusiveForUser. Suspension (PT-104) invalidates sessions after commit inside the same lock.</li>
  * </ul>
  */
 @Repository
@@ -32,6 +33,9 @@ public class AccountLocks {
     static final String SHARE = "SELECT provider FROM users WHERE id = :u FOR SHARE";
     static final String WITHDRAWAL = "SELECT provider FROM users WHERE id = :u FOR NO KEY UPDATE";
     static final String CURRENT = "SELECT provider FROM users WHERE id = :u";
+    /** PT-104: 정지 중 = suspended_at 이 있고 종료 시각이 없거나 아직 지나지 않음 (AdminUserRepository.SUSPENDED 와 같은 기준). */
+    static final String SUSPENDED = "SELECT EXISTS (SELECT 1 FROM users WHERE id = :u AND suspended_at IS NOT NULL"
+            + " AND (suspended_until IS NULL OR suspended_until > CURRENT_TIMESTAMP))";
     static final String RENAME = "UPDATE users SET name = :name, updated_at = CURRENT_TIMESTAMP"
             + " WHERE id = :u AND provider <> :withdrawn";
 
@@ -54,6 +58,11 @@ public class AccountLocks {
     /** Current committed state, no lock. False if the account is missing or withdrawn. */
     public boolean isActive(Long userId) {
         return active(provider(CURRENT, userId));
+    }
+
+    /** PT-104: true if an admin suspended the account and the suspension has not ended. Plain read, no lock. */
+    public boolean isSuspended(Long userId) {
+        return Boolean.TRUE.equals(jdbc.sql(SUSPENDED).param("u", userId).query(Boolean.class).single());
     }
 
     /** Sets only the display name. 0 = the account is missing or withdrawn (also when a withdrawal won the race). */

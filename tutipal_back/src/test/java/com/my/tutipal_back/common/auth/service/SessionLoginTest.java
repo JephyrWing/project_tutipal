@@ -40,13 +40,16 @@ class SessionLoginTest {
 
     /** DB 상태 대신: true = 활성, false = 탈퇴가 커밋됨. */
     private final AtomicBoolean active = new AtomicBoolean(true);
-    private final AccountLocks accounts = accounts(active);
+    /** PT-104: true = 관리자 정지가 커밋됨. */
+    private final AtomicBoolean suspended = new AtomicBoolean(false);
+    private final AccountLocks accounts = accounts(active, suspended);
     private final ActiveSessions activeSessions = new ActiveSessions();
     private final SessionLogin sessionLogin = new SessionLogin(activeSessions, accounts);
 
-    private static AccountLocks accounts(AtomicBoolean active) {
+    private static AccountLocks accounts(AtomicBoolean active, AtomicBoolean suspended) {
         AccountLocks accounts = mock(AccountLocks.class);
         when(accounts.isActive(anyLong())).thenAnswer(call -> active.get());
+        when(accounts.isSuspended(anyLong())).thenAnswer(call -> suspended.get());
         return accounts;
     }
 
@@ -226,5 +229,39 @@ class SessionLoginTest {
         assertThat(request.getSession(false).getAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY))
                 .isNull();
         assertThat(otherDevice.isInvalid()).as("withdrawal itself ends it, not the refused login").isFalse();
+    }
+
+    // ------------------------------------------------------------------ admin suspension (PT-104)
+
+    @Test
+    void suspendedAccountIsRefusedWith403AndNothingIsSaved() {
+        MockHttpSession otherDevice = loggedInElsewhere("other-device", 7);
+        suspended.set(true);
+        MockHttpServletRequest request = new MockHttpServletRequest();
+
+        assertThatThrownBy(() -> sessionLogin.login(user(7), request, new MockHttpServletResponse()))
+                .isInstanceOfSatisfying(ApiException.class, e -> {
+                    assertThat(e.getStatus()).isEqualTo(HttpStatus.FORBIDDEN);
+                    assertThat(e.getCode()).isEqualTo("ACCOUNT_SUSPENDED");
+                });
+        assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
+        assertThat(request.getSession(false).getAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY))
+                .isNull();
+        assertThat(otherDevice.isInvalid()).as("the suspension itself ends it").isFalse();
+    }
+
+    @Test
+    void loginThatSavedItsSessionBeforeTheSuspensionCommitIsEndedByItsInvalidation() {
+        MockHttpServletRequest request = registeredRequest(activeSessions, "before-suspension");
+
+        sessionLogin.login(user(7), request, new MockHttpServletResponse());
+        MockHttpSession session = (MockHttpSession) request.getSession(false);
+        // AdminUserService after commit: same per-account lock as the login
+        suspended.set(true);
+        activeSessions.exclusiveForUser(7L, () -> activeSessions.invalidateUser(7L));
+
+        assertThat(session.isInvalid()).isTrue();
+        assertThatThrownBy(() -> sessionLogin.login(user(7), registeredRequest(activeSessions, "again"),
+                new MockHttpServletResponse())).isInstanceOf(ApiException.class);
     }
 }

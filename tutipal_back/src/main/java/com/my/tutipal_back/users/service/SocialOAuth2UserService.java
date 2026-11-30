@@ -39,7 +39,16 @@ public class SocialOAuth2UserService extends DefaultOAuth2UserService {
             // 응답 모양이 이상하면 500 대신 로그인 실패로 처리
             throw new OAuth2AuthenticationException(new OAuth2Error("invalid_user_info"), e);
         }
-        return principalOf(userService.upsert(profile));
+        return login(profile);
+    }
+
+    /** 가입/재로그인 저장 뒤 세션 정보. PT-104: 정지 중에는 새 로그인을 만들지 않는다 (AppLoginSuccessHandler 가 잠금 안에서 한 번 더 확인). */
+    OAuth2User login(SocialProfile profile) {
+        User user = userService.upsert(profile);
+        if (userService.isSuspended(user.getId())) {
+            throw new OAuth2AuthenticationException(new OAuth2Error("account_suspended"));
+        }
+        return principalOf(user);
     }
 
     /** 세션에 넣는 로그인 정보: 우리 DB id 와 계정 역할만. (개발용 로그인도 같은 모양을 씀) */
