@@ -84,6 +84,7 @@ class QuizPredraftServiceTest {
     void setUp() {
         useQuota(20);
         when(sessions.chatSettings(TEACHER, SESSION)).thenReturn(SETTINGS);
+        when(store.enabled(SESSION)).thenReturn(true);
         when(store.sampleChunks(SESSION, 3)).thenReturn(List.of("반복문 for", "조건문 if", "배열 index"));
         when(store.finish(anyLong(), any(), anyInt(), any(), any())).thenReturn(true);
         when(drafts.save(any())).thenAnswer(call -> call.getArgument(0));
@@ -120,6 +121,7 @@ class QuizPredraftServiceTest {
 
         PredraftStatus status = service.setEnabled(TEACHER, SESSION, true);
 
+        verify(sessions).lockForHelp(SESSION); // serialized with an in-flight run's save
         verify(store).setEnabled(SESSION, true, TEACHER, NOW);
         verify(store).claim(SESSION, NOW, NOW.plus(Duration.ofHours(24)));
         assertThat(status.available()).isTrue();
@@ -130,6 +132,7 @@ class QuizPredraftServiceTest {
     @Test
     void toggleOffStoresSettingWithoutRunning() {
         when(store.session(SESSION)).thenReturn(Optional.of(upcoming(SessionStatus.SCHEDULED)));
+        when(store.enabled(SESSION)).thenReturn(false);
 
         PredraftStatus status = service.setEnabled(TEACHER, SESSION, false);
 
@@ -313,6 +316,33 @@ class QuizPredraftServiceTest {
     }
 
     @Test
+    void turningOffMidwayStopsFurtherAiCallsAndSavesNothing() {
+        when(store.claim(eq(SESSION), any(), any())).thenReturn(Optional.of(CLAIM));
+        when(store.enabled(SESSION)).thenReturn(true, false);
+        aiAnswers();
+
+        service.runIfDue(SESSION);
+
+        verify(quizAi, times(1)).generate(any(), any(), anyString());
+        verify(drafts, never()).save(any());
+        verify(store).finish(eq(RUN), eq(RunStatus.FAILED), eq(0), eq(QuizPredraftService.TURNED_OFF), any());
+        useQuotaProbe(19);
+    }
+
+    @Test
+    void turnedOffJustBeforeSavingStoresNothing() {
+        when(store.claim(eq(SESSION), any(), any())).thenReturn(Optional.of(CLAIM));
+        when(store.enabled(SESSION)).thenReturn(true, true, true, false); // checked again under the room lock
+        aiAnswers();
+
+        service.runIfDue(SESSION);
+
+        verify(sessions).requireActiveTeacherForQuizWrite(TEACHER, SESSION);
+        verify(drafts, never()).save(any());
+        verify(store).finish(eq(RUN), eq(RunStatus.FAILED), eq(0), eq(QuizPredraftService.TURNED_OFF), any());
+    }
+
+    @Test
     void retriesAndConcurrentTriggersGenerateOnlyForTheOneThatClaimed() throws Exception {
         // the store emulates INSERT .. ON CONFLICT DO NOTHING: only the first claim for the material set wins
         AtomicBoolean taken = new AtomicBoolean(false);
@@ -384,7 +414,7 @@ class QuizPredraftServiceTest {
         when(store.enabled(SESSION)).thenReturn(true);
         when(store.materialSet(SESSION)).thenReturn(Optional.of(new MaterialSet(2, KEY)));
         Instant finished = NOW.minusSeconds(30);
-        when(store.latestRun(SESSION)).thenReturn(Optional.of(
+        when(store.runFor(SESSION, KEY)).thenReturn(Optional.of(
                 new RunRow(RUN, KEY, RunStatus.READY, 3, null, NOW.minusSeconds(90), finished)));
         QuizDraftApproval mine = QuizDraftApproval.predraft(SESSION, TEACHER, RUN, draft(QuizType.TEXT, "T"));
         when(drafts.unsentPredrafts(SESSION, TEACHER)).thenReturn(List.of(mine));
@@ -403,7 +433,8 @@ class QuizPredraftServiceTest {
         when(store.session(SESSION)).thenReturn(Optional.of(upcoming(SessionStatus.SCHEDULED)));
         when(store.enabled(SESSION)).thenReturn(true);
         when(store.materialSet(SESSION)).thenReturn(Optional.of(new MaterialSet(3, "b".repeat(64))));
-        when(store.latestRun(SESSION)).thenReturn(Optional.of(
+        // the run for the earlier set (KEY) exists, the current set ("b") has none yet
+        when(store.runFor(SESSION, KEY)).thenReturn(Optional.of(
                 new RunRow(RUN, KEY, RunStatus.FAILED, 0, "x", NOW.minusSeconds(90), NOW.minusSeconds(30))));
 
         assertThat(service.status(TEACHER, SESSION).state()).isEqualTo(PredraftState.WAITING);
@@ -414,7 +445,7 @@ class QuizPredraftServiceTest {
         when(store.session(SESSION)).thenReturn(Optional.of(upcoming(SessionStatus.SCHEDULED)));
         when(store.enabled(SESSION)).thenReturn(true);
         when(store.materialSet(SESSION)).thenReturn(Optional.of(new MaterialSet(1, KEY)));
-        when(store.latestRun(SESSION)).thenReturn(Optional.of(new RunRow(RUN, KEY, RunStatus.FAILED, 0,
+        when(store.runFor(SESSION, KEY)).thenReturn(Optional.of(new RunRow(RUN, KEY, RunStatus.FAILED, 0,
                 QuizPredraftService.QUOTA_EXCEEDED, NOW.minusSeconds(90), NOW.minusSeconds(30))));
 
         PredraftStatus status = service.status(TEACHER, SESSION);

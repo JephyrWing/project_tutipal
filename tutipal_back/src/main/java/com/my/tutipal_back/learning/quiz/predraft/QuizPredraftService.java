@@ -62,6 +62,7 @@ public class QuizPredraftService {
     static final String AI_FAILED = "AI 가 문제를 만들지 못했어요. 직접 만들어 주세요";
     static final String SESSION_CHANGED = "수업이 끝났거나 담당 선생님이 바뀌어 초안을 저장하지 않았어요";
     static final String STALE = "초안을 만드는 중에 서버가 멈췄어요. 직접 만들어 주세요";
+    static final String TURNED_OFF = "사전 퀴즈 초안을 꺼서 만들기를 멈췄어요";
 
     private final QuizPredraftStore store;
     private final QuizDraftApprovalRepository drafts;
@@ -108,6 +109,8 @@ public class QuizPredraftService {
     @Transactional
     public PredraftStatus setEnabled(Long userId, Long sessionId, boolean enabled) {
         sessions.requireTeacherOf(userId, sessionId);
+        // 수업 행 잠금: 진행 중인 실행의 저장(같은 행을 잠그고 켜짐을 다시 봄)과 직렬화해, 끈 뒤에는 저장되지 않게 한다.
+        sessions.lockForHelp(sessionId);
         SessionRow session = requireSession(sessionId);
         if (enabled && !available(session, clock.instant())) {
             throw new ApiException(HttpStatus.CONFLICT, "시작 전인 기관 회차 수업에서만 사전 퀴즈 초안을 켤 수 있어요");
@@ -174,6 +177,11 @@ public class QuizPredraftService {
         List<QuizDraft> made = new ArrayList<>();
         String failure = null;
         for (int i = 0; i < properties.count(); i++) {
+            if (!store.enabled(claim.sessionId())) {
+                // 선생님이 도중에 껐다: 남은 AI 호출(한도)을 쓰지 않고, 만든 것도 저장하지 않는다.
+                finish(claim, RunStatus.FAILED, 0, TURNED_OFF);
+                return;
+            }
             QuizType type = i % 3 == 2 ? QuizType.TEXT : QuizType.CHOICE;
             String hint = hints.isEmpty() ? null : hints.get(i % hints.size());
             try {
@@ -203,6 +211,9 @@ public class QuizPredraftService {
             transaction.executeWithoutResult(status -> {
                 // 수업 종료와 같은 행 잠금. 끝났거나 선생님이 바뀌었으면 예외 → 롤백 → 아래에서 FAILED.
                 sessions.requireActiveTeacherForQuizWrite(claim.teacherId(), claim.sessionId());
+                if (!store.enabled(claim.sessionId())) {
+                    throw new TurnedOff();
+                }
                 for (QuizDraft draft : made) {
                     drafts.save(QuizDraftApproval.predraft(claim.sessionId(), claim.teacherId(), claim.runId(), draft));
                 }
@@ -212,6 +223,9 @@ public class QuizPredraftService {
             });
         } catch (ApiException e) {
             finish(claim, RunStatus.FAILED, 0, SESSION_CHANGED);
+            return;
+        } catch (TurnedOff e) {
+            finish(claim, RunStatus.FAILED, 0, TURNED_OFF);
             return;
         }
         events.toTeacher(claim.sessionId(), "quizPredraft", claim.sessionId());
@@ -239,8 +253,7 @@ public class QuizPredraftService {
         if (materials.isEmpty()) {
             return new PredraftStatus(true, true, PredraftState.WAITING_MATERIAL, null, 0, null, mine);
         }
-        Optional<RunRow> run = store.latestRun(session.id())
-                .filter(r -> r.materialKey().equals(materials.get().key()));
+        Optional<RunRow> run = store.runFor(session.id(), materials.get().key());
         if (run.isEmpty()) {
             return new PredraftStatus(true, true, PredraftState.WAITING, null, 0, null, mine);
         }
@@ -252,6 +265,13 @@ public class QuizPredraftService {
         };
         return new PredraftStatus(true, true, state, r.reason(), r.draftCount(),
                 r.finishedAt() == null ? r.startedAt() : r.finishedAt(), mine);
+    }
+
+    /** 저장 트랜잭션 안에서 꺼진 것을 확인함 → 롤백. */
+    private static final class TurnedOff extends RuntimeException {
+        TurnedOff() {
+            super(null, null, false, false);
+        }
     }
 
     private SessionRow requireSession(Long sessionId) {

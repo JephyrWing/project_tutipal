@@ -195,19 +195,27 @@ class QuizPredraftStorePostgresTest {
         assertThat(store.claim(session, NOW, UNTIL)).isPresent();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM quiz_predraft_runs WHERE session_id = ?", Long.class,
                 session)).isEqualTo(2L);
-        assertThat(store.latestRun(session)).get()
-                .satisfies(r -> assertThat(r.materialKey()).isEqualTo(store.materialSet(session).orElseThrow().key()));
+        String both = store.materialSet(session).orElseThrow().key();
+        assertThat(store.runFor(session, both)).isPresent();
+
+        // hiding the new material brings the first set back: its earlier run is found again, nothing re-runs
+        jdbc.update("UPDATE materials SET hidden_at = now() WHERE session_id = ? AND id = (SELECT max(id) FROM"
+                + " materials WHERE session_id = ?)", session, session);
+        String first = store.materialSet(session).orElseThrow().key();
+        assertThat(first).isNotEqualTo(both);
+        assertThat(store.runFor(session, first)).isPresent();
+        assertThat(store.claim(session, NOW, UNTIL)).isEmpty();
     }
 
     @Test
-    void finishFailStaleAndLatestRun() {
+    void finishFailStaleAndRunFor() {
         long session = upcomingEnabledRoomWithMaterial();
         Claim claim = store.claim(session, NOW.minus(Duration.ofHours(1)), UNTIL).orElseThrow();
-        assertThat(store.latestRun(session)).get().satisfies(r -> assertThat(r.status()).isEqualTo(RunStatus.RUNNING));
+        assertThat(store.runFor(session, store.materialSet(session).orElseThrow().key())).get().satisfies(r -> assertThat(r.status()).isEqualTo(RunStatus.RUNNING));
 
         assertThat(store.failStale(NOW.minus(Duration.ofMinutes(30)), "멈춤", NOW)).isEqualTo(1);
         assertThat(store.finish(claim.runId(), RunStatus.READY, 3, null, NOW)).isFalse(); // stale stays FAILED
-        assertThat(store.latestRun(session)).get().satisfies(r -> {
+        assertThat(store.runFor(session, store.materialSet(session).orElseThrow().key())).get().satisfies(r -> {
             assertThat(r.status()).isEqualTo(RunStatus.FAILED);
             assertThat(r.reason()).isEqualTo("멈춤");
             assertThat(r.finishedAt()).isEqualTo(NOW);

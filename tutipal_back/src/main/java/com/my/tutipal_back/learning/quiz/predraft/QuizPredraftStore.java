@@ -149,13 +149,14 @@ class QuizPredraftStore {
                 """, reason, utc(now), utc(startedBefore));
     }
 
-    Optional<RunRow> latestRun(long sessionId) {
+    /** 그 자료 묶음으로 한 실행 (묶음마다 하나뿐). 자료를 내렸다 되돌려 예전 묶음이 되면 그때 실행이 다시 보인다. */
+    Optional<RunRow> runFor(long sessionId, String materialKey) {
         return jdbc.query("""
                 SELECT id, material_key, status, draft_count, reason, started_at, finished_at
-                FROM quiz_predraft_runs WHERE session_id = ? ORDER BY id DESC LIMIT 1
+                FROM quiz_predraft_runs WHERE session_id = ? AND material_key = ?
                 """, (row, n) -> new RunRow(row.getLong("id"), row.getString("material_key"),
                 RunStatus.valueOf(row.getString("status")), row.getInt("draft_count"), row.getString("reason"),
-                instant(row, "started_at"), instant(row, "finished_at")), sessionId).stream().findFirst();
+                instant(row, "started_at"), instant(row, "finished_at")), sessionId, materialKey).stream().findFirst();
     }
 
     private static OffsetDateTime utc(Instant value) {
