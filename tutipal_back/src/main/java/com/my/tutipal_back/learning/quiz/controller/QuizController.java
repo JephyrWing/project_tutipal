@@ -21,6 +21,7 @@ import com.my.tutipal_back.learning.quiz.dto.QuizDtos.AnswerRow;
 import com.my.tutipal_back.learning.quiz.dto.QuizDtos.CreateQuizRequest;
 import com.my.tutipal_back.learning.quiz.dto.QuizDtos.GenerateQuizRequest;
 import com.my.tutipal_back.learning.quiz.dto.QuizDtos.GradeRequest;
+import com.my.tutipal_back.learning.quiz.dto.QuizDtos.GradingRow;
 import com.my.tutipal_back.learning.quiz.dto.QuizDtos.MyAnswer;
 import com.my.tutipal_back.learning.quiz.dto.QuizDtos.QuizDraft;
 import com.my.tutipal_back.learning.quiz.dto.QuizDtos.QuizSummary;
@@ -99,6 +100,12 @@ public class QuizController {
     public AnswerRow regrade(@AuthenticationPrincipal OAuth2User me, @PathVariable Long answerId,
                              @Valid @RequestBody GradeRequest request) {
         return service.regrade(userId(me), answerId, request.correct());
+    }
+
+    /** PT-142: 채점 이력 (선생님만). */
+    @GetMapping("/quiz-answers/{answerId}/gradings")
+    public List<GradingRow> gradings(@AuthenticationPrincipal OAuth2User me, @PathVariable Long answerId) {
+        return service.gradings(userId(me), answerId);
     }
 
     private static Long userId(OAuth2User me) {
