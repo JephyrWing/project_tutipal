@@ -229,8 +229,8 @@ class OrgStorePostgresTest {
         store.insertMember(org, ADMIN, OrgRole.ORG_ADMIN, null, "관리자", OrgMemberStatus.ACTIVE, null, null, NOW);
         assertThat(store.firstActiveAdmin(org, TEACHER)).contains(ADMIN);
         assertThat(store.firstActiveAdmin(org, ADMIN)).isEmpty();
-        // the chosen admin is locked: while that admin's withdrawal holds its users row, the lookup waits
-        assertAdminLookupWaitsFor(org, ADMIN);
+        // an admin in the middle of withdrawing is skipped; otherwise the chosen admin is locked FOR SHARE
+        assertAdminLookupSkipsWithdrawingAdmin(org, ADMIN);
         List<OrgStore.MemberRow> teacherRows = tx.execute(s -> store.liveMembershipsOf(TEACHER));
         assertThat(teacherRows).extracting(OrgStore.MemberRow::id).containsExactly(teacher);
         assertThat(store.dueToOpen(NOW.plus(Duration.ofMinutes(10)), 10)).containsExactly(dueOpen);
@@ -285,17 +285,20 @@ class OrgStorePostgresTest {
                 .isInstanceOf(DataIntegrityViolationException.class);
     }
 
-    private void assertAdminLookupWaitsFor(long org, long adminUserId) {
+    private void assertAdminLookupSkipsWithdrawingAdmin(long org, long adminUserId) {
         try (java.sql.Connection withdrawal = dataSource.getConnection()) {
             withdrawal.setAutoCommit(false);
             try (var lock = withdrawal.prepareStatement("SELECT provider FROM users WHERE id = ? FOR NO KEY UPDATE")) {
                 lock.setLong(1, adminUserId);
                 lock.executeQuery().close();
             }
-            assertThatThrownBy(() -> tx.executeWithoutResult(s -> {
+            // an admin whose withdrawal holds the users row is skipped, not waited for (no deadlock between two
+            // withdrawing admins); lock_timeout would fail the lookup if it waited
+            java.util.Optional<Long> whileLocked = tx.execute(s -> {
                 jdbc.execute("SET LOCAL lock_timeout = '300ms'");
-                store.firstActiveAdmin(org, TEACHER);
-            })).isInstanceOf(org.springframework.dao.DataAccessException.class);
+                return store.firstActiveAdmin(org, TEACHER);
+            });
+            assertThat(whileLocked).isEmpty();
             withdrawal.rollback();
         } catch (java.sql.SQLException e) {
             throw new IllegalStateException(e);
