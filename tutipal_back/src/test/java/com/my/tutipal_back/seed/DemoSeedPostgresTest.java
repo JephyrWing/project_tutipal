@@ -148,7 +148,16 @@ class DemoSeedPostgresTest {
         jdbc.update("INSERT INTO quiz_draft_approvals (session_id, teacher_id) VALUES (?, ?)", java, devOne);
         jdbc.update("INSERT INTO content_moderation_actions (kind, content_id, session_id, actor_id, version, hidden,"
                 + " reason, created_at) VALUES ('POST', 1, ?, ?, 1, TRUE, 'demo', now())", java, devOne);
-        jdbc.update("INSERT INTO ai_conversations (user_id, session_id, topic) VALUES (?, ?, 'java')", devOne, java);
+        long demoConversation = jdbc.queryForObject(
+                "INSERT INTO ai_conversations (user_id, session_id, topic) VALUES (?, ?, 'java') RETURNING id",
+                Long.class, devOne, java);
+        long otherConversation = jdbc.queryForObject(
+                "INSERT INTO ai_conversations (user_id, session_id, topic) VALUES (?, ?, 'java') RETURNING id",
+                Long.class, devOne, otherRoom);
+        jdbc.update("""
+                INSERT INTO chat_questions (session_id, user_id, conversation_id, question_text, created_at)
+                VALUES (?, ?, ?, '시연 수업 질문', now()), (?, ?, ?, '다른 수업 질문', now())
+                """, java, devOne, demoConversation, otherRoom, devOne, otherConversation);
         // partial loss inside a seeded room: a plain re-run would not refill it
         jdbc.update("DELETE FROM notices WHERE session_id = ?", java);
         long usersBefore = jdbc.queryForObject("SELECT count(*) FROM users", Long.class);
@@ -172,7 +181,11 @@ class DemoSeedPostgresTest {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM help_chat_messages", Long.class)).isZero();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM quiz_draft_approvals", Long.class)).isZero();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM content_moderation_actions", Long.class)).isZero();
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM ai_conversations", Long.class)).isZero();
+        assertThat(jdbc.queryForList("SELECT id FROM ai_conversations", Long.class)).containsExactly(otherConversation);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM chat_questions WHERE session_id = ?", Long.class, java))
+                .isZero();
+        assertThat(jdbc.queryForList("SELECT conversation_id FROM chat_questions WHERE session_id = ?",
+                Long.class, otherRoom)).containsExactly(otherConversation);
         assertThat(result.output).contains("DEMENG");
     }
 
@@ -298,6 +311,7 @@ class DemoSeedPostgresTest {
 
         // V31: content_moderation_actions got a session FK; the draft's sent quiz FK became (sent_quiz_id, session_id).
         assertThat(new TreeSet<>(rows)).isEqualTo(new TreeSet<>(Set.of(
+                "chat_questions.conversation_id -> ai_conversations",
                 "content_moderation_actions.session_id -> study_sessions",
                 "help_requests.session_id -> study_sessions",
                 "materials.session_id -> study_sessions",
