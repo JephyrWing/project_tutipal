@@ -226,6 +226,10 @@ docker build -t tutipal-eval-sandbox:1 -f eval/sandbox.Dockerfile eval
 
 `gradeset`은 형식 불량을 검사 결과(1)로 보지만, `leakcheck`는 형식이 맞아야 비교할 수 있어 같은 문제를 입력 오류(2)로 낸다.
 
+## 복습 연결 추천 평가 (`eval.review_rec`)
+
+복습 기록(화면 요약)에서 내 오답 문항·수업 자료 조각을 추천하는 신호(임베딩·BM25·그래프·RRF·리랭커) 비교와 PT-53 묶음 판정(코사인 vs 코사인+BM25) 하네스. 데이터는 저장소 밖 JSONL, 사전 등록·결과·실행 명령은 `docs/REVIEW_REC_EVAL.md`. 하네스는 표준 라이브러리 + pypdf(코퍼스 PDF 조각낼 때만)만 쓴다.
+
 ## 주의
 
 - 운영 서버는 온도를 지정하지 않는다(모델 기본값). 평가는 재현성을 위해 온도 0·시드 고정으로 돌리므로, 운영 결과와 조금 다를 수 있다.
