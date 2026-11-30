@@ -13,6 +13,7 @@ export function createScreenAnalysis({ capture, describe, observe, onAnswer, onS
   let summary = null
   let policyKey = null
   let retry = true
+  let confirmed = false
   let lastSeen = now()
   // Automatic summaries pause until the server quota frees up (429, timed on this clock). Questions are never paused.
   let autoPausedUntil = 0
@@ -26,6 +27,7 @@ export function createScreenAnalysis({ capture, describe, observe, onAnswer, onS
     flight = null
     retry = true
     lastSeen = now()
+    confirmed = false
     onSuggestion(null)
     onInvalidate()
   }
@@ -95,20 +97,18 @@ export function createScreenAnalysis({ capture, describe, observe, onAnswer, onS
       }
       const controller = new AbortController()
       flight = controller
-      const record = async (summary) => {
+      const record = async (text) => {
         if (!current()) return
-        // Time spent paused by the quota is not counted as observed learning time.
-        const seconds = Math.max(0, Math.round((now() - Math.max(lastSeen, autoPausedUntil)) / 1000))
+        const elapsed = Math.max(0, now() - Math.max(lastSeen, autoPausedUntil))
+        // Unconfirmed long gaps, pauses, and failures must not become learning time.
+        const seconds = !confirmed || elapsed >= 180_000 ? 0 : Math.min(120, Math.floor(elapsed / 1000))
         lastSeen = now()
         try {
-          const prior = await observe(null, seconds)
+          const result = await observe(text, seconds, crypto.randomUUID())
           if (!current()) return
-          if (prior?.suggestion) onSuggestion(prior.suggestion)
-          if (summary) {
-            const next = await observe(summary, 0)
-            if (current() && next?.suggestion) onSuggestion(next.suggestion)
-          }
-        } catch { /* Recording failure must not break screen analysis. */ }
+          confirmed = result?.recorded === true
+          if (current() && result?.suggestion) onSuggestion(result.suggestion)
+        } catch { if (current()) confirmed = false /* Recording failure must not break screen analysis. */ }
       }
       try {
         if (checkPolicy && !await policyIsCurrent(current)) return
@@ -139,11 +139,13 @@ export function createScreenAnalysis({ capture, describe, observe, onAnswer, onS
         }
         onAnswer(result.text, !!question)
         if (!question && result.summary) await record(result.summary)
+        else if (!question) { confirmed = false; lastSeen = now() }
       } catch (error) {
         if (!current()) return
         summary = null
         onResult(null)
         retry = true
+        confirmed = false
         lastSeen = now() // Failed analysis is not counted as observed learning time.
         const wait = question ? null : quotaWaitMs(error, now())
         if (wait !== null) autoPausedUntil = now() + wait

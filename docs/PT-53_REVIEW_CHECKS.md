@@ -89,3 +89,45 @@ CI의 Review PostgreSQL checks 워크플로는 기존 infra/postgres/Dockerfile�
 PT-54 PR #27의 history 목록·페이지·설정 변경과 별도다. ReviewService/ReviewStore가 공유 파일이므로 해당 변경을 보존하고 실제 병합 전 충돌을 대조한다. 위젯 육안 확인, 실계정 OAuth, 실제 모델 품질, 오답 조회·Agent/PT-85·변형 문제 종단 연결과 정확한 보관/삭제 정책은 이번 단위에서 완료 처리하지 않는다.
 
 직접 Drive 산출물은 없다. 제안 경계/원자적 발행·추가 검사와 CI에 대한 파생 설계·검사 현황의 중앙 반영 필요는 Jira에서 Aileron에 인계한다. PM 완료와 실제 develop 병합/운영 적용은 별도다.
+
+
+## PT53-VISIT-POLICY-20261130-v1 후속 — PT-129 확정 정책
+
+기준 develop `ef5c0c3e0f1b9813abea4d086afeeca888362cf0`, 예약 [11270](https://gad03302.atlassian.net/browse/PT-53?focusedCommentId=11270).
+정책 원본 [PT-129 10953](https://gad03302.atlassian.net/browse/PT-129?focusedCommentId=10953)·[10963](https://gad03302.atlassian.net/browse/PT-129?focusedCommentId=10963), 명세557059 d1:4013의 11/29 PM 결정 절. 기존 위 검사들은 당시 버전의 증거이며 새 집계 검사를 대신하지 않는다.
+
+| 항목 | 이전 코드 | 후속 구현 |
+| --- | --- | --- |
+| 집계 창 | 7일 근사 | 30일 근사. 별도 visit_window_start 기준 초기화 |
+| 횟수 | 유사 요약마다 +1 | 해당 묶음 마지막 관찰 공백 >=180초인 다음 관찰만 +1 |
+| 연속 관찰/짧은 전환 | 재요약으로 증가 가능 | 해당 내용 공백 <180초이면 같은 방문 |
+| 이전 데이터 | 과거 요약 횟수 | V36 legacy_seen_count/seconds 보존, 새 집계0부터 시작 |
+| 시간 | 입력 초 합산 | 첫 관찰/긴 공백0, 서버 간격·클라이언트 확인시간·120초 상한 중 최소 |
+| 재전송 | 식별 없음 | 선택 observationId 사용자별30일 중복방지. 삭제 후에도 ID만 유지 |
+| 제안 | 3회 OR600초, 서버제안24시간 | 유지. 동시 제안 CAS 유지 |
+
+기존 V1~35, 실제 env/DB·이미지·모델·대화/화면 취소 계약·배포는 수정하지 않는다. 적용은 신규 V36을 포함하는 배포가 필요하다. 기존 기록의 최초/최근/서버제안 시각·요약·벡터는 보존한다. 정확한 rolling·실제 집중도·학습 효과는 검증 범위 밖이다.
+
+실행 결과·시각·최종 SHA·최초 실패·재실행·통합 및 PM 대기는 PT-53의 이번 실행 댓글에 기록한다. 명령:
+
+```powershell
+# Java21, 일회용 loopback tutipal_review_e2e만 사용
+./gradlew.bat test --tests 'com.my.tutipal_back.learning.review.*' --no-daemon --offline
+./gradlew.bat reviewDbTest --no-daemon --offline
+# Node24.22.3
+node --test tests/screenAnalysis.test.mjs
+npm run check
+npm run build
+# 실제 Main/Preload/React + 일회용 Spring/DB, 화면/API 일부는 합성
+npx --no-install playwright test tests/e2e/review-widget.spec.js
+```
+
+
+### 로컬 실행 (2026-11-30 KST)
+
+- Java21/Gradle9.5.1: 15:18:28~15:20:30 `test --tests 'com.my.tutipal_back.learning.review.*' reviewDbTest bootJar --no-daemon --offline` exit0. JUnit38/38, PostgreSQL20/20, 실패/오류/skip0. V14 기존행→V36 이행 및 V1→V36 새설치 확인. 일회용 PostgreSQL17.12/pgvector, 합성 임베딩.
+- Node24.22.3: 15:17:41~15:18:00 수명주기39/39, check/build exit0. 빌드는 기능 검사 수에 포함하지 않음.
+- 실제 Electron/Main/Preload/React + 별도 Spring/DB: 15:20:51~15:22:07 `playwright test tests/e2e/review-widget.spec.js` 4/4, 실패/skip0. 캡처·화면분석 응답·관찰 응답은 합성, 삭제는 실제 API/DB. 관찰 ID 전달·정지·끄기·실패·늦은 응답·삭제 성공/실패 검증.
+- JAR SHA256 `c14fcecb2a619a37c33bb1595fcfecc47ef937e3c854409c4a7bf0254f3468f7`.
+- 최초 실행 장애: 샌드박스 기본 Gradle cache 경로(C:/.gradle) 생성 실패 후 기존 사용자 캐시로 실행; Gradle 복합 명령에서 --tests 위치 오류(15:17:42~15:18:02, exit1)를 위 최종 명령으로 수정. Electron 최초15:19:51~15:20:24는 전용DB의 vector 확장 생성 권한으로 앱 기동 실패(기능 검사0). 해당 일회용DB에 확장을 미리 생성해 위 재실행4/4 통과. 제품 원인 수정으로 보고하지 않음.
+- 검사 뒤 원격 develop `44712146ff0b35d3adac3b1da0d8ca8eb0f8e9d2`로 기준 이동. 추가 변경은 auth-recovery.spec.js 한 파일이며 이 실행의 제품/검사 경로와 겹치지 않음. 최종 head의 CI·실제 merge·브랜치 정리·중앙 반영/PM 확인은 Jira 별도 기록.

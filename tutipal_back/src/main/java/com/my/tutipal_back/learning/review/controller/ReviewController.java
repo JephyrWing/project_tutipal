@@ -29,7 +29,7 @@ import com.my.tutipal_back.learning.review.dto.ReviewHistoryPage;
 public class ReviewController {
 
     /** summary 가 없으면 같은 화면을 계속 보는 중 */
-    public record ObserveRequest(@Size(max = 2000) String summary, int seconds) {
+    public record ObserveRequest(@Size(max = 2000) String summary, int seconds, java.util.UUID observationId) {
     }
 
     private final ReviewService service;
@@ -40,7 +40,7 @@ public class ReviewController {
 
     @PostMapping("/observe")
     public Observed observe(@AuthenticationPrincipal OAuth2User me, @Valid @RequestBody ObserveRequest req) {
-        return service.observe(uid(me), req.summary(), req.seconds());
+        return service.observe(uid(me), req.summary(), req.seconds(), req.observationId());
     }
 
     @GetMapping("/items")

@@ -46,13 +46,20 @@ test('창 종료 후 추가 캡처 중단·재선택 후 동일 화면의 503 �
   expect(await app.application.evaluate(() => globalThis.reviewCapture.count)).toBe(1)
   let descriptions = 0
   await page.route('**/api/screen', r => ++descriptions === 1 ? fulfill(r, { message: 'busy' }, 503) : fulfill(r, { text: '합성 요약' }))
-  await page.route('**/api/review/observe', r => fulfill(r, { recorded: true, suggestion: null }))
+  const observations = []
+  await page.route('**/api/review/observe', r => {
+    observations.push(r.request().postDataJSON())
+    return fulfill(r, { recorded: true, suggestion: null })
+  })
   await app.application.evaluate(() => { globalThis.reviewCapture.gone = false })
   await start(app)
   await expect.poll(() => descriptions).toBe(1)
   await page.clock.fastForward(40_000)
   await expect(page.getByText('합성 요약', { exact: true })).toBeVisible()
   expect(descriptions).toBe(2)
+  await expect.poll(() => observations.length).toBe(1)
+  expect(observations[0]).toMatchObject({ summary: '합성 요약', seconds: 0 })
+  expect(observations[0].observationId).toMatch(/^[0-9a-f-]{36}$/)
 })
 
 test('위젯 제안을 일시정지·분석 끄기·실제 전체삭제 후 정리', async ({ apps }) => {
