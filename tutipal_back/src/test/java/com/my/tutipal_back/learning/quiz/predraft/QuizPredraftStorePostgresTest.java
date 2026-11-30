@@ -28,11 +28,11 @@ import com.my.tutipal_back.learning.quiz.predraft.QuizPredraftStore.Claim;
 import com.my.tutipal_back.learning.quiz.predraft.QuizPredraftStore.RunStatus;
 
 /**
- * PT-138 V35 and QuizPredraftStore SQL against a disposable PostgreSQL: dedicated Gradle task predraftDbTest only
+ * PT-138 V33 and QuizPredraftStore SQL against a disposable PostgreSQL: dedicated Gradle task predraftDbTest only
  * (excluded from test). PREDRAFT_TEST_DB_URL=jdbc:postgresql://127.0.0.1:PORT/tutipal_predraft_e2e,
  * PREDRAFT_TEST_DB_ALLOW_RESET=disposable, PREDRAFT_TEST_DB_PASSWORD (user tutipal_predraft_e2e). Flyway clean first;
  * missing env fails instead of skipping. Checks the claim conditions (toggle, indexed materials, cancelled/ended/started
- * rooms, window), exactly-once per material set under concurrency, the scan query, chunk sampling and the V35 constraints.
+ * rooms, window), exactly-once per material set under concurrency, the scan query, chunk sampling and the V33 constraints.
  */
 class QuizPredraftStorePostgresTest {
 

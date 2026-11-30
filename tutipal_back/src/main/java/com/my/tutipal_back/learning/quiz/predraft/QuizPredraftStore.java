@@ -14,7 +14,7 @@ import org.springframework.stereotype.Repository;
 import com.my.tutipal_back.sessions.entity.SessionStatus;
 
 /**
- * PT-138 사전 퀴즈 초안 SQL (V35). study_sessions · materials · material_chunks 는 읽기만 한다.
+ * PT-138 사전 퀴즈 초안 SQL (V33). study_sessions · materials · material_chunks 는 읽기만 한다.
  * 자료 묶음 키는 DB 가 계산한다: 그 수업의 DONE(내리지 않은) 자료 id 를 정렬해 쉼표로 이은 문자열의 SHA-256.
  */
 @Repository
