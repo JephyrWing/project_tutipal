@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -29,6 +30,7 @@ import org.springframework.security.web.context.HttpSessionSecurityContextReposi
 import org.springframework.test.util.ReflectionTestUtils;
 
 import com.my.tutipal_back.common.exception.ApiException;
+import com.my.tutipal_back.users.entity.Role;
 import com.my.tutipal_back.users.entity.User;
 import com.my.tutipal_back.users.repository.AccountLocks;
 
@@ -263,5 +265,18 @@ class SessionLoginTest {
         assertThat(session.isInvalid()).isTrue();
         assertThatThrownBy(() -> sessionLogin.login(user(7), registeredRequest(activeSessions, "again"),
                 new MockHttpServletResponse())).isInstanceOf(ApiException.class);
+    }
+
+    @Test
+    void sessionCarriesTheRoleCommittedBeforeTheLockNotTheLoadedOne() {
+        // PT-121: the ADMIN grant/revoke committed (and its session cleanup ran) after the exchange loaded the user
+        when(accounts.currentRole(7L)).thenReturn(Optional.of(Role.ADMIN));
+        MockHttpServletRequest request = new MockHttpServletRequest();
+
+        sessionLogin.login(user(7), request, new MockHttpServletResponse());
+
+        SecurityContext saved = (SecurityContext) request.getSession(false)
+                .getAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY);
+        assertThat(saved.getAuthentication().getAuthorities()).extracting(Object::toString).containsExactly("ROLE_ADMIN");
     }
 }

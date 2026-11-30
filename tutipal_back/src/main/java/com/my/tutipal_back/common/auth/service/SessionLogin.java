@@ -12,6 +12,7 @@ import org.springframework.security.web.context.HttpSessionSecurityContextReposi
 import org.springframework.stereotype.Component;
 
 import com.my.tutipal_back.common.exception.ApiException;
+import com.my.tutipal_back.users.entity.Role;
 import com.my.tutipal_back.users.entity.User;
 import com.my.tutipal_back.users.repository.AccountLocks;
 import com.my.tutipal_back.users.service.SocialOAuth2UserService;
@@ -42,24 +43,25 @@ public class SessionLogin {
     }
 
     public void login(User user, HttpServletRequest request, HttpServletResponse response) {
-        OAuth2User principal = SocialOAuth2UserService.principalOf(user);
         request.getSession(true);
         request.changeSessionId();   // 로그인 전 세션 번호를 재사용하지 않게 (세션 고정 방지)
-        SecurityContext context = SecurityContextHolder.createEmptyContext();
-        context.setAuthentication(UsernamePasswordAuthenticationToken.authenticated(
-                principal, null, principal.getAuthorities()));
-        SecurityContextHolder.setContext(context);
         // 한 계정당 기기 1대: 새 로그인이 이기고 먼저 로그인한 기기의 세션은 끊는다 (PT-13, 2026-11-26).
         // 인증 저장과 다른 세션 무효화를 계정별 잠금 안에서 함께 해야 동시 로그인 두 건이 서로를 끊지 않는다.
         activeSessions.exclusiveForUser(user.getId(), () -> {
             if (!accounts.isActive(user.getId())) {
-                SecurityContextHolder.clearContext();
                 throw new ApiException(HttpStatus.UNAUTHORIZED, "탈퇴했거나 없는 계정이에요");
             }
             if (accounts.isSuspended(user.getId())) {
-                SecurityContextHolder.clearContext();
                 throw suspended();
             }
+            // 역할도 잠금 안에서 DB 값을 다시 읽는다: 관리자 회수 · 지정(PT-121)이 앞서 커밋되고 세션 정리까지 끝났어도
+            // 이전 역할로 새 세션을 만들지 않게.
+            Role role = accounts.currentRole(user.getId()).orElse(user.getRole());
+            OAuth2User principal = SocialOAuth2UserService.principalOf(user.getId(), role);
+            SecurityContext context = SecurityContextHolder.createEmptyContext();
+            context.setAuthentication(UsernamePasswordAuthenticationToken.authenticated(
+                    principal, null, principal.getAuthorities()));
+            SecurityContextHolder.setContext(context);
             contextRepository.saveContext(context, request, response);
             activeSessions.invalidateUserExcept(user.getId(), request.getSession());
         });

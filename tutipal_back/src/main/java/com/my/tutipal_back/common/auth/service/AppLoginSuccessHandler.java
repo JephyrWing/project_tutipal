@@ -44,7 +44,11 @@ public class AppLoginSuccessHandler implements AuthenticationSuccessHandler {
             Long userId = Long.valueOf(authentication.getName());
             AtomicBoolean allowed = new AtomicBoolean(true);
             activeSessions.exclusiveForUser(userId, () -> {
-                if (!accounts.isActive(userId) || accounts.isSuspended(userId)) {
+                String role = accounts.currentRole(userId).map(value -> "ROLE_" + value.name()).orElse(null);
+                boolean sameRole = role != null && authentication.getAuthorities().stream()
+                        .anyMatch(authority -> role.equals(authority.getAuthority()));
+                // 역할이 그사이 바뀌었으면(PT-121) 이전 역할의 브라우저 로그인을 남기지 않는다 (다시 로그인하면 새 역할)
+                if (!accounts.isActive(userId) || accounts.isSuspended(userId) || !sameRole) {
                     allowed.set(false);
                     invalidate(session);
                 }

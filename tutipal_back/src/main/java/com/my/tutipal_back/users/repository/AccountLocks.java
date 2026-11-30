@@ -5,6 +5,7 @@ import java.util.Optional;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
+import com.my.tutipal_back.users.entity.Role;
 import com.my.tutipal_back.users.entity.User;
 
 /**
@@ -36,6 +37,7 @@ public class AccountLocks {
     /** PT-104: 정지 중 = suspended_at 이 있고 종료 시각이 없거나 아직 지나지 않음 (AdminUserRepository.SUSPENDED 와 같은 기준). */
     static final String SUSPENDED = "SELECT EXISTS (SELECT 1 FROM users WHERE id = :u AND suspended_at IS NOT NULL"
             + " AND (suspended_until IS NULL OR suspended_until > CURRENT_TIMESTAMP))";
+    static final String ROLE = "SELECT role FROM users WHERE id = :u";
     static final String RENAME = "UPDATE users SET name = :name, updated_at = CURRENT_TIMESTAMP"
             + " WHERE id = :u AND provider <> :withdrawn";
 
@@ -63,6 +65,11 @@ public class AccountLocks {
     /** PT-104: true if an admin suspended the account and the suspension has not ended. Plain read, no lock. */
     public boolean isSuspended(Long userId) {
         return Boolean.TRUE.equals(jdbc.sql(SUSPENDED).param("u", userId).query(Boolean.class).single());
+    }
+
+    /** PT-121: committed account role for the login re-check (a grant/revoke may have committed meanwhile). */
+    public Optional<Role> currentRole(Long userId) {
+        return jdbc.sql(ROLE).param("u", userId).query(String.class).optional().map(Role::valueOf);
     }
 
     /** Sets only the display name. 0 = the account is missing or withdrawn (also when a withdrawal won the race). */

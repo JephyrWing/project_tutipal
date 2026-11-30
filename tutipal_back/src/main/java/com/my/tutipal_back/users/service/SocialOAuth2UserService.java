@@ -13,6 +13,7 @@ import org.springframework.security.oauth2.core.user.OAuth2User;
 import org.springframework.stereotype.Service;
 
 import com.my.tutipal_back.users.dto.SocialProfile;
+import com.my.tutipal_back.users.entity.Role;
 import com.my.tutipal_back.users.entity.User;
 
 /**
@@ -53,9 +54,13 @@ public class SocialOAuth2UserService extends DefaultOAuth2UserService {
 
     /** 세션에 넣는 로그인 정보: 우리 DB id 와 계정 역할만. (개발용 로그인도 같은 모양을 씀) */
     public static OAuth2User principalOf(User user) {
+        return principalOf(user.getId(), user.getRole());
+    }
+
+    public static OAuth2User principalOf(Long userId, Role role) {
         return new DefaultOAuth2User(
-                List.of(new SimpleGrantedAuthority("ROLE_" + user.getRole().name())),
-                Map.of("id", String.valueOf(user.getId()), "role", user.getRole().name()),
+                List.of(new SimpleGrantedAuthority("ROLE_" + role.name())),
+                Map.of("id", String.valueOf(userId), "role", role.name()),
                 "id");
     }
 }
