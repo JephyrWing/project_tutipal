@@ -47,7 +47,7 @@ public class SocialOAuth2UserService extends DefaultOAuth2UserService {
     OAuth2User login(SocialProfile profile) {
         User user = userService.upsert(profile);
         if (userService.isSuspended(user.getId())) {
-            throw new OAuth2AuthenticationException(new OAuth2Error("account_suspended"));
+            throw new OAuth2AuthenticationException(new OAuth2Error("account_suspended", "이용이 정지된 계정이에요", null));
         }
         return principalOf(user);
     }
