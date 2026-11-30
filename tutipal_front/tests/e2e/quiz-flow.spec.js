@@ -200,6 +200,61 @@ test('PT-127 승인 전송 AI 주관식만 복사하고 수업 소유권을 검�
   await expect(student.page.getByRole('dialog', { name: '선생님 질문' })).toHaveCount(0)
 })
 
+test('PT-127 교사가 직접 작성한 주관식을 복사·편집해 새 수업에 전송한다', async ({ apps }) => {
+  const { teacher, student, room } = await quizRoom(apps, 'PT-127 직접 주관식 대상')
+  const targetUrl = teacher.page.url()
+  await teacher.page.goto(new URL('/', targetUrl).href)
+  const source = await createRoom(teacher, 'PT-127 직접 주관식 원본')
+  await teacher.page.getByRole('tab', { name: '이해도 질문' }).click()
+
+  const originalQuestion = '점심시간에 지켜야 할 약속을 설명하세요.'
+  const originalAnswer = '차례를 지키고 자리를 정리합니다.'
+  const sourcePath = `/api/sessions/${source.id}/quizzes`
+  const form = await openManualForm(teacher)
+  const question = form.getByRole('textbox', { name: '질문', exact: true })
+  const modelAnswer = form.getByRole('textbox', { name: /모범 답안/ })
+  const send = form.getByRole('button', { name: '전체 학생에게 보내기' })
+  await form.getByRole('tab', { name: '주관식' }).click()
+  await question.fill(originalQuestion)
+  await modelAnswer.fill(originalAnswer)
+  const originalResponse = teacher.page.waitForResponse(response =>
+    new URL(response.url()).pathname === sourcePath && response.request().method() === 'POST')
+  await send.click()
+  const original = await originalResponse
+  expect(original.status()).toBe(201)
+  const originalQuiz = await original.json()
+  expect((await quizRequest(teacher, `/api/sessions/${source.id}/end`, undefined, 'POST')).status).toBe(200)
+  const originalAfterClosing = (await quizRequest(teacher, sourcePath)).data
+
+  await teacher.page.goto(targetUrl)
+  await teacher.page.getByRole('tab', { name: '이해도 질문' }).click()
+  await openManualForm(teacher)
+  await copyPublishedQuestion(form, source.id, originalQuiz.id)
+  await expect(form.getByRole('tab', { name: '주관식' })).toHaveAttribute('aria-selected', 'true')
+  await expect(question).toHaveValue(originalQuestion)
+  await expect(modelAnswer).toHaveValue(originalAnswer)
+  const nextQuestion = '실험 수업에서 지켜야 할 약속을 설명하세요.'
+  const nextAnswer = '보호구를 착용하고 안전 수칙을 지킵니다.'
+  await question.fill(nextQuestion)
+  await modelAnswer.fill(nextAnswer)
+
+  const targetPath = `/api/sessions/${room.id}/quizzes`
+  expect((await quizRequest(student, `${targetPath}/open`)).data).toEqual([])
+  const sentResponse = teacher.page.waitForResponse(response =>
+    new URL(response.url()).pathname === targetPath && response.request().method() === 'POST')
+  await send.click()
+  const sent = await sentResponse
+  expect(sent.status()).toBe(201)
+  const copiedQuiz = await sent.json()
+  expect(copiedQuiz).toMatchObject({ type: 'TEXT', question: nextQuestion, modelAnswer: nextAnswer, answered: 0 })
+  expect(copiedQuiz.id).not.toBe(originalQuiz.id)
+  await expect(student.page.getByRole('dialog', { name: '선생님 질문' }).getByText(nextQuestion)).toBeVisible()
+  const { data: visible } = await quizRequest(student, `/api/quizzes/${copiedQuiz.id}`)
+  expect(visible).toMatchObject({ type: 'TEXT', question: nextQuestion, myAnswer: null })
+  expect(visible).not.toHaveProperty('modelAnswer')
+  expect((await quizRequest(teacher, sourcePath)).data).toEqual(originalAfterClosing)
+})
+
 test('PT-68 직접 출제·제출·답안 관리와 수업별 권한', async ({ apps }) => {
   const { teacher, student, room } = await quizRoom(apps, 'PT-68 직접 출제')
   const otherTeacher = await apps.launch()

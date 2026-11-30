@@ -9,6 +9,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.my.tutipal_back.common.exception.ApiException;
 import com.my.tutipal_back.learning.quiz.entity.QuizType;
 import com.my.tutipal_back.learning.quiz.repository.QuizRepository;
+import com.my.tutipal_back.sessions.entity.SessionStatus;
 import com.my.tutipal_back.sessions.entity.StudySession;
 import com.my.tutipal_back.sessions.repository.StudySessionRepository;
 import com.my.tutipal_back.sessions.service.StudySessionService;
@@ -37,7 +38,10 @@ public class QuizReuseService {
         if (target.isEnded()) {
             throw new ApiException(HttpStatus.GONE, "이미 닫힌 방이에요");
         }
-        if (!source.isEnded()) {
+        if (target.getStatus() != SessionStatus.OPEN) {
+            throw new ApiException(HttpStatus.CONFLICT, "진행 중인 수업에만 문제를 복사할 수 있어요");
+        }
+        if (source.getStatus() != SessionStatus.ENDED) {
             throw new ApiException(HttpStatus.CONFLICT, "종료된 수업의 문제만 복사할 수 있어요");
         }
         // Quiz rows are created on publication. Approval records and results are separate.
