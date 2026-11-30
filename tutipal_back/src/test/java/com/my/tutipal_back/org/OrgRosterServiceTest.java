@@ -246,10 +246,14 @@ class OrgRosterServiceTest {
     void courseNeedsWeekdayAndStartTimeTogetherAndATeacherFromTheRoster() {
         assertStatus(() -> service.createCourse(ADMIN, ORG, new CourseRequest("수학", "수학", null, 1, null, null, null,
                 null, null)), HttpStatus.BAD_REQUEST);
-        when(store.member(ORG, 999L)).thenReturn(Optional.empty());
+        when(store.lockMember(ORG, 999L)).thenReturn(Optional.empty());
         assertStatus(() -> service.createCourse(ADMIN, ORG, courseRequest(999L)), HttpStatus.BAD_REQUEST);
-        when(store.member(ORG, STUDENT_MEMBER)).thenReturn(Optional.of(student(OrgMemberStatus.ACTIVE)));
         assertStatus(() -> service.createCourse(ADMIN, ORG, courseRequest(STUDENT_MEMBER)), HttpStatus.BAD_REQUEST);
+        // a teacher removed by a concurrent request is seen under the row lock and refused
+        when(store.lockMember(ORG, TEACHER_MEMBER)).thenReturn(Optional.of(teacher(OrgMemberStatus.REMOVED)));
+        assertStatus(() -> service.updateCourse(ADMIN, ORG, COURSE, courseRequest(TEACHER_MEMBER)),
+                HttpStatus.BAD_REQUEST);
+        verify(store, never()).updateCourse(anyLong(), any(), any());
         verify(store, never()).insertCourse(anyLong(), any(), any());
     }
 
@@ -275,6 +279,7 @@ class OrgRosterServiceTest {
         MemberRow newTeacher = new MemberRow(newTeacherMember, ORG, 21L, OrgRole.ORG_TEACHER, null, "새 선생님",
                 OrgMemberStatus.ACTIVE, null, null, NOW);
         when(store.member(ORG, newTeacherMember)).thenReturn(Optional.of(newTeacher));
+        when(store.lockMember(ORG, newTeacherMember)).thenReturn(Optional.of(newTeacher));
         when(store.liveSessionsOfCourses(List.of(COURSE))).thenReturn(List.of(41L));
         when(sessions.transferOrgOwner(41L, 21L)).thenReturn(true);
         when(store.courses(ORG)).thenReturn(List.of(new OrgDtos.Course(COURSE, "수학 A", "수학", newTeacherMember,
@@ -296,8 +301,10 @@ class OrgRosterServiceTest {
         verify(sessions).transferOrgOwner(41L, ADMIN);
 
         long unlinked = 202L;
-        when(store.member(ORG, unlinked)).thenReturn(Optional.of(new MemberRow(unlinked, ORG, null,
-                OrgRole.ORG_TEACHER, null, "미연결", OrgMemberStatus.INVITED, NOW, null, NOW)));
+        MemberRow unlinkedRow = new MemberRow(unlinked, ORG, null, OrgRole.ORG_TEACHER, null, "미연결",
+                OrgMemberStatus.INVITED, NOW, null, NOW);
+        when(store.member(ORG, unlinked)).thenReturn(Optional.of(unlinkedRow));
+        when(store.lockMember(ORG, unlinked)).thenReturn(Optional.of(unlinkedRow));
         service.updateCourse(ADMIN, ORG, COURSE, courseRequest(unlinked));
         verify(sessions, times(2)).transferOrgOwner(41L, ADMIN);
     }

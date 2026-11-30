@@ -437,7 +437,8 @@ public class OrgRosterService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "강좌 시작일이 끝 날짜보다 늦어요");
         }
         if (r.teacherMemberId() != null) {
-            MemberRow teacher = store.member(orgId, r.teacherMemberId()).orElse(null);
+            // 잠근 상태에서 확인한다 (동시에 그 선생님을 명단에서 빼는 요청과 직렬화: 명단 행 → 강좌 행 순서)
+            MemberRow teacher = store.lockMember(orgId, r.teacherMemberId()).orElse(null);
             if (teacher == null || teacher.orgRole() != OrgRole.ORG_TEACHER
                     || teacher.status() == OrgMemberStatus.REMOVED) {
                 throw new ApiException(HttpStatus.BAD_REQUEST, "담당 선생님을 명단에서 찾을 수 없어요");
