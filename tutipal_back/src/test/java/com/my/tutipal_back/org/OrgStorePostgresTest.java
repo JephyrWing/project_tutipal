@@ -326,6 +326,15 @@ class OrgStorePostgresTest {
             assertThat(r.scheduledEndAt()).isEqualTo(soon.plus(Duration.ofMinutes(50)));
         });
         assertThat(store.room(LEGACY_OPEN)).isEmpty();
+        // an org room without a course (not made by the app) is still ended by the scheduler (no NULL surprise)
+        long courseless = jdbc.queryForObject("""
+                INSERT INTO study_sessions(created_at, updated_at, title, topic, invite_code, owner_id, org_id,
+                    scheduled_at, scheduled_end_at, status, ai_retention_days)
+                VALUES (now(), now(), 'no course', '수학', 'RNOC01', ?, ?, ?, ?, 'SCHEDULED', 30) RETURNING id
+                """, Long.class, TEACHER, org, utc(NOW.minus(Duration.ofHours(4))),
+                utc(NOW.minus(Duration.ofHours(3))));
+        assertThat(store.dueToEnd(NOW, 10)).containsExactly(courseless, openOverdue);
+        jdbc.update("UPDATE study_sessions SET status = 'ENDED', ended_at = now() WHERE id = ?", courseless);
 
         // alerts: only this org, not archived, only courses with SCHEDULED rooms left
         assertThat(store.teacherMissingCourses(org)).singleElement().satisfies(a -> {
