@@ -16,6 +16,7 @@ services:
       AI_INTERNAL_KEY: ${AI_INTERNAL_KEY:?Run infra/init-local.ps1 to prepare the internal AI key}
       AI_MAX_CONCURRENT: ${AI_MAX_CONCURRENT:-2}
       DEV_LOGIN: ${DEV_LOGIN:-false}
+      TUTIPAL_ADMIN_BOOTSTRAP: ${TUTIPAL_ADMIN_BOOTSTRAP:-}
       APP_ALLOWED_ORIGINS: ${APP_ALLOWED_ORIGINS:-http://127.0.0.1:*,http://localhost:*}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
