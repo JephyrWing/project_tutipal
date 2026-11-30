@@ -18,7 +18,8 @@ import com.my.tutipal_back.ai.quota.AiQuota;
 import com.my.tutipal_back.common.exception.ApiException;
 
 /**
- * 화면 요약·상세와 구형 화면 질문. 제공자/모델은 기존 AiClient 설정을 따르며 원본을 저장·로그하지 않는다.
+ * 화면 요약·상세와 구형 화면 질문. 제공자/모델은 AiClient 설정(MODEL_NAME — 기본 qwen3.5:4b)을 따른다.
+ * 이미지와 결과는 저장하거나 로그하지 않는다.
  * 사용자별 한도(PT-97): 요약은 SCREEN_AUTO, 질문은 SCREEN_MANUAL 로 따로 센다. GPU 동시 제한은 AiSlots.
  */
 @Service

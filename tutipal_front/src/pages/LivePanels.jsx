@@ -97,7 +97,7 @@ function RemoteScreen({ track, children }) {
 // ---------------- 수업 공유 (방 A) ----------------
 
 /** 목업 27 선생님: 내 화면을 세션 전체에 공유 */
-export function TeacherShareTab({ sessionId }) {
+export function TeacherShareTab({ sessionId, active = true, onShow }) {
   const desktop = window.desktop
   const getInfo = useCallback(() => screenshare.classToken(sessionId), [sessionId])
   const connection = useRoom(getInfo)
@@ -188,7 +188,7 @@ export function TeacherShareTab({ sessionId }) {
   }
 
   return (
-    <section className="card session-body live-body">
+    <section className="card session-body live-body" aria-label="수업 화면 공유">
       <div className="row-between">
         <div className="live-badges">
           <span className={`badge ${sharing ? 'badge-live' : 'badge-gray'}`}><span className={`dot${sharing ? '' : ' off'}`} /> {sharing ? '공유 중' : '공유 안 함'}</span>
@@ -196,10 +196,13 @@ export function TeacherShareTab({ sessionId }) {
         </div>
         {sharing
           ? <button className="btn btn-danger" onClick={() => void shareControl.current?.stop()}><Icon name="stop" size={18} /> 공유 중지</button>
-          : <button className="btn btn-primary" disabled={!room || starting || (!!desktop && !picked)} onClick={() => void start()}><Icon name="screen" size={18} /> {starting ? '공유 준비 중…' : '공유 시작'}</button>}
+          : active
+            ? <button className="btn btn-primary" disabled={!room || starting || (!!desktop && !picked)} onClick={() => void start()}><Icon name="screen" size={18} /> {starting ? '공유 준비 중…' : '공유 시작'}</button>
+            : <button className="btn btn-sm" onClick={onShow}>공유 설정</button>}
       </div>
       <ConnectionNotice {...connection} />
       {status && <p className="error-text">{status}</p>}
+      <div hidden={!active}>
       {desktop && !sharing && (
         <label className="field small-label">
           <span className="row-between">
@@ -216,6 +219,7 @@ export function TeacherShareTab({ sessionId }) {
       <div className={`screen-frame preview${sharing ? ' on' : ''}`}>
         <video ref={previewRef} autoPlay playsInline muted />
         {!sharing && <p className="muted screen-empty">공유를 시작하면 학생들이 보는 화면이 여기에 보여요</p>}
+      </div>
       </div>
     </section>
   )
@@ -420,6 +424,17 @@ export function StudentHelp({ sessionId, reloadKey, draft }) {
 
 /** 학생 쪽 진행 중인 1:1: 화면 올리기 + 받은 그림을 오버레이로 */
 function HelpSession({ help, refreshKey, ending, onEnd }) {
+  if (help.shareScreen) return <HelpScreenSession help={help} refreshKey={refreshKey} ending={ending} onEnd={onEnd} />
+  return (
+    <div className="help-chip" style={{ flexWrap: 'wrap' }}>
+      <span className="badge badge-live">채팅으로 도움받는 중</span>
+      <button className="btn btn-sm" disabled={ending} onClick={onEnd}>끝내기</button>
+      <HelpChat helpId={help.id} refreshKey={refreshKey} partnerName="선생님" />
+    </div>
+  )
+}
+
+function HelpScreenSession({ help, refreshKey, ending, onEnd }) {
   const desktop = window.desktop
   const getInfo = useCallback(() => screenshare.helpToken(help.id), [help.id])
   const connection = useRoom(getInfo)
@@ -599,7 +614,7 @@ export function TeacherHelpTab({ sessionId, reloadKey }) {
   }
 
   if (viewing) {
-    return <HelpViewer help={viewing} refreshKey={reloadKey} onClose={() => setViewing(null)} onEnd={() => void act(() => screenshare.end(viewing.id))} />
+    return <HelpViewer help={viewing} refreshKey={reloadKey} actionError={error} onClose={() => setViewing(null)} onEnd={() => void act(() => screenshare.end(viewing.id))} />
   }
 
   return (
@@ -618,7 +633,7 @@ export function TeacherHelpTab({ sessionId, reloadKey }) {
           {h.status === 'PENDING' ? (
             <>
               <span className="badge badge-warn">대기 {Math.max(0, Math.round((now - new Date(h.createdAt).getTime()) / 60000))}분</span>
-              <button className="btn btn-primary btn-sm" onClick={() => void act(() => screenshare.accept(h.id))}>수락</button>
+              <button className="btn btn-primary btn-sm" onClick={() => void act(async () => setViewing(await screenshare.accept(h.id)))}>수락</button>
               <button className="btn btn-sm" onClick={() => void act(() => screenshare.later(h.id))}>나중에</button>
             </>
           ) : (
@@ -635,7 +650,27 @@ export function TeacherHelpTab({ sessionId, reloadKey }) {
 }
 
 /** 목업 26: 학생 화면 + 펜 · 형광펜 · 지우개 · 색. 그림은 Spring 업무 API/STOMP로 전달한다. */
-function HelpViewer({ help, refreshKey, onClose, onEnd }) {
+function HelpViewer(props) {
+  if (props.help.shareScreen) return <HelpScreenViewer {...props} />
+  const { help, refreshKey, actionError, onClose, onEnd } = props
+  return (
+    <section className="card session-body help-viewer" aria-label="개별 도움">
+      <div className="row-between">
+        <strong className="section-title">도움 채팅 · {help.name}</strong>
+        <span className="row-gap">
+          <button className="btn btn-sm" onClick={onClose}>목록으로</button>
+          <button className="btn btn-sm btn-danger" onClick={onEnd}>⏻ 종료</button>
+        </span>
+      </div>
+      <p className="muted small">{help.message}</p>
+      <p className="muted small">화면 공유 없이 채팅으로 돕고 있어요</p>
+      {actionError && <p className="error-text" role="alert">{actionError}</p>}
+      <HelpChat helpId={help.id} refreshKey={refreshKey} partnerName={help.name} />
+    </section>
+  )
+}
+
+function HelpScreenViewer({ help, refreshKey, actionError, onClose, onEnd }) {
   const [track, setTrack] = useState(null)
   const getInfo = useCallback(() => screenshare.helpToken(help.id), [help.id])
   const connection = useRoom(getInfo, setTrack)
@@ -737,6 +772,7 @@ function HelpViewer({ help, refreshKey, onClose, onEnd }) {
         </span>
       </div>
       <p className="muted small">{help.message}</p>
+      {actionError && <p className="error-text" role="alert">{actionError}</p>}
       <HelpChat helpId={help.id} refreshKey={refreshKey} partnerName={help.name} />
       <ConnectionNotice {...connection} />
       {drawingError && <p className="error-text">{drawingError}</p>}

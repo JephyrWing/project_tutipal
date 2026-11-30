@@ -20,7 +20,7 @@ services:
       # must be the same value as AI_INTERNAL_KEY in the EC2 infra/.env.prod
       AI_INTERNAL_KEY: ${AI_INTERNAL_KEY:?Set AI_INTERNAL_KEY (same value as EC2 .env.prod)}
       MODEL_PROVIDER: ${MODEL_PROVIDER:-ollama}
-      MODEL_NAME: ${MODEL_NAME:-gemma3:4b}
+      MODEL_NAME: ${MODEL_NAME:-qwen3.5:4b}
       # PT-88 grading-only model (/v1/chat purpose=grade). Empty = MODEL_NAME
       GRADE_MODEL_NAME: ${GRADE_MODEL_NAME:-}
       # Ollama thinking for non-grading calls: "true" or "false" only (grading always false)

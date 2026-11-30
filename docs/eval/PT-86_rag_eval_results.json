@@ -1036,5 +1036,778 @@
         }
       }
     ]
+  },
+  "sealed_v3_hybrid": {
+    "status": "measured 2026-11-29 22:33 KST (one run per row) after the pre-registration commit; harness only, Spring unchanged",
+    "report_sections": "docs/PT-86_RAG_EVAL.md sections 14 (pre-registered before measuring), 15 (results) and 16 (judgement)",
+    "decision": "PM 2026-11-29: measure BM25 + cosine RRF hybrid once on sealed-v3",
+    "preregistered_commit": "769f968df3bcbd0759e5ff7428c001f843b1122d",
+    "method": "cosine top 20 (similarity >= 0.5) + char-bigram BM25 top 20 in the same session (k1=1.2, b=0.75), RRF k=60, top 3; empty when no cosine hit >= 0.5 (same empty condition as the cosine row); BM25 side not filtered by cosine",
+    "embedding_cache": "v3 measurement cache copied (embeddings.jsonl sha256 d9335f804aa4fcaccaa04437a32370cc8817b9a8cc35dd157b2890f4c2a37e50); no GPU, Ollama or FastAPI",
+    "empty_set_check": "empty-result query sets equal the v3 cosine row of the same chunker (char800-v1: sealed-02, -07, -55, -60; section-v1: sealed-19, -55)",
+    "latency_note": "in-memory Java BM25 over a prebuilt index; not representative of PostgreSQL full-text search or pg_trgm; reported for reference only",
+    "adoption": {
+      "primary_chunker": "char800-v1",
+      "rule_met": false,
+      "evidence": "cosine -> hybrid: MRR@3 0.8380 -> 0.8426 (+0.005), Hit@3 67 -> 67 (+0, needs +9), no-answer 2/18 -> 2/18 (same), source consistency 0.8639 -> 0.8000 (worse)",
+      "secondary_section_v1": "MRR@3 0.8889 -> 0.9213 (+0.032), Hit@3 67 -> 71 (+4), no-answer 1/18 -> 1/18, source consistency 0.8187 -> 0.7981 (worse); rule not met",
+      "default_changed": false,
+      "decision_needed": null
+    },
+    "subset_new60_signs": "char800-v1: MRR + (same), Hit -1 (main 0), source - (same); section-v1: MRR +, Hit +, source - (all same as main)",
+    "per_query_evidence": {
+      "sealed-v3_char800-v1_cosine": {
+        "raw_sha256": "2a805e475ca7a63fc94c9c09eba0de22e0dcafb69514b83d061a58d4cc62f92f",
+        "empty_ids": [
+          "sealed-02",
+          "sealed-07",
+          "sealed-55",
+          "sealed-60"
+        ]
+      },
+      "sealed-v3_char800-v1_hybrid-rrf": {
+        "raw_sha256": "a61dd0b976198303fb51b5ab8e5f8f8730899d43a336fb0d5b68dab69736d2a9",
+        "empty_ids": [
+          "sealed-02",
+          "sealed-07",
+          "sealed-55",
+          "sealed-60"
+        ],
+        "rr3_up_vs_cosine": [
+          "sealed-04",
+          "sealed-09",
+          "sealed-18",
+          "sealed-33",
+          "sealed-42",
+          "sealed-69",
+          "sealed-75"
+        ],
+        "rr3_down_vs_cosine": [
+          "sealed-10",
+          "sealed-25",
+          "sealed-46",
+          "sealed-50"
+        ],
+        "missed_ids": [
+          "sealed-02",
+          "sealed-05",
+          "sealed-07",
+          "sealed-46",
+          "sealed-50"
+        ]
+      },
+      "sealed-v3_section-v1_cosine": {
+        "raw_sha256": "b8367ec0d40bde0b7138d64bd197a3f687b8ad9d3d4db461044f6a8cdc9fb1c1",
+        "empty_ids": [
+          "sealed-19",
+          "sealed-55"
+        ]
+      },
+      "sealed-v3_section-v1_hybrid-rrf": {
+        "raw_sha256": "ccd97d5de9d79106f735b00151697c0bc080f833b6a203f394289302c6175797",
+        "empty_ids": [
+          "sealed-19",
+          "sealed-55"
+        ],
+        "rr3_up_vs_cosine": [
+          "sealed-03",
+          "sealed-05",
+          "sealed-09",
+          "sealed-33",
+          "sealed-35",
+          "sealed-36",
+          "sealed-49"
+        ],
+        "rr3_down_vs_cosine": [
+          "sealed-46"
+        ],
+        "missed_ids": [
+          "sealed-19"
+        ]
+      }
+    },
+    "rows": [
+      {
+        "row": "sealed-v3_char800-v1_hybrid-rrf",
+        "split": "sealed-v3",
+        "chunker": "char800-v1",
+        "mode": "hybrid-rrf",
+        "label": "hybrid-rrf",
+        "candidates": null,
+        "rerank_model": null,
+        "embedding_model": "ollama:bge-m3:1024",
+        "chunks": 95,
+        "queries": 90,
+        "answerable": 72,
+        "hit3": 67,
+        "hit3_rate": 0.9306,
+        "mrr3": 0.8426,
+        "mrrN": 0.8511,
+        "source_consistency": 0.8,
+        "no_answer": 18,
+        "no_answer_accuracy": 0.1111,
+        "leak_queries": 0,
+        "leak_hits": 0,
+        "search_p50_ms": 1.42,
+        "search_p95_ms": 2.49,
+        "rerank_calls": 0,
+        "rerank_errors": 0,
+        "rerank_over_2s": 0,
+        "rerank_p50_ms": null,
+        "rerank_p95_ms": null,
+        "hybrid": {
+          "bm25": "char-bigram k1=1.2 b=0.75 top=20",
+          "cosine": "top=20 similarity>=0.5",
+          "rrf_k": 60,
+          "gate": "empty when no cosine hit >= 0.5",
+          "below_threshold_hits_in_top3": 30,
+          "below_threshold_queries": 22
+        },
+        "timeout_ms": 10000,
+        "warmup_excluded": 3,
+        "run_at": "2026-11-29T22:33:31.671121900+09:00",
+        "sealed_sha256": {
+          "set": "v3",
+          "recorded": "5784db49bab53f92c781bc7631fe77408c6339bc49a046f11699698ba96f9d73",
+          "actual": "5784db49bab53f92c781bc7631fe77408c6339bc49a046f11699698ba96f9d73",
+          "match": true
+        },
+        "subset_new60": {
+          "queries": 60,
+          "answerable": 48,
+          "hit3": 46,
+          "mrr3": 0.8993,
+          "source_consistency": 0.8056,
+          "no_answer": 12,
+          "no_answer_accuracy": 0.1667
+        }
+      },
+      {
+        "row": "sealed-v3_section-v1_hybrid-rrf",
+        "split": "sealed-v3",
+        "chunker": "section-v1",
+        "mode": "hybrid-rrf",
+        "label": "hybrid-rrf",
+        "candidates": null,
+        "rerank_model": null,
+        "embedding_model": "ollama:bge-m3:1024",
+        "chunks": 131,
+        "queries": 90,
+        "answerable": 72,
+        "hit3": 71,
+        "hit3_rate": 0.9861,
+        "mrr3": 0.9213,
+        "mrrN": 0.9213,
+        "source_consistency": 0.7981,
+        "no_answer": 18,
+        "no_answer_accuracy": 0.0556,
+        "leak_queries": 0,
+        "leak_hits": 0,
+        "search_p50_ms": 1.81,
+        "search_p95_ms": 3.5,
+        "rerank_calls": 0,
+        "rerank_errors": 0,
+        "rerank_over_2s": 0,
+        "rerank_p50_ms": null,
+        "rerank_p95_ms": null,
+        "hybrid": {
+          "bm25": "char-bigram k1=1.2 b=0.75 top=20",
+          "cosine": "top=20 similarity>=0.5",
+          "rrf_k": 60,
+          "gate": "empty when no cosine hit >= 0.5",
+          "below_threshold_hits_in_top3": 32,
+          "below_threshold_queries": 21
+        },
+        "timeout_ms": 10000,
+        "warmup_excluded": 3,
+        "run_at": "2026-11-29T22:33:43.774309100+09:00",
+        "sealed_sha256": {
+          "set": "v3",
+          "recorded": "5784db49bab53f92c781bc7631fe77408c6339bc49a046f11699698ba96f9d73",
+          "actual": "5784db49bab53f92c781bc7631fe77408c6339bc49a046f11699698ba96f9d73",
+          "match": true
+        },
+        "subset_new60": {
+          "queries": 60,
+          "answerable": 48,
+          "hit3": 48,
+          "mrr3": 0.9479,
+          "source_consistency": 0.7917,
+          "no_answer": 12,
+          "no_answer_accuracy": 0.0833
+        }
+      }
+    ]
+  },
+  "sealed_v3_hybrid3": {
+    "status": "measured 2026-11-29 KST (one run per row) after the pre-registration commit; harness only, Spring unchanged",
+    "report_sections": "docs/PT-86_RAG_EVAL.md sections 17 (review, switched to implementation), 18 (pre-registered), 19 (results), 20 (judgement), 21 (next steps)",
+    "decision": "PM 2026-11-29: target design graph + BM25 + cosine hybrid RAG + reranker; build graph retrieval in the harness and measure on sealed-v3",
+    "preregistered_commit": "da419a6cb645c4ed72a8d63ef9fa215a9edf8f9b",
+    "graph_extraction": {
+      "model": "qwen3.5:4b via Ollama 0.40.18 /api/chat, think=false, format=json, temperature 0, seed 42 (retry seed 43), num_ctx 4096, num_predict 1024; RTX 3060 Laptop 6GB",
+      "char800-v1": {
+        "chunks": 95,
+        "failed": 0,
+        "retried": 0,
+        "empty": 0,
+        "per_chunk_mean_s": 3.45,
+        "p50_s": 3.16,
+        "p95_s": 5.42,
+        "total_s": 327.8,
+        "nodes_edges": {
+          "session-a": [
+            432,
+            362
+          ],
+          "session-b": [
+            412,
+            290
+          ]
+        },
+        "cache_sha256": "26c5bda75241c429bf7e8f101721588a392f954fa7713860cbdc6cc2a87bb73f"
+      },
+      "section-v1": {
+        "chunks": 131,
+        "failed": 0,
+        "retried": 0,
+        "empty": 0,
+        "per_chunk_mean_s": 2.91,
+        "p50_s": 2.74,
+        "p95_s": 4.98,
+        "total_s": 381.8,
+        "nodes_edges": {
+          "session-a": [
+            500,
+            422
+          ],
+          "session-b": [
+            420,
+            339
+          ]
+        },
+        "cache_sha256": "011b8f54d23bf3fcf847db0bfdcd05448c2455a3d6ab088e235a7dda736c6142"
+      }
+    },
+    "query_side": "dictionary string match on normalised text, no model call; score = matched + 0.5 x 1-hop neighbours; 83/90 sealed-v3 queries matched at least one entity (both chunkers)",
+    "empty_set_check": "empty-result query sets equal the v3 cosine row of the same chunker for all four rows",
+    "fastapi": {
+      "code": "this branch tutipal_ai, PT-110 venv",
+      "working_set_mb": {
+        "rerank_disabled": 171.2,
+        "a_loaded_idle": 571.2,
+        "peak": 681.3
+      },
+      "increase_mb": 510,
+      "cpu_s_per_query": {
+        "char800-v1": 1.84,
+        "section-v1": 1.78
+      }
+    },
+    "adoption": {
+      "primary_chunker": "char800-v1",
+      "hybrid3_rrf": {
+        "rule_met": false,
+        "evidence": "cosine -> hybrid3: MRR@3 0.8380 -> 0.8056 (-0.032), Hit@3 67 -> 67, no-answer 2/18 -> 2/18, source consistency 0.8639 -> 0.7952 (worse)"
+      },
+      "hybrid3_rrf_rerank_a": {
+        "rule_met": false,
+        "evidence": "MRR@3 0.8380 -> 0.7824 (-0.056), Hit@3 67 -> 64, source consistency 0.8639 -> 0.7714 (worse); rerank p95 1.12 s (met), t3.large 1.7-2.8 s (straddles 2 s: on hold), working set +510 MB (met)"
+      },
+      "secondary_section_v1": "hybrid3: MRR 0.8889 -> 0.8403, Hit 67 -> 65, source 0.8187 -> 0.7746; hybrid3+a: MRR 0.8704, Hit 66, source 0.7700; both not met",
+      "default_changed": false,
+      "decision_needed": null
+    },
+    "subset_new60_signs": "same sign as the main comparison except char800 hybrid3 Hit (main 0, new60 -1) and section hybrid3+a Hit (main -1, new60 0)",
+    "per_query_evidence": {
+      "sealed-v3_char800-v1_cosine": {
+        "raw_sha256": "2a805e475ca7a63fc94c9c09eba0de22e0dcafb69514b83d061a58d4cc62f92f",
+        "empty_ids": [
+          "sealed-02",
+          "sealed-07",
+          "sealed-55",
+          "sealed-60"
+        ]
+      },
+      "sealed-v3_char800-v1_hybrid3-rrf": {
+        "raw_sha256": "5ba868103de4521855a5c9c38cfd60b35648b6ca7eb2bf57f921cbf4271ba5e0",
+        "empty_ids": [
+          "sealed-02",
+          "sealed-07",
+          "sealed-55",
+          "sealed-60"
+        ],
+        "rr3_up_vs_cosine": [
+          "sealed-04",
+          "sealed-05",
+          "sealed-09",
+          "sealed-27",
+          "sealed-37",
+          "sealed-53",
+          "sealed-65",
+          "sealed-67",
+          "sealed-69",
+          "sealed-75"
+        ],
+        "rr3_down_vs_cosine": [
+          "sealed-01",
+          "sealed-08",
+          "sealed-10",
+          "sealed-11",
+          "sealed-17",
+          "sealed-18",
+          "sealed-33",
+          "sealed-34",
+          "sealed-46",
+          "sealed-49",
+          "sealed-63",
+          "sealed-73",
+          "sealed-80"
+        ],
+        "missed_ids": [
+          "sealed-02",
+          "sealed-07",
+          "sealed-18",
+          "sealed-42",
+          "sealed-46"
+        ]
+      },
+      "sealed-v3_char800-v1_hybrid3-rrf-rerank-a": {
+        "raw_sha256": "261f9e88261746b709a3db9f437386972ad3a085f98df66417745fbf393e0e6d",
+        "empty_ids": [
+          "sealed-02",
+          "sealed-07",
+          "sealed-55",
+          "sealed-60"
+        ],
+        "rr3_up_vs_cosine": [
+          "sealed-09",
+          "sealed-16",
+          "sealed-18",
+          "sealed-37",
+          "sealed-53",
+          "sealed-69",
+          "sealed-75"
+        ],
+        "rr3_down_vs_cosine": [
+          "sealed-03",
+          "sealed-11",
+          "sealed-17",
+          "sealed-27",
+          "sealed-31",
+          "sealed-33",
+          "sealed-41",
+          "sealed-46",
+          "sealed-50",
+          "sealed-66",
+          "sealed-74",
+          "sealed-79",
+          "sealed-81",
+          "sealed-82"
+        ],
+        "missed_ids": [
+          "sealed-02",
+          "sealed-05",
+          "sealed-07",
+          "sealed-33",
+          "sealed-41",
+          "sealed-42",
+          "sealed-46",
+          "sealed-50"
+        ]
+      },
+      "sealed-v3_section-v1_cosine": {
+        "raw_sha256": "b8367ec0d40bde0b7138d64bd197a3f687b8ad9d3d4db461044f6a8cdc9fb1c1",
+        "empty_ids": [
+          "sealed-19",
+          "sealed-55"
+        ]
+      },
+      "sealed-v3_section-v1_hybrid3-rrf": {
+        "raw_sha256": "4cf9c6a0adf63f1077e787d0258c0bd270bd828263aa88eed1edba069ffd00c4",
+        "empty_ids": [
+          "sealed-19",
+          "sealed-55"
+        ],
+        "rr3_up_vs_cosine": [
+          "sealed-03",
+          "sealed-09",
+          "sealed-25",
+          "sealed-37",
+          "sealed-49"
+        ],
+        "rr3_down_vs_cosine": [
+          "sealed-12",
+          "sealed-17",
+          "sealed-18",
+          "sealed-33",
+          "sealed-34",
+          "sealed-44",
+          "sealed-46",
+          "sealed-73"
+        ],
+        "missed_ids": [
+          "sealed-05",
+          "sealed-17",
+          "sealed-18",
+          "sealed-19",
+          "sealed-34",
+          "sealed-36",
+          "sealed-46"
+        ]
+      },
+      "sealed-v3_section-v1_hybrid3-rrf-rerank-a": {
+        "raw_sha256": "e6ea2b3ac4470f7d01e49d39281197acbaebd4bf4809304de68e52b33e88e0be",
+        "empty_ids": [
+          "sealed-19",
+          "sealed-55"
+        ],
+        "rr3_up_vs_cosine": [
+          "sealed-09",
+          "sealed-16",
+          "sealed-35",
+          "sealed-36",
+          "sealed-37",
+          "sealed-49"
+        ],
+        "rr3_down_vs_cosine": [
+          "sealed-03",
+          "sealed-04",
+          "sealed-11",
+          "sealed-20",
+          "sealed-25",
+          "sealed-31",
+          "sealed-33",
+          "sealed-41",
+          "sealed-46",
+          "sealed-53"
+        ],
+        "missed_ids": [
+          "sealed-05",
+          "sealed-19",
+          "sealed-20",
+          "sealed-25",
+          "sealed-33",
+          "sealed-41"
+        ]
+      }
+    },
+    "per_query_evidence_note": "raw per-query jsonl stay uncommitted (report line 4); these ids and sha256 let the report claims be checked",
+    "dev_rows": [
+      {
+        "row": "dev_char800-v1_hybrid3-rrf",
+        "split": "dev",
+        "chunker": "char800-v1",
+        "mode": "hybrid3-rrf",
+        "label": "hybrid3-rrf",
+        "candidates": null,
+        "rerank_model": null,
+        "embedding_model": "ollama:bge-m3:1024",
+        "chunks": 95,
+        "queries": 20,
+        "answerable": 16,
+        "hit3": 12,
+        "hit3_rate": 0.75,
+        "mrr3": 0.625,
+        "mrrN": 0.6604,
+        "source_consistency": 0.7333,
+        "no_answer": 4,
+        "no_answer_accuracy": 0.0,
+        "leak_queries": 0,
+        "leak_hits": 0,
+        "search_p50_ms": 3.32,
+        "search_p95_ms": 4.22,
+        "rerank_calls": 0,
+        "rerank_errors": 0,
+        "rerank_over_2s": 0,
+        "rerank_p50_ms": null,
+        "rerank_p95_ms": null,
+        "hybrid3": {
+          "lists": "cosine top=20 similarity>=0.5 | bm25 char-bigram k1=1.2 b=0.75 top=20 | graph dictionary match, hop decay 0.5 top=20",
+          "rrf_k": 60,
+          "gate": "empty when no cosine hit >= 0.5",
+          "rerank_candidates": null,
+          "graph_cache_sha256": "26c5bda75241c429bf7e8f101721588a392f954fa7713860cbdc6cc2a87bb73f",
+          "graph_matched_queries": 17,
+          "below_threshold_hits_in_top3": 8,
+          "below_threshold_queries": 5
+        },
+        "timeout_ms": 10000,
+        "warmup_excluded": 3,
+        "run_at": "2026-11-29T23:05:42.362754+09:00"
+      },
+      {
+        "row": "dev_section-v1_hybrid3-rrf",
+        "split": "dev",
+        "chunker": "section-v1",
+        "mode": "hybrid3-rrf",
+        "label": "hybrid3-rrf",
+        "candidates": null,
+        "rerank_model": null,
+        "embedding_model": "ollama:bge-m3:1024",
+        "chunks": 131,
+        "queries": 20,
+        "answerable": 16,
+        "hit3": 13,
+        "hit3_rate": 0.8125,
+        "mrr3": 0.6771,
+        "mrrN": 0.6872,
+        "source_consistency": 0.7333,
+        "no_answer": 4,
+        "no_answer_accuracy": 0.0,
+        "leak_queries": 0,
+        "leak_hits": 0,
+        "search_p50_ms": 3.43,
+        "search_p95_ms": 4.82,
+        "rerank_calls": 0,
+        "rerank_errors": 0,
+        "rerank_over_2s": 0,
+        "rerank_p50_ms": null,
+        "rerank_p95_ms": null,
+        "hybrid3": {
+          "lists": "cosine top=20 similarity>=0.5 | bm25 char-bigram k1=1.2 b=0.75 top=20 | graph dictionary match, hop decay 0.5 top=20",
+          "rrf_k": 60,
+          "gate": "empty when no cosine hit >= 0.5",
+          "rerank_candidates": null,
+          "graph_cache_sha256": "011b8f54d23bf3fcf847db0bfdcd05448c2455a3d6ab088e235a7dda736c6142",
+          "graph_matched_queries": 16,
+          "below_threshold_hits_in_top3": 7,
+          "below_threshold_queries": 5
+        },
+        "timeout_ms": 10000,
+        "warmup_excluded": 3,
+        "run_at": "2026-11-29T23:05:56.441210500+09:00"
+      }
+    ],
+    "rows": [
+      {
+        "row": "sealed-v3_char800-v1_hybrid3-rrf",
+        "split": "sealed-v3",
+        "chunker": "char800-v1",
+        "mode": "hybrid3-rrf",
+        "label": "hybrid3-rrf",
+        "candidates": null,
+        "rerank_model": null,
+        "embedding_model": "ollama:bge-m3:1024",
+        "chunks": 95,
+        "queries": 90,
+        "answerable": 72,
+        "hit3": 67,
+        "hit3_rate": 0.9306,
+        "mrr3": 0.8056,
+        "mrrN": 0.8131,
+        "source_consistency": 0.7952,
+        "no_answer": 18,
+        "no_answer_accuracy": 0.1111,
+        "leak_queries": 0,
+        "leak_hits": 0,
+        "search_p50_ms": 1.53,
+        "search_p95_ms": 5.05,
+        "rerank_calls": 0,
+        "rerank_errors": 0,
+        "rerank_over_2s": 0,
+        "rerank_p50_ms": null,
+        "rerank_p95_ms": null,
+        "hybrid3": {
+          "lists": "cosine top=20 similarity>=0.5 | bm25 char-bigram k1=1.2 b=0.75 top=20 | graph dictionary match, hop decay 0.5 top=20",
+          "rrf_k": 60,
+          "gate": "empty when no cosine hit >= 0.5",
+          "rerank_candidates": null,
+          "graph_cache_sha256": "26c5bda75241c429bf7e8f101721588a392f954fa7713860cbdc6cc2a87bb73f",
+          "graph_matched_queries": 83,
+          "below_threshold_hits_in_top3": 33,
+          "below_threshold_queries": 25
+        },
+        "timeout_ms": 10000,
+        "warmup_excluded": 3,
+        "run_at": "2026-11-29T23:07:52.871369300+09:00",
+        "sealed_sha256": {
+          "set": "v3",
+          "recorded": "5784db49bab53f92c781bc7631fe77408c6339bc49a046f11699698ba96f9d73",
+          "actual": "5784db49bab53f92c781bc7631fe77408c6339bc49a046f11699698ba96f9d73",
+          "match": true
+        },
+        "subset_new60": {
+          "queries": 60,
+          "answerable": 48,
+          "hit3": 46,
+          "mrr3": 0.8611,
+          "source_consistency": 0.7847,
+          "no_answer": 12,
+          "no_answer_accuracy": 0.1667
+        }
+      },
+      {
+        "row": "sealed-v3_char800-v1_hybrid3-rrf-rerank-a",
+        "split": "sealed-v3",
+        "chunker": "char800-v1",
+        "mode": "hybrid3-rrf-rerank-a",
+        "label": "hybrid3-rrf-rerank-a",
+        "candidates": 10,
+        "rerank_model": "a-len256",
+        "embedding_model": "ollama:bge-m3:1024",
+        "chunks": 95,
+        "queries": 90,
+        "answerable": 72,
+        "hit3": 64,
+        "hit3_rate": 0.8889,
+        "mrr3": 0.7824,
+        "mrrN": 0.7952,
+        "source_consistency": 0.7714,
+        "no_answer": 18,
+        "no_answer_accuracy": 0.1111,
+        "leak_queries": 0,
+        "leak_hits": 0,
+        "search_p50_ms": 993.76,
+        "search_p95_ms": 1117.26,
+        "rerank_calls": 86,
+        "rerank_errors": 0,
+        "rerank_over_2s": 0,
+        "rerank_p50_ms": 997.49,
+        "rerank_p95_ms": 1116.12,
+        "hybrid3": {
+          "lists": "cosine top=20 similarity>=0.5 | bm25 char-bigram k1=1.2 b=0.75 top=20 | graph dictionary match, hop decay 0.5 top=20",
+          "rrf_k": 60,
+          "gate": "empty when no cosine hit >= 0.5",
+          "rerank_candidates": 10,
+          "graph_cache_sha256": "26c5bda75241c429bf7e8f101721588a392f954fa7713860cbdc6cc2a87bb73f",
+          "graph_matched_queries": 83,
+          "below_threshold_hits_in_top3": 47,
+          "below_threshold_queries": 33
+        },
+        "timeout_ms": 10000,
+        "warmup_excluded": 3,
+        "run_at": "2026-11-29T23:10:48.710388900+09:00",
+        "sealed_sha256": {
+          "set": "v3",
+          "recorded": "5784db49bab53f92c781bc7631fe77408c6339bc49a046f11699698ba96f9d73",
+          "actual": "5784db49bab53f92c781bc7631fe77408c6339bc49a046f11699698ba96f9d73",
+          "match": true
+        },
+        "subset_new60": {
+          "queries": 60,
+          "answerable": 48,
+          "hit3": 43,
+          "mrr3": 0.7951,
+          "source_consistency": 0.7778,
+          "no_answer": 12,
+          "no_answer_accuracy": 0.1667
+        }
+      },
+      {
+        "row": "sealed-v3_section-v1_hybrid3-rrf",
+        "split": "sealed-v3",
+        "chunker": "section-v1",
+        "mode": "hybrid3-rrf",
+        "label": "hybrid3-rrf",
+        "candidates": null,
+        "rerank_model": null,
+        "embedding_model": "ollama:bge-m3:1024",
+        "chunks": 131,
+        "queries": 90,
+        "answerable": 72,
+        "hit3": 65,
+        "hit3_rate": 0.9028,
+        "mrr3": 0.8403,
+        "mrrN": 0.8552,
+        "source_consistency": 0.7746,
+        "no_answer": 18,
+        "no_answer_accuracy": 0.0556,
+        "leak_queries": 0,
+        "leak_hits": 0,
+        "search_p50_ms": 1.8,
+        "search_p95_ms": 5.04,
+        "rerank_calls": 0,
+        "rerank_errors": 0,
+        "rerank_over_2s": 0,
+        "rerank_p50_ms": null,
+        "rerank_p95_ms": null,
+        "hybrid3": {
+          "lists": "cosine top=20 similarity>=0.5 | bm25 char-bigram k1=1.2 b=0.75 top=20 | graph dictionary match, hop decay 0.5 top=20",
+          "rrf_k": 60,
+          "gate": "empty when no cosine hit >= 0.5",
+          "rerank_candidates": null,
+          "graph_cache_sha256": "011b8f54d23bf3fcf847db0bfdcd05448c2455a3d6ab088e235a7dda736c6142",
+          "graph_matched_queries": 83,
+          "below_threshold_hits_in_top3": 37,
+          "below_threshold_queries": 25
+        },
+        "timeout_ms": 10000,
+        "warmup_excluded": 3,
+        "run_at": "2026-11-29T23:08:07.068793500+09:00",
+        "sealed_sha256": {
+          "set": "v3",
+          "recorded": "5784db49bab53f92c781bc7631fe77408c6339bc49a046f11699698ba96f9d73",
+          "actual": "5784db49bab53f92c781bc7631fe77408c6339bc49a046f11699698ba96f9d73",
+          "match": true
+        },
+        "subset_new60": {
+          "queries": 60,
+          "answerable": 48,
+          "hit3": 45,
+          "mrr3": 0.875,
+          "source_consistency": 0.7778,
+          "no_answer": 12,
+          "no_answer_accuracy": 0.0833
+        }
+      },
+      {
+        "row": "sealed-v3_section-v1_hybrid3-rrf-rerank-a",
+        "split": "sealed-v3",
+        "chunker": "section-v1",
+        "mode": "hybrid3-rrf-rerank-a",
+        "label": "hybrid3-rrf-rerank-a",
+        "candidates": 10,
+        "rerank_model": "a-len256",
+        "embedding_model": "ollama:bge-m3:1024",
+        "chunks": 131,
+        "queries": 90,
+        "answerable": 72,
+        "hit3": 66,
+        "hit3_rate": 0.9167,
+        "mrr3": 0.8704,
+        "mrrN": 0.8805,
+        "source_consistency": 0.77,
+        "no_answer": 18,
+        "no_answer_accuracy": 0.0556,
+        "leak_queries": 0,
+        "leak_hits": 0,
+        "search_p50_ms": 937.88,
+        "search_p95_ms": 1049.69,
+        "rerank_calls": 88,
+        "rerank_errors": 0,
+        "rerank_over_2s": 0,
+        "rerank_p50_ms": 936.76,
+        "rerank_p95_ms": 1048.16,
+        "hybrid3": {
+          "lists": "cosine top=20 similarity>=0.5 | bm25 char-bigram k1=1.2 b=0.75 top=20 | graph dictionary match, hop decay 0.5 top=20",
+          "rrf_k": 60,
+          "gate": "empty when no cosine hit >= 0.5",
+          "rerank_candidates": 10,
+          "graph_cache_sha256": "011b8f54d23bf3fcf847db0bfdcd05448c2455a3d6ab088e235a7dda736c6142",
+          "graph_matched_queries": 83,
+          "below_threshold_hits_in_top3": 51,
+          "below_threshold_queries": 35
+        },
+        "timeout_ms": 10000,
+        "warmup_excluded": 3,
+        "run_at": "2026-11-29T23:12:31.836538900+09:00",
+        "sealed_sha256": {
+          "set": "v3",
+          "recorded": "5784db49bab53f92c781bc7631fe77408c6339bc49a046f11699698ba96f9d73",
+          "actual": "5784db49bab53f92c781bc7631fe77408c6339bc49a046f11699698ba96f9d73",
+          "match": true
+        },
+        "subset_new60": {
+          "queries": 60,
+          "answerable": 48,
+          "hit3": 46,
+          "mrr3": 0.9236,
+          "source_consistency": 0.7778,
+          "no_answer": 12,
+          "no_answer_accuracy": 0.0833
+        }
+      }
+    ]
   }
 }

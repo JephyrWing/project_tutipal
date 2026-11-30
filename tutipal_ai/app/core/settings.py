@@ -8,7 +8,7 @@ _log = logging.getLogger(__name__)
 @dataclass(frozen=True)
 class ModelSettings:
     provider: str = "auto"
-    name: str = "gemma4-ally:latest"
+    name: str = "qwen3.5:4b"
     # PT-88: Ollama model used only for subjective-answer grading (/v1/chat purpose="grade"). Empty = name.
     grade_name: str = ""
     base_url: str = "http://host.docker.internal:11434"
@@ -60,7 +60,7 @@ def load_model_settings() -> ModelSettings:
         raise ValueError("OPENAI_MAX_COMPLETION_TOKENS must be between 64 and 16384")
     return ModelSettings(
         provider=_setting("MODEL_PROVIDER", "LLM_PROVIDER", default="auto").lower(),
-        name=_setting("MODEL_NAME", "OLLAMA_MODEL", default="gemma4-ally:latest"),
+        name=_setting("MODEL_NAME", "OLLAMA_MODEL", default="qwen3.5:4b"),
         grade_name=_setting("GRADE_MODEL_NAME"),
         base_url=_setting("MODEL_BASE_URL", "OLLAMA_BASE_URL", default="http://host.docker.internal:11434").rstrip("/"),
         embedding_model=_setting("EMBEDDING_MODEL", default="bge-m3"),
