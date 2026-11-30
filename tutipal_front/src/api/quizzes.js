@@ -22,6 +22,8 @@ export const quizzes = {
   setPredraft: (sessionId, enabled) =>
     request(`/api/sessions/${sessionId}/quizzes/predraft`, send('PUT', { enabled })),
   list: (sessionId) => request(`/api/sessions/${sessionId}/quizzes`),
+  reuseTemplates: (sessionId, sourceSessionId) =>
+    request(`/api/sessions/${sessionId}/quizzes/reuse/${sourceSessionId}`),
   close: (quizId) => request(`/api/quizzes/${quizId}/close`, { method: 'POST' }),
   answers: (quizId) => request(`/api/quizzes/${quizId}/answers`),
   regrade: (answerId, correct) =>
