@@ -4,6 +4,7 @@ const { contextBridge, ipcRenderer } = require('electron')
 contextBridge.exposeInMainWorld('desktop', {
   isDesktop: true,
   openChat: (topic) => ipcRenderer.send('open-chat', typeof topic === 'string' ? topic : ''),
+  openConversation: id => ipcRenderer.invoke('open-conversation', id),
   getWidgetChatContext: () => ipcRenderer.invoke('widget-chat-context'),
   onWidgetChatContextChanged: cb => {
     const listener = () => cb()
@@ -42,6 +43,12 @@ contextBridge.exposeInMainWorld('desktop', {
   setShareSource: (id) => ipcRenderer.send('share-source', id),
   helpShareSources: () => ipcRenderer.invoke('help-share-sources'),
   prepareHelpShare: id => ipcRenderer.invoke('help-share-prepare', id),
+  setHelpShareState: (ticket, active) => ipcRenderer.send('help-share-state', ticket, active),
+  onHelpShareStop: cb => {
+    const listener = (_event, ticket) => { if (typeof ticket === 'string') cb(ticket) }
+    ipcRenderer.on('help-share-stop', listener)
+    return () => ipcRenderer.removeListener('help-share-stop', listener)
+  },
   setHelpShareVideoSize: (id, width, height) => ipcRenderer.send('help-share-size', id, width, height),
   onHelpShareEnded: cb => {
     const listener = (_event, reason) => { if (typeof reason === 'string') cb(reason) }

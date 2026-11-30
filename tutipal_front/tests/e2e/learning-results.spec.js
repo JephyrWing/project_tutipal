@@ -73,12 +73,39 @@ test('본인 제출만 페이지·필터로 조회하고 민감 필드·수업 �
   expect(all.body.sessions.map(s => s.id).sort()).toEqual([b + 1, b + 2])
   expect(all.body.items.map(r => r.question)).not.toContain('제외 기록 25')
   for (const row of all.body.items) {
-    expect(Object.keys(row).sort()).toEqual(['answerId','quizId','sessionId','sessionTitle','topic','type','question','choices','choiceIndex','text','submittedAt','verdict'].sort())
+    expect(Object.keys(row).sort()).toEqual(['answerId','quizId','sessionId','sessionTitle','topic','type','question','choices','choiceIndex','text','submittedAt','verdict','practiceEligibility'].sort())
+    expect(row.practiceEligibility).toEqual({eligible:false,reason:'OPEN'})
   }
   for (const session of [b + 3,b + 4,b + 5,b + 6,b + 7,foreign.b + 1,99999999]) {
     const response = await get(owner, '?sessionId=' + session)
     expect(response.body.totalCount).toBe(0); expect(response.body.items).toEqual([])
   }
+})
+
+test('목록 자격은 실제 마감·판정과 재판정을 반영하며 조회가 원답안을 바꾸지 않음', async ({ apps }) => {
+  const app = await apps.launch(); await login(app, 8)
+  const { id, b } = await seed(app)
+  await sql(`UPDATE quizzes SET closes_at=now()-interval '1 minute' WHERE id IN (${b+101},${b+102},${b+123},${b+124});
+    UPDATE quiz_answers SET correct=false WHERE quiz_id=${b+124};`)
+  const snapshot=()=>sql(`SELECT id,quiz_id,choice_index,text,correct,graded_by,feedback FROM quiz_answers WHERE quiz_id BETWEEN ${b+101} AND ${b+129} ORDER BY id`)
+  const before=(await snapshot()).stdout
+  const all=await get(app,'?size=100')
+  expect(all.status).toBe(200);expect(all.body.totalCount).toBe(24)
+  const row=id=>all.body.items.find(item=>item.quizId===b+id)
+  expect(row(101).practiceEligibility).toEqual({eligible:true,reason:null})
+  expect(row(124).type).toBe('TEXT');expect(row(124).practiceEligibility).toEqual({eligible:true,reason:null})
+  expect(row(102).practiceEligibility).toEqual({eligible:false,reason:'NOT_WRONG'})
+  expect(row(123).practiceEligibility).toEqual({eligible:false,reason:'PENDING'})
+  expect(row(103).practiceEligibility).toEqual({eligible:false,reason:'OPEN'})
+  expect((await get(app,'?size=1&page=0')).body.items).toHaveLength(1)
+  expect((await snapshot()).stdout).toBe(before)
+  await sql(`UPDATE quiz_answers SET correct=true,graded_by='TEACHER' WHERE quiz_id=${b+101}`)
+  const regraded=await get(app,'?size=100')
+  expect(regraded.body.items.find(item=>item.quizId===b+101).practiceEligibility).toEqual({eligible:false,reason:'NOT_WRONG'})
+  expect((await get(app,'?verdict=INCORRECT&size=100')).body.items.some(item=>item.quizId===b+101)).toBe(false)
+  // Existing ownership/ended-class SQL boundary applies before any eligibility is added.
+  await sql(`DELETE FROM session_participants WHERE user_id=${id} AND session_id=${b+1}`)
+  expect((await get(app,'?sessionId='+(b+1))).body.items).toEqual([])
 })
 
 test('재판정·실제 나가기·수업 종료 후 새 조회에서 판정과 노출 범위를 갱신', async ({ apps }) => {

@@ -110,6 +110,15 @@ public class ConversationTurnService {
      * still come first, so someone else's conversation is 404 whatever the key.
      */
     public OpenedTurn open(long userId, long conversationId, String content, UUID clientMessageId) {
+        return open(userId, conversationId, content, clientMessageId, null);
+    }
+
+    /** The summary is request-scoped input; it is not part of the replay key or saved pair. */
+    public OpenedTurn open(long userId, long conversationId, String content, UUID clientMessageId,
+                           String screenSummary) {
+        if (screenSummary != null && screenSummary.length() > 4000) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "화면 요약은 4000자까지 보낼 수 있어요");
+        }
         String question = content == null ? "" : content.strip();
         if (question.isEmpty() || question.length() > ConversationService.MAX_QUESTION_LENGTH) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "질문은 1~8000자로 써 주세요");
@@ -119,7 +128,7 @@ public class ConversationTurnService {
             throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, TURN_IN_PROGRESS);
         }
         try {
-            ConversationService.PreparedTurn prepared = conversations.prepareTurn(userId, conversationId, question);
+            ConversationService.PreparedTurn prepared = conversations.prepareTurn(userId, conversationId, question, screenSummary);
             Long sessionId = prepared.request().sessionId();
             if (sessionId != null && sessions.requireActiveRole(userId, sessionId) == SessionRole.TEACHER) {
                 throw new ApiException(HttpStatus.FORBIDDEN, "수업 AI 대화는 학생만 쓸 수 있어요");

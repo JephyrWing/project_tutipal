@@ -26,6 +26,13 @@ import com.my.tutipal_back.sessions.service.StudySessionService;
 @Transactional(readOnly = true)
 public class QuizVariantAccess {
 
+    public enum Reason { OPEN, NOT_ANSWERED, PENDING, NOT_WRONG }
+
+    /** 자격 정보만 반환한다. 정답·답안·원문은 이 결과에 포함하지 않는다. */
+    public record Eligibility(boolean eligible, Reason reason) { }
+
+    private record Checked(Quiz quiz, Eligibility eligibility) { }
+
     private final QuizRepository quizzes;
     private final QuizAnswerRepository answers;
     private final StudySessionService sessions;
@@ -57,6 +64,24 @@ public class QuizVariantAccess {
      * 선생님 403, 없는 퀴즈 · 다른 세션 퀴즈 404(존재 숨김), 열린 퀴즈 · 본인 미응답 · 채점 전 · 정답 409.
      */
     Quiz requireWrongAnswer(Long userId, Long sessionId, Long quizId) {
+        Checked checked = inspect(userId, sessionId, quizId);
+        if (!checked.eligibility().eligible()) {
+            String message = switch (checked.eligibility().reason()) {
+                case OPEN -> "아직 진행 중인 문항이에요";
+                case NOT_ANSWERED -> "답하지 않은 문항은 변형할 수 없어요";
+                case PENDING, NOT_WRONG -> "틀린 문항만 비슷한 문제로 다시 풀 수 있어요";
+            };
+            throw new ApiException(HttpStatus.CONFLICT, message);
+        }
+        return checked.quiz();
+    }
+
+    /** 자격 미충족은 결과로, 권한·수업·문항 존재 오류는 기존 HTTP 예외로 유지한다. */
+    public Eligibility check(Long userId, Long sessionId, Long quizId) {
+        return inspect(userId, sessionId, quizId).eligibility();
+    }
+
+    private Checked inspect(Long userId, Long sessionId, Long quizId) {
         if (sessionId == null || quizId == null) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "변형할 문항은 수업 안에서만 고를 수 있어요");
         }
@@ -68,13 +93,12 @@ public class QuizVariantAccess {
                 .filter(q -> sessionId.equals(q.getSessionId()))
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "문항을 찾을 수 없어요"));
         if (quiz.isOpen(clock.instant())) {
-            throw new ApiException(HttpStatus.CONFLICT, "아직 진행 중인 문항이에요");
+            return new Checked(quiz, new Eligibility(false, Reason.OPEN));
         }
-        QuizAnswer mine = answers.findByQuizIdAndUserId(quizId, userId)
-                .orElseThrow(() -> new ApiException(HttpStatus.CONFLICT, "답하지 않은 문항은 변형할 수 없어요"));
-        if (mine.isPending() || !Boolean.FALSE.equals(mine.getCorrect())) {
-            throw new ApiException(HttpStatus.CONFLICT, "틀린 문항만 비슷한 문제로 다시 풀 수 있어요");
-        }
-        return quiz;
+        QuizAnswer mine = answers.findByQuizIdAndUserId(quizId, userId).orElse(null);
+        Reason reason = mine == null ? Reason.NOT_ANSWERED
+                : mine.isPending() ? Reason.PENDING
+                : !Boolean.FALSE.equals(mine.getCorrect()) ? Reason.NOT_WRONG : null;
+        return new Checked(quiz, new Eligibility(reason == null, reason));
     }
 }

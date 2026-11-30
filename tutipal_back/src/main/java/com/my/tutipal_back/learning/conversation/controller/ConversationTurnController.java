@@ -61,7 +61,7 @@ public class ConversationTurnController {
                            @Valid @RequestBody ConversationDtos.MessageRequest request) {
         long userId = Long.parseLong(me.getName());
         ConversationTurnService.OpenedTurn turn = turns.open(userId, id, request.content(),
-                request.clientMessageIdValue());
+                request.clientMessageIdValue(), request.screenSummary());
         SseEmitter emitter = new SseEmitter(TIMEOUT_MS);
         // Callbacks mark gone at once. The heartbeat (before the model call, on Agent lines, before saving) actively
         // writes one comment line (WBS 91); deltas only read the flag.

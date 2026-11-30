@@ -421,6 +421,14 @@ Spring 매핑: `ChatRequest.messages`의 마지막 원소(role `user`)가 `quest
 
 ### 7.6 변형 실패 처리와 한도 정산
 
+Spring 후속 계약: PT-85 [담당자 합의10734](https://gad03302.atlassian.net/browse/PT-85?focusedCommentId=10734),
+[김동현 한정 이관 수락10951](https://gad03302.atlassian.net/browse/PT-85?focusedCommentId=10951).
+
+Agent의 첫 `variant`·`delta` 전에 수신자 중단을 감지하면 반납하고, 그 뒤에는 CHAT 1회 차감한다.
+UI 표시가 아닌 서버 수신 기준이며 `sources`·SSE 주석은 출력이 아니다. 동시 턴/슬롯은 finally에서 정리하며
+즉시 반환을 보장하지 않는다. `/api/screen` 취소 전달은 별도 계약이다.
+OFF 변형 거절·capabilities 조회·권한/형식 등 HTTP 거절은 CHAT 0, AI 0, Agent 동시 턴 자리 미점유다.
+
 | 항목 | 규칙 |
 | --- | --- |
 | 실패 문항 | 실패 문항·정답·해설은 SSE 어디에도 없다 (PT-84 실패 결과에는 문항이 없다) |
@@ -454,7 +462,27 @@ Spring 매핑: `ChatRequest.messages`의 마지막 원소(role `user`)가 `quest
 - 거절 검사 순서: 400/403/404/409/410 → 동시 턴 429 → 한도 초과 429.
 - Spring 내부에서 변형 원 문항은 JPA 엔티티 대신 값 객체(`VariantOriginal`)로 다룬다. FastAPI로 가는 `variantSource` JSON 형식(7.1)은 바뀌지 않는다.
 
+저장 대화의 화면 요약 전달 (PT-124 / [PM10950](https://gad03302.atlassian.net/browse/PT-124?focusedCommentId=10950)):
+`POST /api/conversations/{id}/messages`는 선택적 `screenSummary`(문자열 ≤4000 UTF-16 단위 또는 null)를 받는다.
+초과·문자열 외 타입은 400, 생략/null/빈 문자열 요청도 허용한다. 서버 소유 대화의 topic/sessionId로 구성한
+현재 턴 ChatRequest에만 전달하며 요약 원문을 질문·DB·기억에 합치지 않는다. 기존 content 기반 동일 키 재생이
+우선하고 요약을 바꿔도 새 생성이 되지 않는다. 답변에는 화면 유래 정보가 포함될 수 있으며 기존 보관 정책을 따른다.
+새 경로·migration·변형 턴 저장·위젯 UI 연결은 이 서버 확장에 포함하지 않는다.
+
 ### 7.8 실행 한도와 운영
+
+- 로그인 사용자 `GET /api/tutor/capabilities` → `{ "agent": bool, "variant": bool }`, `Cache-Control: no-store`.
+  현재 두 값은 Spring의 `app.ai.agent.enabled`를 따른다. AI/한도/문항 조회를 쓰지 않으며 모델 준비·교육 품질·개별 문항 자격을 보증하지 않는다.
+- `QuizVariantAccess.check(userId, sessionId, quizId)`는 권한과 문항 존재를 먼저 검사하고 `{eligible, reason}`을 반환한다.
+  가능하면 `true/null`, 불가능하면 `false/OPEN|NOT_ANSWERED|PENDING|NOT_WRONG`.
+  권한·존재 거절은 기존 400/403/404/410 예외다. `requireWrongAnswer`도 같은 판정을 사용해 불가능이면 409로 거절한다.
+  본인 답안의 현재 판정만 사용하고 캐시하지 않는다. 목록 응답 확장과 PT-102 front는 별도 후속이다.
+- `variantQuizId` 요청의 OFF 거절은 인증·형식·참여·역할·종료 검사 뒤, SSE·CHAT 예약·AI 호출 전에
+  HTTP 503 `{status:503, message:..., code:"VARIANT_DISABLED"}`. 코드 없는 기존 API 오류는 `code`를 생략한다.
+  503만으로 OFF를 판단하지 않으며 기존 429의 `Retry-After`·`retryAt` 계약은 그대로다.
+- PT-102 성공은 **이번 요청**의 `agent.variant != null`이고 error/중지 없이 `done`까지 온 경우다.
+  200·delta·done만으로 성공 판정하지 않는다. 재시도는 `agent.retryable=true`일 때 사용자 명시 요청만 허용하고,
+  새 요청에서 권한·가용 상태·한도를 다시 검사한다. 자동 일반 채팅 대체나 변형 턴 저장을 추가하지 않는다.
 
 | 항목 | 한도·규칙 |
 | --- | --- |
@@ -463,7 +491,7 @@ Spring 매핑: `ChatRequest.messages`의 마지막 원소(role `user`)가 `quest
 | 재검색 | 최대 2회(FastAPI 호출 최대 3회). 3번째 `need_search`, `delta` 뒤 `need_search`, `state` 65,536바이트 초과, `query` 빈 값·500자 초과는 검색 없이 `error`. 재검색 전마다 Spring이 수업 권한을 다시 확인 |
 | `AiSlots` | 재검색 루프 전체에서 한 자리. `ticket.run` 하나 안에 `slots.run` 하나 |
 | AI 사용 한도 (PT-97) | 질문 하나 = CHAT 1회 (재검색·변형 포함), 정산은 7.6 |
-| 기능 플래그 | `app.ai.agent.enabled`(`AI_AGENT_ENABLED`, 기본 `false`). `false`면 모든 역할이 기존 `/v1/chat` 경로이고, 명시적으로 `true`를 줘야 학생·개인 학습이 Agent 경로를 쓴다. `application.yaml`, `TutorService`, infra compose, env 예제의 기본값이 모두 `false`다 |
+| 기능 플래그 | `app.ai.agent.enabled`(`AI_AGENT_ENABLED`, 기본 `false`). `false`면 일반 질문은 기존 `/v1/chat` 경로지만 명시적 변형 요청은 HTTP 503 `VARIANT_DISABLED`로 거절한다. 명시적으로 `true`를 줘야 학생·개인 학습이 Agent 경로를 쓴다. `application.yaml`, `TutorService`, infra compose, env 예제의 기본값이 모두 `false`다 |
 | 배포 순서 | 1) FastAPI(`/v1/agent/chat` 포함)를 먼저 배포하고 엔드포인트가 응답하는지 확인한다. 2) 그 뒤에 `AI_AGENT_ENABLED=true`로 Spring을 다시 띄운다. 값을 주지 않으면 기본 `false`라서 Spring이 먼저 배포되거나 이전 FastAPI와 함께 돌아도 기존 `/v1/chat` 경로로 동작한다. 문제가 생기면 `false`로 되돌리면 기존 경로로 돌아간다 |
 | 추적 | `LANGSMITH_TRACING`, `LANGCHAIN_TRACING_V2`, `LANGSMITH_TRACING_V2`, `LANGCHAIN_TRACING` 네 변수 중 하나라도 참(`true`/`1`/`yes`/`on`, 대소문자·앞뒤 공백 무시)이거나, 설치된 langsmith의 `tracing_is_enabled()`가 참이면 FastAPI가 시작을 거부한다(fail closed). langsmith는 `TRACING_V2`, `TRACING`을 `LANGSMITH_`·`LANGCHAIN_` 두 접두어로 모두 읽기 때문이다. Dockerfile은 네 변수 모두 `false`로 둔다 |
 | 로그 | Spring은 턴마다 한 줄. 성공은 `result=ok`와 Agent 종류, 경로, 분류, 힌트, 추천, 도구, 재검색 횟수, 변형 결과, 소요 시간. 실패 턴도 한 줄 `result=error reason=status_<code>\|ai_unavailable\|ai_unavailable_after_output\|<예외 종류> tools=… searchRounds=… elapsedMs=…`. FastAPI는 노드 이름·성공 여부·횟수만. 질문·검색어·자료·답안 원문, 예외 메시지, `userId`는 남기지 않는다 |

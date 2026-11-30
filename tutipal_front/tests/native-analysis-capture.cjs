@@ -28,8 +28,9 @@ app.whenReady().then(async()=>{
  const timer=setTimeout(()=>app.exit(1),50000)
  try{
   const aid=await target('rgb(210,40,40)','a'),bid=await target('rgb(40,40,210)','b')
-  let a,b;await until(async()=>{const all=await screen.listSources();a=all.find(s=>s.id.split(':')[1]===aid.split(':')[1])?.id;b=all.find(s=>s.id.split(':')[1]===bid.split(':')[1])?.id;return a&&b})
-  const items=await screen.listSources();assert.ok(items.some(s=>s.id===a));assert.ok(items.some(s=>s.id===b));assert.ok(items.every(s=>!('thumbnail'in s)));count++;console.log('PASS metadata-only window list')
+  // Assert the snapshot that contains both owned targets, not a later enumeration.
+  let a,b,items;await until(async()=>{items=await screen.listSources();a=items.find(s=>s.id.split(':')[1]===aid.split(':')[1])?.id;b=items.find(s=>s.id.split(':')[1]===bid.split(':')[1])?.id;return a&&b})
+  assert.ok(items.some(s=>s.id===a));assert.ok(items.some(s=>s.id===b));assert.ok(items.every(s=>!('thumbnail'in s)));count++;console.log('PASS metadata-only window list')
   const before=enumerations;assert.equal((await screen.capture()).status,'off');assert.equal(enumerations,before);count++;console.log('PASS no capture before start')
   assert.throws(()=>screen.saveSettings({enabled:true,sourceId:a}),/미리보기/);count++;console.log('PASS start without preview denied')
   const preview=await screen.previewSource(a);assert.equal(screen.loadSettings().enabled,false);let pixel=color(preview.image);assert.ok(pixel.r>160&&pixel.b<90,JSON.stringify(pixel));count++;console.log('PASS explicit preview A only; analysis remains off')

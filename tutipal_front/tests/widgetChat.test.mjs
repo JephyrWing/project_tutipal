@@ -67,10 +67,12 @@ test('personal mode and no valid summary send text only',async()=>{
 })
 test('main route determines selected class, never arbitrary joined classes',()=>{
  const base='http://127.0.0.1:1234'
- assert.deepEqual(widgetChatContext(base+'/sessions/42',base),{topic:'자유 주제',sessionId:42})
- assert.deepEqual(widgetChatContext(base+'/chat?topic=math',base),{topic:'수학'})
- assert.deepEqual(widgetChatContext(base+'/settings',base),{topic:'자유 주제'})
- assert.deepEqual(widgetChatContext(base+'/chat?topic=constructor',base),{topic:'constructor'})
+ assert.deepEqual(widgetChatContext(base+'/sessions/42',base),{mode:'session',topic:'자유 주제',sessionId:42})
+ assert.deepEqual(widgetChatContext(base+'/chat?topic=math',base),{mode:'personal',topic:'수학'})
+ assert.deepEqual(widgetChatContext(base+'/settings',base),{mode:'personal',topic:'자유 주제'})
+ assert.deepEqual(widgetChatContext(base+'/chat?topic=constructor',base),{mode:'personal',topic:'constructor'})
+ assert.equal(widgetChatContext(base+'/conversations/42',base).mode,'record')
+ assert.equal(widgetChatContext(base+'/unknown',base).mode,'unavailable')
  assert.throws(()=>widgetChatContext('https://outside.invalid/sessions/42',base))
  assert.throws(()=>widgetChatContext(base+'/sessions/99999999999999999',base))
 })

@@ -6,10 +6,12 @@ import java.util.Map;
 import jakarta.validation.Valid;
 
 import org.springframework.http.MediaType;
+import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.core.user.OAuth2User;
 import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -17,6 +19,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import com.my.tutipal_back.learning.tutor.dto.ChatRequest;
+import com.my.tutipal_back.learning.tutor.dto.TutorCapabilities;
 import com.my.tutipal_back.learning.tutor.service.OpenedChat;
 import com.my.tutipal_back.learning.tutor.service.TutorService;
 import com.my.tutipal_back.ai.client.AiUnavailableException;
@@ -41,6 +44,15 @@ public class TutorController {
 
     public TutorController(TutorService tutor) {
         this.tutor = tutor;
+    }
+
+    @GetMapping("/capabilities")
+    public ResponseEntity<TutorCapabilities> capabilities(@AuthenticationPrincipal OAuth2User me) {
+        // 공통 SecurityFilterChain 인증과 함께, 인증 없는 직접 호출도 거절한다.
+        if (me == null) {
+            throw new ApiException(org.springframework.http.HttpStatus.UNAUTHORIZED, "로그인이 필요해요");
+        }
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(tutor.capabilities());
     }
 
     /**
@@ -104,7 +116,7 @@ public class TutorController {
     ResponseEntity<Map<String, Object>> rejectChat(ApiException error) {
         return ResponseEntity.status(error.getStatus())
                 .contentType(MediaType.APPLICATION_JSON)
-                .body(Map.of("status", error.getStatus().value(), "message", error.getMessage()));
+                .body(error.responseBody());
     }
 
     private static void finishWithError(SseEmitter emitter, String message) {
