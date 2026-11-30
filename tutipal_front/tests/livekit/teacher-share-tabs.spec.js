@@ -135,7 +135,9 @@ test('PT116 logout from another tab stops class capture and does not resume on l
   await expect(teacher.page).toHaveURL(/\/login$/)
   await allStopped(teacher)
   await expect(student.page.getByText('대기 중', { exact: true })).toBeVisible()
-  await login(teacher, 1)
+  // Use the displayed login screen so the fixture's capture counter survives.
+  await teacher.page.getByRole('button', { name: '개발용 로그인 (내 PC 전용)', exact: true }).click()
+  await expect(teacher.page.getByRole('heading', { name: '오늘은 무엇을 공부할까요?' })).toBeVisible()
   expect(await teacher.page.evaluate(() => window.pt116Captures.length)).toBe(1)
   await expect(panel(teacher)).toHaveCount(0)
 })
