@@ -9,6 +9,7 @@ async function resize(app, page, minimum) {
     const widget = pathname === '/widget'
     // The widget is fixed for users. Exercise its renderer at two synthetic sizes
     // without changing the production BrowserWindow policy.
+    if (widget) win.setResizable(true)
     const width = widget ? (minimum ? 300 : 440) : (minimum ? minWidth : 1170)
     const height = widget ? (minimum ? 330 : 520) : (minimum ? minHeight : 740)
     win.setSize(width, height)
