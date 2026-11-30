@@ -1,7 +1,6 @@
 package com.my.tutipal_back.learning.focus.service;
 
 import java.time.Clock;
-import java.time.Instant;
 import java.util.Optional;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -15,8 +14,9 @@ import com.my.tutipal_back.learning.focus.dto.FocusDtos.ConsentResponse;
 import com.my.tutipal_back.learning.focus.repository.FocusStore;
 
 /**
- * PT-90 AC-2: one consent per user for the current text version (app.focus.consent-version). Withdrawing deletes
- * the user's samples, states and consent in one transaction.
+ * PT-90 AC-2: one active consent per user for the current text version (app.focus.consent-version). PT-141 (PM
+ * 2026-11-30): consents are kept as history; withdrawing marks the consent withdrawn and deletes the user's samples
+ * and states in one transaction.
  */
 @Service
 public class FocusConsentService {
@@ -47,14 +47,12 @@ public class FocusConsentService {
         if (!properties.consentVersion().equals(version)) {
             throw new ApiException(HttpStatus.CONFLICT, "동의 문구가 바뀌었어요. 새로 고친 뒤 다시 확인해 주세요");
         }
-        Instant now = clock.instant();
-        store.saveConsent(userId, version, now);
-        return response(Optional.of(new FocusStore.Consent(version, now)));
+        return response(Optional.of(store.saveConsent(userId, version, clock.instant())));
     }
 
     @Transactional
     public void withdraw(long userId) {
-        store.deleteUserData(userId);
+        store.withdraw(userId, clock.instant());
     }
 
     private ConsentResponse response(Optional<FocusStore.Consent> consent) {
