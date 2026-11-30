@@ -12,6 +12,7 @@ import org.springframework.stereotype.Component;
 class AttendancePolicy {
 
     private final Duration lateAfter;
+    private final Duration retention;
     private final Clock clock;
 
     @Autowired
@@ -21,6 +22,7 @@ class AttendancePolicy {
 
     AttendancePolicy(AttendanceProperties properties, Clock clock) {
         this.lateAfter = properties.lateAfter();
+        this.retention = Duration.ofDays(properties.retentionDays());
         this.clock = clock;
     }
 
@@ -30,6 +32,16 @@ class AttendancePolicy {
 
     Instant now() {
         return clock.instant();
+    }
+
+    /** Classes that ended before this are past retention (their rows are or will be deleted): not shown, 410. */
+    Instant retainedSince() {
+        return clock.instant().minus(retention);
+    }
+
+    /** Past retention: the class ended before {@link #retainedSince()}. Running classes never are. */
+    boolean expired(Instant sessionEndedAt) {
+        return sessionEndedAt != null && sessionEndedAt.isBefore(retainedSince());
     }
 
     AttendanceStatus status(Instant sessionStart, Instant firstJoinedAt) {

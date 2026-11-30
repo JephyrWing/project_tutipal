@@ -47,7 +47,7 @@ class AttendanceServiceTest {
     private final Presence presence = mock(Presence.class);
     private final AttendanceProperties properties = AttendanceProperties.defaults();
     private final AttendanceService service = new AttendanceService(store,
-            new AttendancePolicy(properties, Clock.fixed(NOW, ZoneOffset.UTC)), properties, sessions, users, presence);
+            new AttendancePolicy(properties, Clock.fixed(NOW, ZoneOffset.UTC)), sessions, users, presence);
 
     @Test
     void rosterListsPresentLateAbsentAndRemovedStudents() {
