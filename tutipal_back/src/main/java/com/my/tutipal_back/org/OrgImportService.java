@@ -203,6 +203,8 @@ public class OrgImportService {
     /**
      * 다시 분류하기 전에 이 파일이 가리키는 기존 명단 행 · 강좌 행을 잠근다 (명단 → 강좌 순, OrgRosterService 와 같은 순서).
      * 그래서 지문 비교와 쓰기 사이에 다른 관리자가 같은 행을 고쳐 덮어쓰이는 일이 없다 (그 요청은 이 반영이 끝날 때까지 기다림).
+     * 순서: 번호별 advisory 잠금(해시 순) → 명단 행 → 강좌 행. 혹시 다른 경로와 겹쳐 유일 제약에 걸리면 전역 처리기가 409 로
+     * 바꾸고 트랜잭션 전체가 되돌려진다.
      */
     private void lockReferencedRows(long orgId, ImportKind kind, List<SourceRow> sources) {
         Set<String> memberIds = new TreeSet<>();
@@ -219,6 +221,16 @@ public class OrgImportService {
         }
         memberIds.remove("");
         courseIds.remove("");
+        // 아직 없는 번호는 잠글 행이 없다: 같은 기관 · 같은 번호를 만드는 다른 반영과 줄을 세우려고 번호마다 트랜잭션 advisory
+        // 잠금을 먼저 잡는다. 뒤에 온 반영은 앞 반영이 끝난 뒤 다시 분류하므로 CREATE 가 아니게 되어 409 (중복 키 오류 대신).
+        Set<String> keys = new TreeSet<>();
+        for (String id : memberIds) {
+            keys.add("org-import:" + orgId + ":member:" + id);
+        }
+        for (String id : courseIds) {
+            keys.add("org-import:" + orgId + ":course:" + id);
+        }
+        importStore.lockImportKeys(keys);
         importStore.lockMembersByExternalId(orgId, memberIds);
         importStore.lockCoursesByExternalId(orgId, courseIds);
     }

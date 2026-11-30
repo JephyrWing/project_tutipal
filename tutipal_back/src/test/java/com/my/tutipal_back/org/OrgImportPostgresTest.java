@@ -238,6 +238,49 @@ class OrgImportPostgresTest {
     }
 
     @Test
+    void twoBatchesCreatingTheSameNewNumberRaceToOne200AndOne409() throws Exception {
+        for (ImportKind kind : List.of(ImportKind.MEMBERS, ImportKind.COURSES)) {
+            String file = kind == ImportKind.MEMBERS ? MEMBERS + "NEW-1,새 학생,STUDENT\n"
+                    : COURSES + "NEW-C,새 강좌,수학,,,,,,,\n";
+            ImportBatch first = upload(ADMIN, org, kind, file);
+            ImportBatch second = upload(ADMIN, org, kind, file);
+            assertThat(first.rows().getFirst().action()).isEqualTo(ImportAction.CREATE);
+            assertThat(second.rows().getFirst().action()).isEqualTo(ImportAction.CREATE);
+            CountDownLatch start = new CountDownLatch(1);
+            ExecutorService pool = Executors.newFixedThreadPool(2);
+            try {
+                List<Future<String>> results = new ArrayList<>();
+                for (long batchId : List.of(first.id(), second.id())) {
+                    results.add(pool.submit(() -> {
+                        start.await();
+                        try {
+                            commit(batchId);
+                            return "200";
+                        } catch (ApiException e) {
+                            return e.getStatus().value() + ":" + e.getMessage();
+                        }
+                    }));
+                }
+                start.countDown();
+                List<String> outcomes = new ArrayList<>();
+                for (Future<String> f : results) {
+                    outcomes.add(f.get());
+                }
+                assertThat(outcomes).as(kind.name()).containsOnlyOnce("200");
+                assertThat(outcomes).as(kind.name()).anySatisfy(o -> assertThat(o).startsWith("409:")
+                        .contains("미리보기 뒤에"));
+            } finally {
+                pool.shutdownNow();
+            }
+        }
+        assertThat(count("SELECT count(*) FROM org_members WHERE org_id = ? AND external_id = 'NEW-1'", org))
+                .isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM courses WHERE org_id = ? AND external_id = 'NEW-C'", org))
+                .isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM import_batches WHERE status = 'COMMITTED'")).isEqualTo(2);
+    }
+
+    @Test
     void errorRowsExpiryAndRosterChangesAre409AndWriteNothing() {
         ImportBatch withError = upload(ADMIN, org, ImportKind.MEMBERS, MEMBERS + "S-1,학생,STUDENT\nA-1,관리자,ADMIN\n");
         assertThat(withError.committable()).isFalse();

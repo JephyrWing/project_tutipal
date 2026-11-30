@@ -145,6 +145,21 @@ class OrgImportStore {
 
     // ---- 반영 전 잠금 (OrgStore 와 같은 순서: 명단 행 → 강좌 행, 각각 id 순) ----
 
+    /**
+     * 트랜잭션 advisory 잠금 (커밋 · 롤백 때 풀림). 교착을 피하려고 키의 해시 값 순서로 잡는다 (서로 다른 키가 같은 해시면
+     * 한 번만 잡힘).
+     */
+    void lockImportKeys(Collection<String> keys) {
+        if (keys.isEmpty()) {
+            return;
+        }
+        List<Long> hashes = jdbc.queryForList("SELECT DISTINCT hashtextextended(k, 0) AS h FROM unnest(?::text[]) k"
+                + " ORDER BY h", Long.class, (Object) keys.toArray(String[]::new));
+        for (Long hash : hashes) {
+            jdbc.queryForList("SELECT pg_advisory_xact_lock(?)::text", String.class, hash);
+        }
+    }
+
     /** 이 번호들의 명단 행을 잠근다. 잠근 뒤 다시 분류하므로 그 사이 다른 관리자의 수정과 겹치지 않는다. */
     void lockMembersByExternalId(long orgId, Collection<String> externalIds) {
         if (externalIds.isEmpty()) {
