@@ -16,15 +16,15 @@ public class LearningResultsStore {
     private static final String FROM = """
         FROM quiz_answers a JOIN quizzes q ON q.id=a.quiz_id
         JOIN study_sessions s ON s.id=q.session_id
-        JOIN session_participants p ON p.session_id=s.id AND p.user_id=a.user_id
-        WHERE a.user_id=? AND p.role='STUDENT' AND s.status <> 'CANCELLED'
+        LEFT JOIN session_participants p ON p.session_id=s.id AND p.user_id=a.user_id
+        WHERE a.user_id=? AND (p.role='STUDENT' OR p.user_id IS NULL) AND s.status <> 'CANCELLED'
         """;
     private static final String VERDICT = "CASE WHEN a.graded_by IS NULL OR a.correct IS NULL THEN 'PENDING' "
             + "WHEN a.correct THEN 'CORRECT' ELSE 'INCORRECT' END";
     private final JdbcTemplate jdbc;
     public LearningResultsStore(JdbcTemplate jdbc) { this.jdbc = jdbc; }
 
-    public record HistoryRow(Item item, boolean sessionEnded) {}
+    public record HistoryRow(Item item, boolean sessionEnded, boolean currentStudent) {}
 
     public List<SessionOption> sessions(long userId) {
         return jdbc.query("SELECT DISTINCT s.id,s.title " + FROM + " ORDER BY s.title,s.id",
@@ -49,10 +49,10 @@ public class LearningResultsStore {
         return jdbc.query("""
             SELECT a.id,q.id,s.id,s.title,s.topic,q.type,q.question,q.choices,
                    a.choice_index,a.text,a.created_at,s.ended_at IS NOT NULL,
-            """ + VERDICT + " " + FROM + where + " ORDER BY a.created_at DESC,a.id DESC LIMIT ? OFFSET ?",
+            """ + VERDICT + ", p.user_id IS NOT NULL " + FROM + where + " ORDER BY a.created_at DESC,a.id DESC LIMIT ? OFFSET ?",
             (rs, n) -> new HistoryRow(new Item(rs.getLong(1),rs.getLong(2),rs.getLong(3),rs.getString(4),rs.getString(5),
                 rs.getString(6),rs.getString(7),choices(rs.getArray(8)),rs.getObject(9,Integer.class),
-                rs.getString(10),rs.getTimestamp(11).toInstant(),rs.getString(13)), rs.getBoolean(12)), args.toArray());
+                rs.getString(10),rs.getTimestamp(11).toInstant(),rs.getString(13)), rs.getBoolean(12), rs.getBoolean(14)), args.toArray());
     }
     private static List<String> choices(Array array) throws SQLException {
         if (array == null) return List.of();

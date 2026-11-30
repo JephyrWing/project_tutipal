@@ -76,7 +76,7 @@ class LearningResultsWebTest {
     @Test void principalCannotBeSpoofedAndOnlyAllowListedFieldsAreReturned() throws Exception {
         when(store.count(7L,null,"ALL")).thenReturn(21L);
         when(store.list(7L,null,"ALL",20,0L)).thenReturn(List.of(new HistoryRow(new Item(1,2,3,"수업","수학","CHOICE",
-            "질문",List.of("가","나"),0,null,Instant.parse("2026-11-25T00:00:00Z"),"CORRECT"), true)));
+            "질문",List.of("가","나"),0,null,Instant.parse("2026-11-25T00:00:00Z"),"CORRECT"), true, true)));
         mvc.perform(get("/api/learning-results?userId=99").session(login()))
             .andExpect(status().isOk()).andExpect(jsonPath("$.totalCount").value(21))
             .andExpect(jsonPath("$.totalPages").value(2)).andExpect(jsonPath("$.items[0].choiceIndex").value(0))
@@ -114,7 +114,7 @@ class LearningResultsWebTest {
     void eligibilityComesFromSharedCheckForTheAuthenticatedOwner(Reason reason) throws Exception {
         when(store.count(7L,null,"ALL")).thenReturn(1L);
         when(store.list(7L,null,"ALL",20,0L)).thenReturn(List.of(new HistoryRow(new Item(101,202,303,"수업","수학","TEXT",
-                "문제",List.of(),null,"내 답안",Instant.parse("2026-11-25T00:00:00Z"),"INCORRECT"), false)));
+                "문제",List.of(),null,"내 답안",Instant.parse("2026-11-25T00:00:00Z"),"INCORRECT"), false, true)));
         when(variants.check(7L,303L,202L)).thenReturn(new Eligibility(reason == null, reason));
         var result=mvc.perform(get("/api/learning-results?userId=99").session(login()))
                 .andExpect(status().isOk())

@@ -12,6 +12,7 @@ const PRACTICE_REASONS = {
   PENDING: '채점이 끝난 뒤 연습할 수 있어요.',
   NOT_WRONG: '오답으로 판정된 문항만 연습할 수 있어요.',
   SESSION_ENDED: '종료된 수업의 기록은 읽기 전용이에요.',
+  SESSION_LEFT: '나가거나 내보내진 수업의 기록은 읽기 전용이에요.',
 }
 const practiceReason = (reason) => Object.hasOwn(PRACTICE_REASONS, reason)
   ? PRACTICE_REASONS[reason] : '이 문항의 연습 가능 여부를 확인하지 못했어요.'
@@ -71,7 +72,7 @@ export default function LearningResultsPage() {
         <h1>내 제출 기록</h1>
         <button className="btn" onClick={() => { setPracticeNotice(''); refresh() }}>새로고침</button>
       </header>
-      <p className="muted">진행 중인 수업과 종료할 때까지 참여한 수업의 내 제출 기록이에요. 종료된 수업의 기록은 읽기 전용이며, 정답·모범답안·해설·피드백은 표시하지 않아요.</p>
+      <p className="muted">진행 중이거나 종료·퇴장한 수업의 내 제출 기록이에요. 종료·퇴장한 수업의 기록은 읽기 전용이며, 정답·모범답안·해설·피드백은 표시하지 않아요.</p>
       {practiceNotice && <p role="alert" className="error-text">{practiceNotice}</p>}
       {capability === 'disabled' && <p className="muted">변형 연습 기능이 꺼져 있어요.</p>}
       {capability === 'unknown' && <p className="muted">변형 연습을 사용할 수 있는지 확인하지 못했어요. 새로고침해 주세요.</p>}

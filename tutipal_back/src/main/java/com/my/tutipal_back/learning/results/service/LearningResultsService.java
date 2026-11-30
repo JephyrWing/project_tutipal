@@ -14,6 +14,8 @@ import com.my.tutipal_back.learning.quiz.service.QuizVariantAccess;
 public class LearningResultsService {
     private static final LearningResultsPage.PracticeEligibility ENDED_SESSION =
             new LearningResultsPage.PracticeEligibility(false, "SESSION_ENDED");
+    private static final LearningResultsPage.PracticeEligibility LEFT_SESSION =
+            new LearningResultsPage.PracticeEligibility(false, "SESSION_LEFT");
     private final LearningResultsStore store;
     private final QuizVariantAccess variants;
     public LearningResultsService(LearningResultsStore store, QuizVariantAccess variants) {
@@ -33,6 +35,9 @@ public class LearningResultsService {
             var item = row.item();
             if (row.sessionEnded()) {
                 return item.withPracticeEligibility(ENDED_SESSION);
+            }
+            if (!row.currentStudent()) {
+                return item.withPracticeEligibility(LEFT_SESSION);
             }
             var eligibility = variants.check(userId, item.sessionId(), item.quizId());
             return item.withPracticeEligibility(new LearningResultsPage.PracticeEligibility(eligibility.eligible(),
