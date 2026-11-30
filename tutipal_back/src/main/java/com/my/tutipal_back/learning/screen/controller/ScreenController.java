@@ -1,7 +1,5 @@
 package com.my.tutipal_back.learning.screen.controller;
 
-import java.util.Map;
-
 import jakarta.validation.Valid;
 
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -31,6 +29,6 @@ public class ScreenController {
         if (me == null) throw new com.my.tutipal_back.common.exception.ApiException(
                 org.springframework.http.HttpStatus.UNAUTHORIZED, "로그인이 필요해요");
         long userId = Long.parseLong(me.getName());
-        return request.automatic() ? service.analyze(userId, request) : Map.of("text", service.describe(userId, request));
+        return request.automatic() ? service.analyze(userId, request) : service.describeResult(userId, request);
     }
 }

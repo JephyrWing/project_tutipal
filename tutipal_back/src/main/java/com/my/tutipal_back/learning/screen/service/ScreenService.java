@@ -73,7 +73,7 @@ public class ScreenService {
                     ScreenResponse result = ScreenResultParser.parse(ai.complete(policy(SUMMARY_SYSTEM, hidden),
                             List.of(new AiClient.Message("user", "지금 화면을 요약하고 상세히 설명해 줘", List.of(image))), true));
                     recheck(userId, req, hidden);
-                    return result;
+                    return ScreenOutputGuard.apply(result, hidden);
                 });
             });
         } finally {
@@ -101,28 +101,33 @@ public class ScreenService {
     }
 
     /** 이미지 검사 → (질문 유무로 기능을 골라) 사용자 한도 예약 → GPU 자리 대기 → 모델 호출. */
-    public String describe(long userId, ScreenRequest req) {
-        if (req.automatic()) return analyze(userId, req).text();
+    public record ManualScreenResult(String text, String reason) {}
+    public String describe(long userId, ScreenRequest req) { return describeResult(userId, req).text(); }
+    public ManualScreenResult describeResult(long userId, ScreenRequest req) {
+        if (req.automatic()) {
+            var result = analyze(userId, req);
+            return new ManualScreenResult(result.text(), result.reason());
+        }
         hideAnswers(userId, req);
         String image = checkImage(req.image());
         String user = req.question().strip();
         List<AiClient.Message> messages = List.of(new AiClient.Message("user", user, List.of(image)));
         var ticket = quota.reserve(userId, AiFeature.SCREEN_MANUAL);
-        String out;
+        ManualScreenResult out;
         try {
             out = slots.run(() -> {
                 boolean hidden = hideAnswers(userId, req);
                 return ticket.run(() -> {
                     String answer = ai.complete(policy(QUESTION_SYSTEM, hidden), messages, false);
                     recheck(userId, req, hidden);
-                    return answer;
+                    return ScreenOutputGuard.manualResult(answer, hidden);
                 });
             });
         } finally {
             ticket.releaseIfUnused();
         }
-        out = out.strip();
-        return out.length() <= MAX_ANSWER ? out : out.substring(0, MAX_ANSWER);
+        String text = out.text().strip();
+        return new ManualScreenResult(text.length() <= MAX_ANSWER ? text : text.substring(0, MAX_ANSWER), out.reason());
     }
 
     /** 신뢰 경계: base64 가 맞고, 앞부분이 JPEG/PNG 인지 확인 (아무 데이터나 비전 모델에 넘기지 않게). */
