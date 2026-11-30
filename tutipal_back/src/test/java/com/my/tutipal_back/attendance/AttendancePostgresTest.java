@@ -238,6 +238,19 @@ class AttendancePostgresTest {
     }
 
     @Test
+    void scheduledOrgRoomStartsAtItsScheduledTimeNotWhenTheRoomOpened() {
+        // PT-134 org rooms open a few minutes early; the LATE rule must count from scheduled_at.
+        Instant scheduled = NOW.minus(Duration.ofMinutes(50));
+        jdbc.update("UPDATE study_sessions SET scheduled_at = ?, scheduled_end_at = ? WHERE id = ?", time(scheduled),
+                time(scheduled.plus(Duration.ofMinutes(50))), SESSION);
+
+        assertThat(store.sessionTimes(SESSION).orElseThrow().startedAt()).isEqualTo(scheduled);
+        // A personal room (no schedule) still starts when it was opened.
+        assertThat(store.sessionTimes(ENDED_RECENT).orElseThrow().startedAt())
+                .isEqualTo(NOW.minus(Duration.ofDays(10)));
+    }
+
+    @Test
     void historyShowsOwnClassesWithinRetentionOnly() {
         jdbc.update("INSERT INTO session_attendance(session_id,user_id,first_joined_at,last_seen_at,dwell_seconds,"
                 + "updated_at) VALUES (?,?,?,?,300,now()),(?,?,?,?,300,now())",
