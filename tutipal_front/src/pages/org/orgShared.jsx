@@ -68,7 +68,7 @@ export function ClaimCodeReveal({ issued, onClose, filename = 'tutipal-claim-cod
         <thead><tr><th>이름</th><th>역할</th><th>연결 코드</th><th>만료</th><th>복사</th></tr></thead>
         <tbody>
           {issued.map((row) => (
-            <tr key={`${row.displayName}:${row.code}`}>
+            <tr key={row.memberId ?? `${row.displayName}:${row.code}`}>
               <td>{row.displayName}</td>
               <td>{ROLE_LABEL[row.orgRole] ?? row.orgRole ?? '-'}</td>
               <td><code className="org-code" aria-label={`${row.displayName} 연결 코드`}>{row.code}</code></td>

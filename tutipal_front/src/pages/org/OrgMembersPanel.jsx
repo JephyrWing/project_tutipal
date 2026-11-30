@@ -31,9 +31,11 @@ export default function OrgMembersPanel({ orgId }) {
     }
   }
 
-  const addCode = (member, claimCode) => setIssued((list) => [...list, {
-    ...claimCode, displayName: member.displayName, orgRole: member.orgRole, externalId: member.externalId,
-  }])
+  // 재발급하면 이전 코드는 서버에서 무효가 되므로 같은 사람의 코드는 새 코드로 바꿔 둔다 (지난 코드를 전달하지 않게).
+  const addCode = (member, claimCode) => setIssued((list) => [
+    ...list.filter((row) => row.memberId !== member.id),
+    { ...claimCode, memberId: member.id, displayName: member.displayName, orgRole: member.orgRole, externalId: member.externalId },
+  ])
 
   function reissue(member) {
     if (!window.confirm(`${member.displayName} 님의 연결 코드를 새로 만들까요? 이전 코드는 더 쓸 수 없어요.`)) return
@@ -42,7 +44,10 @@ export default function OrgMembersPanel({ orgId }) {
 
   function remove(member) {
     if (!window.confirm(`${member.displayName} 님을 명단에서 뺄까요? 강좌 명단에서도 빠져요.`)) return
-    void run(() => api.remove(member.id), () => setNotice(`${member.displayName} 님을 명단에서 뺐어요.`))
+    void run(() => api.remove(member.id), () => {
+      setIssued((list) => list.filter((row) => row.memberId !== member.id))
+      setNotice(`${member.displayName} 님을 명단에서 뺐어요.`)
+    })
   }
 
   return (
