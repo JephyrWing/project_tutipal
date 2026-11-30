@@ -99,6 +99,9 @@ public class StudySessionService {
         if (session.isEnded()) {
             throw new ApiException(HttpStatus.GONE, "이미 닫힌 방이에요");
         }
+        if (!session.isOrgSession() && participants.isRejoinBlocked(session.getId(), userId)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "선생님이 내보낸 수업에는 다시 참여할 수 없어요");
+        }
         SessionParticipant me = existing
                 .orElseGet(() -> {
                     events.toTeacher(session.getId(), "joined", userId);
@@ -214,11 +217,12 @@ public class StudySessionService {
         return session.getId();
     }
 
-    /** PT-134 끝나지 않은 기관 수업에 학생을 넣는다 (명단 등록 · 코드 연결 뒤). 이미 참가자이거나 끝난 수업이면 false. */
+    /** PT-134 명단 등록·연결 뒤 학생을 추가한다. 강제퇴장된 회차는 건너뛰어 다른 회차의 추가를 계속한다. */
     @Transactional(propagation = Propagation.MANDATORY)
     public boolean addOrgStudent(Long sessionId, Long userId) {
         StudySession session = sessions.lockById(sessionId).orElse(null);
         if (session == null || !session.isOrgSession() || session.isEnded()
+                || participants.isRejoinBlocked(sessionId, userId)
                 || participants.findBySessionIdAndUserId(sessionId, userId).isPresent()) {
             return false;
         }
@@ -273,6 +277,10 @@ public class StudySessionService {
         StudySession session = sessions.lockById(sessionId).orElse(null);
         if (session == null || !session.isOrgSession() || session.isEnded()) {
             return false;
+        }
+        if (participants.isRejoinBlocked(sessionId, newOwnerId)) {
+            throw new ApiException(HttpStatus.CONFLICT,
+                    "강제퇴장된 계정은 이 회차의 담당 선생님이 될 수 없어요 (회차 ID: " + sessionId + ")");
         }
         if (session.getOwnerId().equals(newOwnerId)) {
             Optional<SessionParticipant> current = participants.findBySessionIdAndUserId(sessionId, newOwnerId);
@@ -363,7 +371,7 @@ public class StudySessionService {
         remove(me);
     }
 
-    /** FR-SES-07 선생님이 학생 내보내기. 내보낸 학생 화면에는 removed 알림. 다시 코드로 참여하는 것은 막지 않는다. */
+    /** FR-SES-07 교사가 내보낸 학생은 같은 수업에 다시 참여할 수 없다. 차단 저장과 참가 삭제를 함께 커밋한다. */
     @Transactional
     public void kick(Long teacherId, Long sessionId, Long studentId) {
         lockForHelp(sessionId);
@@ -373,6 +381,7 @@ public class StudySessionService {
         if (target.isTeacher()) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "선생님은 내보낼 수 없어요");
         }
+        participants.blockRejoin(sessionId, studentId);
         remove(target);
         events.toUser(studentId, "removed", sessionId);
     }
