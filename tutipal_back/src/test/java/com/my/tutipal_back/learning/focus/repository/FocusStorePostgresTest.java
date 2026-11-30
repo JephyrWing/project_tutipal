@@ -210,6 +210,131 @@ class FocusStorePostgresTest {
                 .isZero();
     }
 
+    // ------------------------------------------------------------------ PT-141 consent history (V35)
+
+    @Test
+    void withdrawalKeepsTheRowAndAReconsentAddsANewActiveRow() {
+        tx.executeWithoutResult(s -> store.withdraw(STUDENT, Instant.now()));
+        assertThat(store.consent(STUDENT)).isEmpty();
+
+        Instant again = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        FocusStore.Consent saved = tx.execute(s -> store.saveConsent(STUDENT, VERSION, again));
+
+        assertThat(saved).isEqualTo(new FocusStore.Consent(VERSION, again));
+        assertThat(store.consent(STUDENT)).contains(saved);
+        assertThat(jdbc.queryForList("SELECT CASE WHEN withdrawn_at IS NULL THEN 'active' ELSE 'withdrawn' END"
+                + " FROM focus_consents WHERE user_id = ? ORDER BY id", String.class, STUDENT))
+                .containsExactly("withdrawn", "active");
+    }
+
+    @Test
+    void sameVersionKeepsTheRowAndANewVersionSupersedesIt() {
+        Instant first = store.consent(STUDENT).orElseThrow().consentedAt();
+
+        FocusStore.Consent same = tx.execute(s -> store.saveConsent(STUDENT, VERSION, Instant.now()));
+        assertThat(same.consentedAt()).as("same version keeps the original row").isEqualTo(first);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM focus_consents WHERE user_id = ?", Long.class, STUDENT))
+                .isEqualTo(1L);
+
+        Instant later = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        tx.executeWithoutResult(s -> store.saveConsent(STUDENT, "2099-01-01", later));
+
+        assertThat(store.consent(STUDENT)).contains(new FocusStore.Consent("2099-01-01", later));
+        assertThat(jdbc.queryForList("SELECT version || ':' || (superseded_at IS NOT NULL) FROM focus_consents"
+                + " WHERE user_id = ? ORDER BY id", String.class, STUDENT))
+                .containsExactly(VERSION + ":true", "2099-01-01:false");
+    }
+
+    @Test
+    void theDatabaseAllowsOneActiveConsentPerUser() {
+        assertThatThrownBy(() -> jdbc.update("INSERT INTO focus_consents(user_id,version,consented_at)"
+                + " VALUES (?,?,now())", STUDENT, "2099-01-01"))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update("UPDATE focus_consents SET withdrawn_at = now(), superseded_at = now()"
+                + " WHERE user_id = ?", STUDENT))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void concurrentConsentsEndWithOneActiveRow() throws Exception {
+        tx.executeWithoutResult(s -> store.withdraw(STUDENT, Instant.now()));
+        CyclicBarrier start = new CyclicBarrier(4);
+        List<Future<FocusStore.Consent>> runs = new ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            runs.add(pool.submit(() -> {
+                start.await(10, TimeUnit.SECONDS);
+                return tx.execute(s -> store.saveConsent(STUDENT, VERSION, Instant.now()));
+            }));
+        }
+        for (Future<FocusStore.Consent> run : runs) {
+            assertThat(run.get(20, TimeUnit.SECONDS).version()).isEqualTo(VERSION);
+        }
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM focus_consents WHERE user_id = ? AND withdrawn_at IS NULL"
+                + " AND superseded_at IS NULL", Long.class, STUDENT)).isEqualTo(1L);
+    }
+
+    @Test
+    void withdrawalDuringAVersionChangeWithdrawsTheNewConsent() throws Exception {
+        // Codex 차단: the new version's row was invisible to a withdrawal that waited on the old row's lock
+        CountDownLatch ran = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        Future<?> give = heldTransaction(() -> store.saveConsent(STUDENT, "2099-01-01", Instant.now()), ran, release);
+        assertThat(ran.await(10, TimeUnit.SECONDS)).isTrue();
+        Future<?> withdraw = pool.submit(() -> tx.executeWithoutResult(s -> store.withdraw(STUDENT, Instant.now())));
+
+        Thread.sleep(500);
+        assertThat(withdraw.isDone()).as("withdrawal waits for the running consent").isFalse();
+        release.countDown();
+        give.get(20, TimeUnit.SECONDS);
+        withdraw.get(20, TimeUnit.SECONDS);
+
+        assertThat(store.consent(STUDENT)).as("no consent stays active after the withdrawal").isEmpty();
+        assertThat(jdbc.queryForList("SELECT version || ':' || CASE WHEN withdrawn_at IS NOT NULL THEN 'withdrawn'"
+                + " WHEN superseded_at IS NOT NULL THEN 'superseded' ELSE 'active' END FROM focus_consents"
+                + " WHERE user_id = ? ORDER BY id", String.class, STUDENT))
+                .containsExactly(VERSION + ":superseded", "2099-01-01:withdrawn");
+    }
+
+    @Test
+    void consentDuringAWithdrawalWaitsAndEndsActive() throws Exception {
+        // Codex 주요: a give racing a withdrawal must not end in "active consent vanished"
+        CountDownLatch ran = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        Future<?> withdraw = heldTransaction(() -> store.withdraw(STUDENT, Instant.now()), ran, release);
+        assertThat(ran.await(10, TimeUnit.SECONDS)).isTrue();
+        Future<FocusStore.Consent> give = pool.submit(() ->
+                tx.execute(s -> store.saveConsent(STUDENT, VERSION, Instant.now())));
+
+        Thread.sleep(500);
+        assertThat(give.isDone()).as("consent waits for the running withdrawal").isFalse();
+        release.countDown();
+        withdraw.get(20, TimeUnit.SECONDS);
+
+        assertThat(give.get(20, TimeUnit.SECONDS).version()).isEqualTo(VERSION);
+        assertThat(store.consent(STUDENT)).isPresent();
+    }
+
+    @Test
+    void existingConsentsStayActiveAfterV35() {
+        Flyway flyway = Flyway.configure().dataSource(dataSource).cleanDisabled(false).load();
+        try {
+            flyway.clean();
+            Flyway.configure().dataSource(dataSource).target("30").load().migrate();
+            jdbc.update("INSERT INTO users(id,created_at,updated_at,name,provider,provider_id,role)"
+                    + " VALUES (?,now(),now(),'synthetic','dev','focus-upgrade','USER')", STUDENT);
+            jdbc.update("INSERT INTO focus_consents(user_id,version,consented_at) VALUES (?,?,now())", STUDENT, VERSION);
+
+            flyway.migrate();
+
+            assertThat(new JdbcFocusStore(jdbc).consent(STUDENT)).map(FocusStore.Consent::version).contains(VERSION);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM focus_consents WHERE id IS NOT NULL", Long.class))
+                    .isEqualTo(1L);
+        } finally {
+            flyway.clean();
+            flyway.migrate();
+        }
+    }
+
     // ------------------------------------------------------------------ consent row lock vs withdrawal
 
     @Test
@@ -237,7 +362,7 @@ class FocusStorePostgresTest {
         Future<?> write = pool.submit(() -> tx.executeWithoutResult(s ->
                 writer.saveSamples(STUDENT, SESSION, List.of(sample(MINUTE)))));
         assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue();
-        Future<?> withdraw = pool.submit(() -> tx.executeWithoutResult(s -> store.deleteUserData(STUDENT)));
+        Future<?> withdraw = pool.submit(() -> tx.executeWithoutResult(s -> store.withdraw(STUDENT, Instant.now())));
 
         Thread.sleep(700);
         assertThat(withdraw.isDone()).as("withdrawal waits for the FOR SHARE lock").isFalse();
@@ -247,8 +372,10 @@ class FocusStorePostgresTest {
 
         assertThat(jdbc.queryForObject("SELECT count(*) FROM focus_samples WHERE user_id = ?", Long.class, STUDENT))
                 .isZero();
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM focus_consents WHERE user_id = ?", Long.class, STUDENT))
-                .isZero();
+        // PT-141: the consent is kept as a withdrawn row, no active consent remains
+        assertThat(store.consent(STUDENT)).isEmpty();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM focus_consents WHERE user_id = ? AND withdrawn_at"
+                + " IS NOT NULL", Long.class, STUDENT)).isEqualTo(1L);
     }
 
     @Test
@@ -273,7 +400,7 @@ class FocusStorePostgresTest {
         Future<FocusRecorder.SaveResult> write = pool.submit(() -> tx.execute(s ->
                 writer.saveState(STUDENT, SESSION, FocusState.FOCUS, "v", MINUTE)));
         assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue();
-        Future<?> withdraw = pool.submit(() -> tx.executeWithoutResult(s -> store.deleteUserData(STUDENT)));
+        Future<?> withdraw = pool.submit(() -> tx.executeWithoutResult(s -> store.withdraw(STUDENT, Instant.now())));
         Thread.sleep(700);
         assertThat(withdraw.isDone()).isFalse();
         release.countDown();
@@ -285,7 +412,7 @@ class FocusStorePostgresTest {
 
     @Test
     void writeAfterACommittedWithdrawalIs403AndStoresNothing() {
-        tx.executeWithoutResult(s -> store.deleteUserData(STUDENT));
+        tx.executeWithoutResult(s -> store.withdraw(STUDENT, Instant.now()));
         FocusRecorder writer = recorder(store);
 
         assertThatThrownBy(() -> tx.executeWithoutResult(s ->
@@ -331,7 +458,7 @@ class FocusStorePostgresTest {
                     }),
                     pool.submit(() -> {
                         start.await(10, TimeUnit.SECONDS);
-                        tx.executeWithoutResult(s -> store.deleteUserData(STUDENT));
+                        tx.executeWithoutResult(s -> store.withdraw(STUDENT, Instant.now()));
                         return null;
                     }),
                     pool.submit(() -> {

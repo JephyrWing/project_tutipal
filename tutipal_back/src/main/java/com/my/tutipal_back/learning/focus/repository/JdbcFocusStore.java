@@ -19,6 +19,11 @@ import com.my.tutipal_back.learning.focus.FocusState;
 public class JdbcFocusStore implements FocusStore {
 
     private static final String EXPIRED_SESSIONS = "SELECT id FROM study_sessions WHERE ended_at < ?";
+    /** PT-141 active consent (V35 uk_focus_consents_active predicate). Leading space for concatenation. */
+    private static final String ACTIVE = " withdrawn_at IS NULL AND superseded_at IS NULL";
+
+    private record ActiveConsent(long id, Consent consent) {
+    }
 
     private final JdbcTemplate jdbc;
 
@@ -80,30 +85,45 @@ public class JdbcFocusStore implements FocusStore {
 
     @Override
     public Optional<Consent> consent(long userId) {
-        List<Consent> rows = jdbc.query("SELECT version, consented_at FROM focus_consents WHERE user_id = ?",
-                (rs, n) -> new Consent(rs.getString("version"), instant(rs, "consented_at")), userId);
-        return rows.isEmpty() ? Optional.empty() : Optional.of(rows.getFirst());
+        return first(jdbc.query("SELECT version, consented_at FROM focus_consents WHERE user_id = ? AND" + ACTIVE,
+                JdbcFocusStore::consentRow, userId));
     }
 
     @Override
     public Optional<Consent> lockConsent(long userId) {
-        List<Consent> rows = jdbc.query("SELECT version, consented_at FROM focus_consents WHERE user_id = ? FOR SHARE",
-                (rs, n) -> new Consent(rs.getString("version"), instant(rs, "consented_at")), userId);
-        return rows.isEmpty() ? Optional.empty() : Optional.of(rows.getFirst());
+        return first(jdbc.query("SELECT version, consented_at FROM focus_consents WHERE user_id = ? AND" + ACTIVE
+                + " FOR SHARE", JdbcFocusStore::consentRow, userId));
     }
 
     @Override
-    public void saveConsent(long userId, String version, Instant consentedAt) {
-        jdbc.update("INSERT INTO focus_consents (user_id, version, consented_at) VALUES (?, ?, ?)"
-                        + " ON CONFLICT (user_id) DO UPDATE SET version = EXCLUDED.version,"
-                        + " consented_at = EXCLUDED.consented_at",
+    public Consent saveConsent(long userId, String version, Instant consentedAt) {
+        lockConsentChanges(userId);
+        List<ActiveConsent> active = jdbc.query("SELECT id, version, consented_at FROM focus_consents"
+                        + " WHERE user_id = ? AND" + ACTIVE + " FOR UPDATE",
+                (rs, n) -> new ActiveConsent(rs.getLong("id"), consentRow(rs, n)), userId);
+        if (!active.isEmpty()) {
+            ActiveConsent current = active.getFirst();
+            if (current.consent().version().equals(version)) {
+                return current.consent();
+            }
+            jdbc.update("UPDATE focus_consents SET superseded_at = ? WHERE id = ?", time(consentedAt), current.id());
+        }
+        int inserted = jdbc.update("INSERT INTO focus_consents (user_id, version, consented_at) VALUES (?, ?, ?)"
+                        + " ON CONFLICT (user_id) WHERE" + ACTIVE + " DO NOTHING",
                 userId, version, time(consentedAt));
+        if (inserted != 1) {
+            // unreachable while every consent change takes lockConsentChanges first
+            throw new IllegalStateException("active consent created outside lockConsentChanges");
+        }
+        return new Consent(version, consentedAt);
     }
 
     @Override
-    public void deleteUserData(long userId) {
-        // consent first: its row lock makes a running write (lockConsent) finish before the rows below are deleted
-        jdbc.update("DELETE FROM focus_consents WHERE user_id = ?", userId);
+    public void withdraw(long userId, Instant withdrawnAt) {
+        lockConsentChanges(userId);
+        // consent next: its row lock makes a running write (lockConsent) finish before the rows below are deleted
+        jdbc.update("UPDATE focus_consents SET withdrawn_at = ? WHERE user_id = ? AND" + ACTIVE,
+                time(withdrawnAt), userId);
         jdbc.update("DELETE FROM focus_samples WHERE user_id = ?", userId);
         jdbc.update("DELETE FROM focus_states WHERE user_id = ?", userId);
     }
@@ -141,6 +161,24 @@ public class JdbcFocusStore implements FocusStore {
         String state = rs.getString("state");
         return new StudentState(rs.getLong("user_id"), state == null ? null : FocusState.valueOf(state),
                 instant(rs, "updated_at"));
+    }
+
+    /**
+     * PT-141: serializes saveConsent and withdraw of one user until the transaction ends. Row locks alone are not
+     * enough: a withdrawal waiting on the old row of a version change would miss the new row inserted in the same
+     * transaction (Codex review). Only these two paths take it, so it cannot deadlock with lockConsent (FOR SHARE)
+     * or account withdrawal.
+     */
+    private void lockConsentChanges(long userId) {
+        jdbc.query("SELECT pg_advisory_xact_lock(hashtextextended('focus_consent', ?))", rs -> null, userId);
+    }
+
+    private static Consent consentRow(ResultSet rs, int row) throws SQLException {
+        return new Consent(rs.getString("version"), instant(rs, "consented_at"));
+    }
+
+    private static <T> Optional<T> first(List<T> rows) {
+        return rows.isEmpty() ? Optional.empty() : Optional.of(rows.getFirst());
     }
 
     private static Instant instant(ResultSet rs, String column) throws SQLException {

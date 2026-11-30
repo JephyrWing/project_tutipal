@@ -19,7 +19,8 @@ import com.my.tutipal_back.learning.focus.repository.FocusStore;
 
 /**
  * PT-90 AC-2: consent is stored per user with the current version (app.focus.consent-version) and time; another
- * version is 409; withdrawing deletes the user's samples, states and consent at once.
+ * version is 409; withdrawing deletes the user's samples and states at once. PT-141: consents are history — a
+ * withdrawal or a newer version closes the row instead of deleting or overwriting it.
  */
 class FocusConsentServiceTest {
 
@@ -78,17 +79,44 @@ class FocusConsentServiceTest {
     }
 
     @Test
-    void givingConsentAgainUpdatesTheTime() {
+    void givingConsentAgainKeepsTheOriginalRecord() {
         service.give(ME, "2026-11-26");
         clock.advance(Duration.ofDays(1));
 
         ConsentResponse again = service.give(ME, "2026-11-26");
 
-        assertThat(again.consentedAt()).isEqualTo(NOW.plus(Duration.ofDays(1)));
+        // PT-141: the first agreement stays the record; nothing is overwritten
+        assertThat(again.consentedAt()).isEqualTo(NOW);
+        assertThat(again.consented()).isTrue();
+        assertThat(store.closedConsents(ME)).isEmpty();
     }
 
     @Test
-    void withdrawingDeletesSamplesStatesAndConsentOfThatUserOnly() {
+    void consentForTheNewTextSupersedesTheOldVersion() {
+        store.seedConsent(ME, "2025-01-01", NOW);
+
+        ConsentResponse given = service.give(ME, "2026-11-26");
+
+        assertThat(given.consented()).isTrue();
+        assertThat(store.closedConsents(ME)).containsExactly("2025-01-01:superseded");
+    }
+
+    @Test
+    void withdrawingKeepsTheConsentAsHistoryAndAllowsConsentingAgain() {
+        service.give(ME, "2026-11-26");
+        service.withdraw(ME);
+
+        assertThat(store.closedConsents(ME)).containsExactly("2026-11-26:withdrawn");
+        assertThat(service.current(ME).consented()).isFalse();
+
+        clock.advance(Duration.ofHours(1));
+        ConsentResponse again = service.give(ME, "2026-11-26");
+        assertThat(again.consentedAt()).isEqualTo(NOW.plus(Duration.ofHours(1)));
+        assertThat(service.current(ME).consented()).isTrue();
+    }
+
+    @Test
+    void withdrawingDeletesSamplesAndStatesAndClosesTheConsentOfThatUserOnly() {
         store.seedConsent(ME, "2026-11-26", NOW);
         store.seedConsent(OTHER, "2026-11-26", NOW);
         store.seedSample(10L, ME, new FocusStore.Sample(NOW, "code.exe", "ide", 1, 1));

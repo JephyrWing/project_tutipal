@@ -91,4 +91,12 @@ class AccountCleanupTest {
 
         assertThat(open).contains("owner_id = :u").contains("ended_at is null");
     }
+
+    @Test
+    void unopenedOrgRoomsAreLeftToTheTeacherGrace() {
+        // PT-146: SCHEDULED org rooms wait for a new teacher (OrgWithdrawal) instead of being ended by the withdrawal
+        String open = statementsOfAWithdrawal().get(1);
+
+        assertThat(open).contains("and not (org_id is not null and status = 'scheduled')");
+    }
 }

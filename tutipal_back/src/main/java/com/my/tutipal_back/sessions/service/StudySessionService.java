@@ -241,15 +241,48 @@ public class StudySessionService {
     }
 
     /**
+     * PT-146 담당 선생님이 없어진 강좌의 아직 열리지 않은(SCHEDULED) 회차: 이전 방장의 TEACHER 참가만 지운다 (그 사람은 더는
+     * 수업 준비 화면에 들어오지 못한다). owner_id 는 그대로 두고, 새 담당 선생님이 정해지면 {@link #transferOrgOwner} 가
+     * 넘긴다. 열린 수업 · 끝난 수업 · 개인 수업이면 아무것도 하지 않고 false.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean detachScheduledOwner(Long sessionId) {
+        StudySession session = sessions.lockById(sessionId).orElse(null);
+        if (session == null || !session.isOrgSession() || !session.isScheduled()) {
+            return false;
+        }
+        Long owner = session.getOwnerId();
+        Optional<SessionParticipant> teacher = participants.findBySessionIdAndUserId(sessionId, owner)
+                .filter(SessionParticipant::isTeacher);
+        teacher.ifPresent(p -> {
+            participants.delete(p);
+            publisher.publishEvent(new ParticipantRemoved(sessionId, owner));
+            events.toUser(owner, "removed", sessionId);
+        });
+        return teacher.isPresent();
+    }
+
+    /**
      * PT-134 끝나지 않은 기관 수업의 방장을 넘긴다 (강좌 담당 선생님이 바뀔 때, 새 방장 = 새 담당 선생님). 이전 방장의 TEACHER 참가는
-     * 지우고 새 방장을 TEACHER 로 둔다. 끝난 수업 · 개인 수업 · 같은 사람이면 아무것도 하지 않고 false.
+     * 지우고 새 방장을 TEACHER 로 둔다. 끝난 수업 · 개인 수업이면 아무것도 하지 않고 false. 같은 사람이면 TEACHER 참가가
+     * 있는지만 본다: PT-146 유예에서 {@link #detachScheduledOwner} 로 빠졌던 같은 선생님이 다시 담당이 되면 복원하고 true,
+     * 이미 있으면 false.
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public boolean transferOrgOwner(Long sessionId, Long newOwnerId) {
         StudySession session = sessions.lockById(sessionId).orElse(null);
-        if (session == null || !session.isOrgSession() || session.isEnded()
-                || session.getOwnerId().equals(newOwnerId)) {
+        if (session == null || !session.isOrgSession() || session.isEnded()) {
             return false;
+        }
+        if (session.getOwnerId().equals(newOwnerId)) {
+            Optional<SessionParticipant> current = participants.findBySessionIdAndUserId(sessionId, newOwnerId);
+            if (current.filter(SessionParticipant::isTeacher).isPresent()) {
+                return false;
+            }
+            current.ifPresentOrElse(SessionParticipant::makeTeacher,
+                    () -> participants.save(new SessionParticipant(sessionId, newOwnerId, SessionRole.TEACHER)));
+            events.toSession(sessionId, "settings", sessionId);
+            return true;
         }
         Long previous = session.getOwnerId();
         participants.findBySessionIdAndUserId(sessionId, previous).filter(SessionParticipant::isTeacher)

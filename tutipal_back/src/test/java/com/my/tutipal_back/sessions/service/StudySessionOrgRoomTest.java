@@ -233,6 +233,38 @@ class StudySessionOrgRoomTest {
     }
 
     @Test
+    void graceDetachesOnlyTheTeacherOfAnUnopenedRoomAndTheSameTeacherCanComeBack() {
+        SessionParticipant teacher = new SessionParticipant(ORG_ROOM, TEACHER, SessionRole.TEACHER);
+        when(participants.findBySessionIdAndUserId(ORG_ROOM, TEACHER)).thenReturn(Optional.of(teacher));
+
+        // PT-146: owner_id stays, the TEACHER participation goes
+        assertThat(service.detachScheduledOwner(ORG_ROOM)).isTrue();
+        verify(participants).delete(teacher);
+        verify(publisher).publishEvent(new StudySessionService.ParticipantRemoved(ORG_ROOM, TEACHER));
+        verify(events).toUser(TEACHER, "removed", ORG_ROOM);
+        assertThat(orgRoom.getOwnerId()).isEqualTo(TEACHER);
+
+        // the same teacher is assigned again within the grace: the participation is restored
+        when(participants.findBySessionIdAndUserId(ORG_ROOM, TEACHER)).thenReturn(Optional.empty());
+        assertThat(service.detachScheduledOwner(ORG_ROOM)).isFalse();
+        assertThat(service.transferOrgOwner(ORG_ROOM, TEACHER)).isTrue();
+        assertThat(saved).extracting(SessionParticipant::getUserId, SessionParticipant::getRole)
+                .containsExactly(org.assertj.core.groups.Tuple.tuple(TEACHER, SessionRole.TEACHER));
+        assertThat(orgRoom.getOwnerId()).isEqualTo(TEACHER);
+
+        // open, ended and personal rooms are never detached
+        orgRoom.open();
+        assertThat(service.detachScheduledOwner(ORG_ROOM)).isFalse();
+        assertThat(service.detachScheduledOwner(PERSONAL_ROOM)).isFalse();
+    }
+
+    @Test
+    void sameOwnerWithTheTeacherParticipationIsANoOp() {
+        assertThat(service.transferOrgOwner(ORG_ROOM, TEACHER)).isFalse();
+        assertThat(saved).isEmpty();
+    }
+
+    @Test
     void ownerTransferPromotesAnExistingStudent() {
         SessionParticipant student = new SessionParticipant(ORG_ROOM, STUDENT, SessionRole.STUDENT);
         when(participants.findBySessionIdAndUserId(ORG_ROOM, STUDENT)).thenReturn(Optional.of(student));

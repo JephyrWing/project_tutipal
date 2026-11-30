@@ -41,9 +41,13 @@ public class AccountCleanup {
                 .update();
     }
 
-    /** 이 사람이 연 세션 중 아직 안 끝난 것 (탈퇴 때 닫으려고). */
+    /**
+     * 이 사람이 연 세션 중 아직 안 끝난 것 (탈퇴 때 닫으려고). 아직 열리지 않은(SCHEDULED) 기관 회차는 뺀다: PT-146 에서
+     * OrgWithdrawal 이 담당 선생님 미지정 유예로 남겨 두고, 유예가 끝나면 스케줄러가 취소한다.
+     */
     public List<Long> openOwnedSessionIds(Long userId) {
-        return jdbc.sql("SELECT id FROM study_sessions WHERE owner_id = :u AND ended_at IS NULL ORDER BY id")
+        return jdbc.sql("SELECT id FROM study_sessions WHERE owner_id = :u AND ended_at IS NULL"
+                        + " AND NOT (org_id IS NOT NULL AND status = 'SCHEDULED') ORDER BY id")
                 .param("u", userId).query(Long.class).list();
     }
 

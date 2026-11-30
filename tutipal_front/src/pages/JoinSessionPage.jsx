@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { isQuotaError } from '../api/client'
 import { sessions } from '../api/sessions'
 import Mascot from '../components/Mascot'
@@ -65,6 +65,7 @@ export default function JoinSessionPage() {
             {lock.retryAt.toLocaleTimeString('ko-KR')}부터 다시 시도할 수 있어요.
           </p>
         )}
+        <Link className="btn-link" to="/orgs">학교 · 학원에서 받은 기관 코드 입력</Link>
       </form>
     </div>
   )
