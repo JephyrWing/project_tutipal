@@ -55,3 +55,26 @@ sandboxed Electron에서 실행하고 계정·수업·캡처·API·IPC를 모의
 실제 Spring/DB/모델에 위젯을 연결한 인수, OAuth·운영 배포·비전 정확성/정답 누출·GPU 즉시 취소는
 이번 모의 UI 검사만으로 통과 처리하지 않는다. Agent OFF 요약 미사용과 create 응답 유실의
 빈 대화 중복 가능성도 기존 한계다. 기존 환경/실env/서버/DB/모델·배포 설정·PT102 제품 파일은 변경하지 않는다.
+
+## PR115 최신 기준 재결합 · 2026-11-30
+
+기존 a567a13cd760fcfaeef05d0d8a5404ea47d7e7a7에 develop
+ a05304338a8bc2e78ac9c16bad849689c00d52e4, PR107
+ f4547a7c1cb85463f288a6611d7fabdb0b489161, PR109
+ 4fc6084a522177cda5b262ba0c277475e42dae24를 merge로 반영했다.
+ScreenService 설명 주석 충돌은 화면 요약·상세/구형 질문과 MODEL_NAME 설명을 모두 보존했다.
+자동 병합으로 중복된 WidgetPage sessions import는 하나로 정리했다.
+위젯 모의 수업 응답은 hideAnswers 필드를 제공하고 상세 UI의 일반 수업 라우트가
+정책 변경·실패용 라우트를 가리지 않도록 제거했다. 제품 권한 검사는 완화하지 않았다.
+
+Windows Node 24.22.3에서 프론트 단위 517/517, check/build 성공.
+Java 21 기존 Gradle 캐시에서 관련 Spring 44 suite/457 실행·통과, 실패/오류/skip 0 및 bootJar 성공.
+위젯 저장 모의 UI 11/11, 실제 Main/Preload 인증·선택 수명 모의 API UI 6/6 통과.
+최초 중복 import 빌드/UI 실패와 모의 수업 응답 누락 실패, 재실행 결과는
+D:/Tutipal/outputs/pt124-pr115-conflict 및 pt124-pr115-spring.log에 구분 보존한다.
+상세 정책 UI 최종 결과와 정확한 제출 SHA/원격 CI 상태는 Jira PT-124의
+PR115-CONFLICT-20261130-v1 실행 기록을 따른다.
+
+이 결합은 PR107/109의 PM 재검토나 원 PR의 develop 통합을 대체하지 않는다.
+고정 제품의 과거 DB 검사를 새 SHA의 실제 DB/모델 종단 통과로 승계하지 않으며,
+기존 취소·저장 경합은 미해결이다. PR123 검사 전용 후보와 모든 다른 worktree를 보존한다.

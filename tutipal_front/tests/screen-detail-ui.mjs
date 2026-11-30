@@ -59,7 +59,7 @@ try {
     const name=new URL(route.request().url()).pathname
     const json=(body,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(body)}).catch(()=>{})
     if(name==='/api/users/me')return json({id:1,role:'USER'})
-  if(name.startsWith('/api/sessions/'))return json({id:Number(name.split('/').at(-1)),myRole:'STUDENT',topic:'수학',ended:false})
+
   if(name==='/api/conversations')return json({id:'31'})
   if(name==='/api/auth/csrf')return json({headerName:'X-CSRF',token:'synthetic'})
     if(name==='/api/review/observe')return json({})

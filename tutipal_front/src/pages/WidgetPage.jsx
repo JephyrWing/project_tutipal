@@ -5,7 +5,7 @@ import { sessions } from '../api/sessions'
 import { createConversation, sendMessage } from '../api/conversations'
 import { reviewApi } from '../api/review'
 import { screenApi } from '../api/screen'
-import { sessions } from '../api/sessions'
+
 import { useSessionEvents } from '../api/realtime'
 import { streamChat } from '../api/tutor'
 import { createScreenAnalysis } from '../utils/screenAnalysis'

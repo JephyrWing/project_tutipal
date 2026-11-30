@@ -45,7 +45,7 @@ const server = await createServer({ root, configFile: false, plugins: [react(), 
       if (control.meCalls === control.holdMeAt) { control.authHeld.push(() => { if (!res.destroyed) json({ message: 'OLD AUTH FAILURE' }, 503) }); return }
       return json({ id: control.user, role: 'USER', name: 'synthetic' })
     }
-    if (p.startsWith('/api/sessions/')) return json({ id: Number(p.split('/').at(-1)), myRole: control.role, topic: '수학', ended: control.ended })
+    if (p.startsWith('/api/sessions/')) return json({ id: Number(p.split('/').at(-1)), myRole: control.role, topic: '수학', ended: control.ended, hideAnswers: false })
     if (p === '/api/review/observe') return json({})
     if (p === '/api/screen') return json({ schemaVersion: 1, status: 'ready', summary: control.summary, detail: 'PRIVATE_DETAIL', warnings: [], text: control.summary })
     let raw = ''
