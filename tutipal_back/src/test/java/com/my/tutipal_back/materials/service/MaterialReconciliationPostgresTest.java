@@ -388,7 +388,8 @@ class MaterialReconciliationPostgresTest {
         String lesson = "/api/sessions/" + LESSON_A;
         String material = "/api/materials/" + materialId;
         String postPath = "/api/posts/" + postId;
-        String body = "{\"title\":\"PT7 new entry\",\"body\":\"Synthetic body\"}";
+        String postBody = "{\"title\":\"PT7 new entry\",\"body\":\"Synthetic body\"}";
+        String noticeBody = "{\"title\":\"PT7 new notice\",\"body\":\"Synthetic body\",\"alert\":false}";
         var upload = new MockMultipartFile("file", "forbidden.txt", "text/plain", ORIGINAL);
 
         assertDenied(admin, get(lesson + "/materials"));
@@ -405,12 +406,12 @@ class MaterialReconciliationPostgresTest {
         verifyNoInteractions(chatAi);
 
         assertDenied(admin, get(lesson + "/notices"));
-        assertDenied(admin, post(lesson + "/notices").contentType(MediaType.APPLICATION_JSON).content(body));
+        assertDenied(admin, post(lesson + "/notices").contentType(MediaType.APPLICATION_JSON).content(noticeBody));
         assertDenied(admin, delete("/api/notices/" + noticeId));
 
         assertDenied(admin, get(lesson + "/posts"));
         assertDenied(admin, get(postPath));
-        assertDenied(admin, post(lesson + "/posts").contentType(MediaType.APPLICATION_JSON).content(body));
+        assertDenied(admin, post(lesson + "/posts").contentType(MediaType.APPLICATION_JSON).content(postBody));
         assertDenied(admin, post(postPath + "/comments").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"body\":\"PT7 new comment\"}"));
         assertDenied(admin, delete(postPath));
@@ -506,7 +507,10 @@ class MaterialReconciliationPostgresTest {
 
     private void assertDenied(MockHttpSession login, AbstractMockHttpServletRequestBuilder<?> requestBuilder)
             throws Exception {
-        mvc.perform(withCsrf(requestBuilder, login)).andExpect(status().isNotFound())
+        mvc.perform(withCsrf(requestBuilder, login))
+                .andExpect(result -> assertThat(result.getResponse().getStatus())
+                        .as("%s %s", result.getRequest().getMethod(), result.getRequest().getRequestURI())
+                        .isEqualTo(HttpStatus.NOT_FOUND.value()))
                 .andExpect(jsonPath("$.status").value(404));
     }
 
