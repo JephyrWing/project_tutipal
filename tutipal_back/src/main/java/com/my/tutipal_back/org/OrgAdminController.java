@@ -29,6 +29,7 @@ import com.my.tutipal_back.org.OrgDtos.Member;
 import com.my.tutipal_back.org.OrgDtos.NewMember;
 import com.my.tutipal_back.org.OrgDtos.Occurrence;
 import com.my.tutipal_back.org.OrgDtos.OccurrenceRequest;
+import com.my.tutipal_back.org.OrgDtos.OrgAlert;
 
 /**
  * PT-134 기관 관리자 API. 로그인만 필터가 확인하고(/api/** authenticated), 기관 권한은 서비스의 OrgAccess 가 확인한다
@@ -148,6 +149,14 @@ class OrgAdminController {
     public void cancelOccurrence(@AuthenticationPrincipal OAuth2User me, @PathVariable long orgId,
                                  @PathVariable long courseId, @PathVariable long sessionId) {
         service.cancelOccurrence(userId(me), orgId, courseId, sessionId);
+    }
+
+    // ---- 경고 (PT-146) ----
+
+    /** 담당 선생님이 없어 열리지 않은 회차가 곧 취소될 강좌들 (없으면 빈 배열). */
+    @GetMapping("/alerts")
+    public List<OrgAlert> alerts(@AuthenticationPrincipal OAuth2User me, @PathVariable long orgId) {
+        return service.alerts(userId(me), orgId);
     }
 
     // ---- 감사 기록 ----

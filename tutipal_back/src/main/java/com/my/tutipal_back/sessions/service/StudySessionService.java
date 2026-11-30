@@ -241,6 +241,28 @@ public class StudySessionService {
     }
 
     /**
+     * PT-146 담당 선생님이 없어진 강좌의 아직 열리지 않은(SCHEDULED) 회차: 이전 방장의 TEACHER 참가만 지운다 (그 사람은 더는
+     * 수업 준비 화면에 들어오지 못한다). owner_id 는 그대로 두고, 새 담당 선생님이 정해지면 {@link #transferOrgOwner} 가
+     * 넘긴다. 열린 수업 · 끝난 수업 · 개인 수업이면 아무것도 하지 않고 false.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean detachScheduledOwner(Long sessionId) {
+        StudySession session = sessions.lockById(sessionId).orElse(null);
+        if (session == null || !session.isOrgSession() || !session.isScheduled()) {
+            return false;
+        }
+        Long owner = session.getOwnerId();
+        Optional<SessionParticipant> teacher = participants.findBySessionIdAndUserId(sessionId, owner)
+                .filter(SessionParticipant::isTeacher);
+        teacher.ifPresent(p -> {
+            participants.delete(p);
+            publisher.publishEvent(new ParticipantRemoved(sessionId, owner));
+            events.toUser(owner, "removed", sessionId);
+        });
+        return teacher.isPresent();
+    }
+
+    /**
      * PT-134 끝나지 않은 기관 수업의 방장을 넘긴다 (강좌 담당 선생님이 바뀔 때, 새 방장 = 새 담당 선생님). 이전 방장의 TEACHER 참가는
      * 지우고 새 방장을 TEACHER 로 둔다. 끝난 수업 · 개인 수업 · 같은 사람이면 아무것도 하지 않고 false.
      */

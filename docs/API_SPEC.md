@@ -297,6 +297,16 @@ id는 모두 문자열. `Detail{id, topic, title, sessionId, messageCount, creat
 | GET | `/api/sessions/{id}/attendance` | 교사(끝난 수업 포함) | — | 200 `SessionAttendanceResponse{sessionId, startedAt, endedAt, lateAfterMinutes, students[]{userId, name, status, firstJoinedAt, lastLeftAt, dwellMinutes, inClass, participant}}` (결석 학생 포함, 나간 학생은 `participant=false`, 탈퇴 계정은 `탈퇴한 사용자`) | 403 학생, 404 참가자 아님, 410 보관 기간 지남 |
 | GET | `/api/users/me/attendance` | 로그인 | — | 200 `MyAttendanceResponse[]{sessionId, title, startedAt, endedAt, status, firstJoinedAt, dwellMinutes}` (내 학생 수업, 최근 시작 순 최대 100, 보관 기간 지난 수업 제외) | — |
 
+### 2.16 기관 경고 (PT-134 · PT-146)
+
+기관 관리자 API(`/api/orgs/{orgId}/admin/**`)는 로그인만 필터가 보고, 기관 권한은 서비스의 `OrgAccess`가 확인한다(그 기관의 ACTIVE `ORG_ADMIN`이 아니면 남의 기관 · 없는 기관 모두 403).
+PT-146 담당 선생님 유예(PM 2026-11-30): 강좌의 담당 선생님이 없어지면(명단에서 빠짐 · 담당 비움 · 연결하지 않은 선생님으로 바꿈 · 선생님 계정 탈퇴) 아직 열리지 않은(SCHEDULED) 회차를 바로 취소하지 않고 `app.org.teacher-grace`(3일) 동안 남긴다. 그동안 회차는 열리지 않고(학생 입장 불가) 이전 선생님의 준비 권한도 빠진다. 기간 안에 계정을 연결한 선생님이 담당이 되면 끝나지 않은 회차가 그 선생님에게 넘어가고, 아니면 스케줄러가 남은 SCHEDULED 회차를 CANCELLED로 닫는다(감사 `OCCURRENCE_CANCELLED`, 같은 시각에 다시 만들 수 있음). 열린 수업은 방장 그대로다.
+
+| 메서드 | 경로 | 권한 | 요청 | 응답 | 주요 오류 |
+| --- | --- | --- | --- | --- | --- |
+| GET | `/api/orgs/{orgId}/admin/alerts` | 그 기관 `ORG_ADMIN` | — | 200 `OrgAlert[]{type, courseId, courseTitle, missingSince, deleteAt, affectedOccurrences, nextOccurrenceAt}` (`type` = `COURSE_TEACHER_MISSING`, `deleteAt` = `missingSince` + 유예 기간, `affectedOccurrences` = 남은 SCHEDULED 회차 수(1 이상), `nextOccurrenceAt` = 그중 가장 이른 시작, 시각은 ISO-8601 UTC. 보관한 강좌 · 남은 회차가 없는 강좌는 빠짐, 유예 시작이 오래된 순. 경고가 없으면 `[]`) | 401, 403 남의 기관 |
+| GET | `/api/orgs/me` | 로그인 | — | 200 `MyOrgs{orgs[]{orgId, name, roles[], alertCount}, upcoming[]}` — `alertCount`(PT-146, 추가 필드) = 내가 `ORG_ADMIN`인 기관의 위 경고 수, 관리자가 아닌 기관은 0 | 401 |
+
 ---
 
 ## 3. SSE 스트림
@@ -421,6 +431,7 @@ FastAPI 오류는 Spring에서 `AiUnavailableException` → 503 또는 기능별
 | 2.12 · 3.2 저장 대화 SSE | `ConversationControllerWebTest`, `ConversationTurnWebTest`, `ConversationTurnIdempotencyWebTest`, `ConversationTurnEmptyAnswerTest`, `ConversationTurnAgentIntegrationTest`, `conversation/service/**`, `JdbcConversationStore*SqlTest` | `tests/conversations*.test.mjs`, `e2e/ai-conversations.spec.js` |
 | 2.13 복습·학습 결과 | `ReviewHistoryWebTest`, `ReviewPrivacyWebTest`, `ReviewService*Test`, `ReviewStorePostgresTest`, `LearningResultsWebTest` | `e2e/review-history.spec.js`, `review-explain.spec.js`, `learning-results.spec.js`, [PT-73_REVIEW_EXPLAIN_CHECKS.md](PT-73_REVIEW_EXPLAIN_CHECKS.md) |
 | 2.14 집중도 | `FocusControllerWebTest`, `FocusConsentWebTest`, `FocusService*Test`, `FocusSubmit*Test`, `FocusIsolationTest`, `FocusStorePostgresTest`(`./gradlew focusDbTest`) | `tests/focus*.test.mjs` |
+| 2.16 기관 경고 | `org/OrgWebSecurityTest`(응답 모양 · 403 · 401 · alertCount), `OrgRosterServiceTest`, `OrgTeacherGraceTest`, `OrgScheduleJobTest`, `OrgWithdrawalTest`, `OrgClaimTest`, `OrgStorePostgresTest`(`./gradlew orgDbTest`) | (화면은 PT-137) |
 | 4.1~4.3 STOMP | `common/realtime/StompAuthInterceptorTest`, `SessionEventAccessInterceptorTest`, `SessionWebSocketGuardTest` | (구독 경로를 직접 확인하는 프론트 검사 없음. e2e 흐름이 간접 확인) |
 | 5 FastAPI 내부 | `ai/client/AiClient*Test`, `ClusterClientTest`, `RerankClient*Test`, `FocusClientTest`, `AiSlotsTest` | `tutipal_ai` pytest, [PT-84_HANDOFF.md](PT-84_HANDOFF.md) |
 

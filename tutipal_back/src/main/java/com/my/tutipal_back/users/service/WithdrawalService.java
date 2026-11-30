@@ -54,7 +54,8 @@ public class WithdrawalService {
     @Transactional
     public void withdraw(Long userId) {
         if (!locks.lockForWithdrawal(userId)) throw notFound();
-        // PT-134: 열리기 전 기관 회차는 CANCELLED 로 닫고(다시 만들 수 있게) 명단을 정리한다 (flush 포함).
+        // PT-134/PT-146: 열리기 전 기관 회차는 담당 선생님 미지정 유예로 남기고(아래 "열린 수업 닫기"에서도 빠짐) 명단을
+        // 정리한다 (flush 포함).
         // 명단 → 강좌 → 수업 순서로 잠그므로 수업 행을 모두 잠그기 전에 부른다 (기관 관리자 명단 제거와 같은 순서)
         orgs.releaseOf(userId);
         cleanup.lockHelpSessions(userId);

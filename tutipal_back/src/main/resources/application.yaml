@@ -180,10 +180,12 @@ app:
     claim-code-ttl: 14d
     # 미리 만든 회차 수업을 시작 몇 분 전에 열지 (SCHEDULED -> OPEN). 끝 예정 시각에 자동 종료
     open-before: ${ORG_ROOM_OPEN_BEFORE:10m}
-    # 열기 · 닫기 작업 주기
+    # 열기 · 닫기 · 담당 미지정 회차 취소 작업 주기
     schedule-interval: 1m
     # 강좌 일정으로 한 번에 만들 수 있는 회차 수
     max-generated-occurrences: 200
+    # PT-146 담당 선생님이 없어진 강좌의 열리지 않은 회차를 남겨 두는 기간 (PM 2026-11-30: 3일, 지나면 취소)
+    teacher-grace: ${ORG_TEACHER_GRACE:3d}
   livekit:
     api-key: ${LIVEKIT_API_KEY:}
     api-secret: ${LIVEKIT_API_SECRET:}
