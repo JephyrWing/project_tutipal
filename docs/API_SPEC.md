@@ -287,6 +287,16 @@ id는 모두 문자열. `Detail{id, topic, title, sessionId, messageCount, creat
 | PUT | `/api/focus/consent` | 로그인 | `ConsentRequest{version ≤20}` | 200 `ConsentResponse` | 409 버전 불일치 |
 | DELETE | `/api/focus/consent` | 로그인 | — | 204 (기록 즉시 삭제) | — |
 
+### 2.15 출석 (PT-135, `AttendanceController`)
+
+접속 = `/topic/sessions/{id}/events` 구독(접속 중 표시와 같은 신호, §4.1). 탭 여러 개 · 재연결은 한 기록으로 합치고, 마지막 구독이 끊기면 구간을 닫는다. 수업 종료 · 나가기/내보내기 · 1분 정리 작업이 열린 구간을 닫는다. 학생만 기록한다.
+`AttendanceStatus`: `PRESENT`(시작 + `tutipal.attendance.late-after`(10분) 이내 첫 접속) `| LATE | ABSENT`(참가자인데 접속 기록 없음). 수업 시작 = `SessionStartTimeResolver`: 기관 수업은 예정 시작 `scheduled_at`(PT-134, 방은 몇 분 먼저 열림), 개인 수업은 방을 연 시각 `created_at`.
+
+| 메서드 | 경로 | 권한 | 요청 | 응답 | 주요 오류 |
+| --- | --- | --- | --- | --- | --- |
+| GET | `/api/sessions/{id}/attendance` | 교사(끝난 수업 포함) | — | 200 `SessionAttendanceResponse{sessionId, startedAt, endedAt, lateAfterMinutes, students[]{userId, name, status, firstJoinedAt, lastLeftAt, dwellMinutes, inClass, participant}}` (결석 학생 포함, 나간 학생은 `participant=false`, 탈퇴 계정은 `탈퇴한 사용자`) | 403 학생, 404 참가자 아님, 410 보관 기간 지남 |
+| GET | `/api/users/me/attendance` | 로그인 | — | 200 `MyAttendanceResponse[]{sessionId, title, startedAt, endedAt, status, firstJoinedAt, dwellMinutes}` (내 학생 수업, 최근 시작 순 최대 100, 보관 기간 지난 수업 제외) | — |
+
 ---
 
 ## 3. SSE 스트림

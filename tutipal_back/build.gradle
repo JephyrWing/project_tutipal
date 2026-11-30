@@ -55,6 +55,7 @@ tasks.named('test') {
     exclude '**/AdminUsersPostgresTest.class'
     exclude '**/OrgStorePostgresTest.class'
     exclude '**/SchemaIntegrityPostgresTest.class'
+    exclude '**/AttendancePostgresTest.class'
 }
 
 tasks.register('materialDbTest', Test) {
@@ -123,6 +124,18 @@ tasks.register('schemaDbTest', Test) {
     classpath = sourceSets.test.runtimeClasspath
     useJUnitPlatform()
     include '**/SchemaIntegrityPostgresTest.class'
+}
+
+// PT-135: V30 출석 기록(제약 · CASCADE), 열기/닫기 SQL(학생만 · 진행 중 수업만 · 동시 첫 참여 1행), 체류 누적, 정리 작업,
+// 명단/이력 조회, 보관 삭제, 탈퇴 익명화 뒤 보존을 일회용 PostgreSQL 에서 확인한다.
+// ATTENDANCE_TEST_DB_URL=jdbc:postgresql://127.0.0.1:PORT/tutipal_attendance_e2e, ATTENDANCE_TEST_DB_ALLOW_RESET=disposable,
+// ATTENDANCE_TEST_DB_PASSWORD. env 누락은 skip 대신 실패한다.
+tasks.register('attendanceDbTest', Test) {
+    description = 'Runs PT-135 attendance storage, concurrency and retention checks against disposable PostgreSQL'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform()
+    include '**/AttendancePostgresTest.class'
 }
 
 // PT-56: 시연 시드(infra/seed/demo-seed.sql · demo-seed-reset.sql)를 일회용 PostgreSQL 에서 컨테이너의 psql 로 실행해
