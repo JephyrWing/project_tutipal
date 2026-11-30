@@ -225,6 +225,30 @@ jobs:
             sleep 1
           done
           test "$ready" = true
+      - name: Start disposable PostgreSQL for schema integrity checks
+        # V31: separate database; the test runs Flyway clean + migrate itself.
+        # Reuses the tutipal-review-postgres image built by the first step (keep the step order).
+        shell: bash
+        run: |
+          set -euo pipefail
+          password=$(openssl rand -hex 24)
+          echo "::add-mask::$password"
+          echo "SCHEMA_TEST_DB_PASSWORD=$password" >> "$GITHUB_ENV"
+          echo 'SCHEMA_TEST_DB_URL=jdbc:postgresql://127.0.0.1:25443/tutipal_schema_e2e' >> "$GITHUB_ENV"
+          echo 'SCHEMA_TEST_DB_ALLOW_RESET=disposable' >> "$GITHUB_ENV"
+          docker run --detach --rm --name "tutipal-schema-${GITHUB_RUN_ID}" \
+            -p 127.0.0.1:25443:5432 \
+            -e POSTGRES_DB=tutipal_schema_e2e -e POSTGRES_USER=tutipal_schema_e2e \
+            -e POSTGRES_PASSWORD="$password" tutipal-review-postgres
+          ready=false
+          for attempt in $(seq 1 30); do
+            if docker exec "tutipal-schema-${GITHUB_RUN_ID}" pg_isready -h 127.0.0.1 -U tutipal_schema_e2e -d tutipal_schema_e2e; then
+              ready=true
+              break
+            fi
+            sleep 1
+          done
+          test "$ready" = true
       - name: Start disposable PostgreSQL for org import checks
         # PT-136: separate database for the CSV import flow (V32). Reuses the tutipal-review-postgres image built by the
         # first step (keep the step order). Port 25461 (not used by the other tracks).
@@ -253,14 +277,14 @@ jobs:
         working-directory: tutipal_back
         run: |
           chmod +x gradlew
-          ./gradlew reviewDbTest ragDbTest insightsDbTest focusDbTest conversationDbTest seedDbTest adminUsersDbTest orgDbTest attendanceDbTest orgImportDbTest --no-daemon --continue
+          ./gradlew reviewDbTest ragDbTest insightsDbTest focusDbTest conversationDbTest seedDbTest adminUsersDbTest orgDbTest attendanceDbTest schemaDbTest orgImportDbTest --no-daemon --continue
       - name: Publish actual database test counts
         if: always()
         run: |
           python3 - <<'PY'
           import glob, os, sys, xml.etree.ElementTree as ET
           bad = False
-          for label, task in (('Review DB', 'reviewDbTest'), ('RAG DB', 'ragDbTest'), ('Insights DB', 'insightsDbTest'), ('Focus DB', 'focusDbTest'), ('Conversation DB', 'conversationDbTest'), ('Demo seed DB', 'seedDbTest'), ('Admin users DB', 'adminUsersDbTest'), ('Organization DB', 'orgDbTest'), ('Attendance DB', 'attendanceDbTest'), ('Org import DB', 'orgImportDbTest')):
+          for label, task in (('Review DB', 'reviewDbTest'), ('RAG DB', 'ragDbTest'), ('Insights DB', 'insightsDbTest'), ('Focus DB', 'focusDbTest'), ('Conversation DB', 'conversationDbTest'), ('Demo seed DB', 'seedDbTest'), ('Admin users DB', 'adminUsersDbTest'), ('Organization DB', 'orgDbTest'), ('Attendance DB', 'attendanceDbTest'), ('Schema DB', 'schemaDbTest'), ('Org import DB', 'orgImportDbTest')):
               total = failed = skipped = 0
               for path in glob.glob(f'tutipal_back/build/test-results/{task}/TEST-*.xml'):
                   root = ET.parse(path).getroot()
@@ -301,6 +325,8 @@ jobs:
             tutipal_back/build/reports/tests/orgImportDbTest
             tutipal_back/build/test-results/attendanceDbTest
             tutipal_back/build/reports/tests/attendanceDbTest
+            tutipal_back/build/test-results/schemaDbTest
+            tutipal_back/build/reports/tests/schemaDbTest
           retention-days: 14
       - name: Stop this run's disposable databases
         if: always()
@@ -315,3 +341,4 @@ jobs:
           docker stop "tutipal-org-${GITHUB_RUN_ID}" || true
           docker stop "tutipal-import-${GITHUB_RUN_ID}" || true
           docker stop "tutipal-attendance-${GITHUB_RUN_ID}" || true
+          docker stop "tutipal-schema-${GITHUB_RUN_ID}" || true
