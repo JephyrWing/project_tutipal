@@ -38,7 +38,6 @@ async function seed(app) {
   return { id, b }
 }
 async function open(app) {
-  await app.page.goto(new URL('/', app.page.url()).href)
   await app.page.getByRole('link', { name: /내 제출 기록/ }).click()
 }
 async function get(app, query = '') {
