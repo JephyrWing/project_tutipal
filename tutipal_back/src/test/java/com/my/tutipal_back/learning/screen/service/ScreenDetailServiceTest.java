@@ -134,7 +134,7 @@ class ScreenDetailServiceTest {
             return ((Supplier<?>)i.getArgument(0)).get();
         });
         when(ai.complete(anyString(),anyList(),eq(false))).thenReturn("힌트");
-        assertThat(service.describe(2L,new ScreenRequest(PNG,"질문",10L))).isEqualTo("힌트");
+        assertThat(service.describe(2L,new ScreenRequest(PNG,"질문",10L))).isEqualTo("정답 숨김 설정으로 화면 설명을 표시할 수 없어요.");
         verify(ai).complete(contains("수업 학생의 정답 숨김 정책이 켜져 있다"),anyList(),eq(false));
         assertThat(AiQuotaFixtures.hasRoom(quota,2,AiFeature.SCREEN_MANUAL)).isFalse();
     }
