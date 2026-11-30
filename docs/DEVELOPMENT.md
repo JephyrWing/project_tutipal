@@ -36,7 +36,7 @@ Spring 상태는 `http://127.0.0.1:8080/actuator/health`로 확인한다. 서버
 
 개발용 로그인은 `.env.local`에 `DEV_LOGIN=true`를 설정한 개인 PC에서만 사용한다. 운영 Compose는 이를 false로 고정한다. Google/Naver/Kakao는 설정된 공급자만 표시하며 미설정 상태에서도 서버가 기동한다.
 
-Ollama는 호스트에서 실행한다. 이 PC는 `gemma4-ally:latest`와 `bge-m3`를 사용한다. 모델 파일은 저장소나 이미지에 넣지 않는다. `MODEL_PROVIDER=auto`는 설치된 로컬 모델을 우선하고, 없거나 Ollama가 응답하지 않으면 설정된 OpenAI API를 사용한다. 키가 없으면 조용히 가짜 답을 만들지 않고 준비 실패를 반환한다.
+Ollama는 호스트에서 실행한다. 기본 모델은 PC AI 노드와 같은 `qwen3.5:4b`(채팅·비전)와 `bge-m3`(임베딩)다. 모델 파일은 저장소나 이미지에 넣지 않는다. `MODEL_PROVIDER=auto`는 설치된 로컬 모델을 우선하고, 없거나 Ollama가 응답하지 않으면 설정된 OpenAI API를 사용한다. 키가 없으면 조용히 가짜 답을 만들지 않고 준비 실패를 반환한다.
 
 | 환경변수 | 용도 |
 | --- | --- |
