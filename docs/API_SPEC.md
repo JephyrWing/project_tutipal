@@ -1,7 +1,7 @@
 # TUTIPAL API 명세서
 
 > 기준 develop b50079d + 회원 탈퇴 전체 세션 종료(d5e3536), 2026-11-26 · WBS "API·업무 이벤트·검사 기준 계약 설계"
-> 부분 갱신: 2.16 기관 관리자 출석(PT-147, develop 3372700 기준), 2026-11-30.
+> 부분 갱신: 2.16 기관 관리자 출석(PT-147, develop 3372700 기준), 2026-11-30. 2.17 기관 경고(PT-146), 2026-11-30.
 > 대상: Electron 앱(`tutipal_front`) ↔ Spring(`tutipal_back`) HTTP · SSE · STOMP, Spring → FastAPI(`tutipal_ai`) 내부 호출.
 > 근거: `tutipal_back/src/main/java/**` 의 controller · record DTO · `SecurityConfig` · `WebSocketConfig` · `SessionEvents` · `LiveKitProxy` · `GlobalExceptionHandler`. Spring에는 springdoc/OpenAPI가 없으므로 **이 문서와 DTO 코드가 계약**이다.
 > 기능별 상세(정책·동시성·보관)는 각 문서가 원본이고, 여기서는 표와 링크만 둔다.
