@@ -37,11 +37,11 @@ class ChatQuestionStoreLockingTest {
     private final ChatQuestionStore store = new ChatQuestionStore(jdbc);
 
     @Test
-    void insertLocksTheParticipantRowForShare() {
-        store.insertIfActiveStudent(10L, 21L, "합성 질문입니다");
+    void insertLocksTheParticipantAndConversationRowsForShare() {
+        store.insertIfActiveStudent(10L, 21L, 41L, "합성 질문입니다");
 
         assertThat(jdbc.sql).hasSize(1);
-        assertThat(jdbc.sql.getFirst()).containsIgnoringCase("FOR SHARE OF p")
+        assertThat(jdbc.sql.getFirst()).containsIgnoringCase("FOR SHARE OF p, c")
                 .doesNotContainIgnoringCase("FOR UPDATE");
     }
 
