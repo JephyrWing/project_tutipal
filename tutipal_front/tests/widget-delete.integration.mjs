@@ -226,4 +226,3 @@ try {
   console.log(JSON.stringify({ passed: report.passed, failed: report.failed, unexecuted: report.unexecuted }))
   if (failure) process.exitCode = 1
 }
-
