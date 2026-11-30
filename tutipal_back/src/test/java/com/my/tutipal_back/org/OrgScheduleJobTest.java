@@ -1,0 +1,63 @@
+package com.my.tutipal_back.org;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
+
+import com.my.tutipal_back.sessions.service.StudySessionService;
+
+/** PT-134 scheduler: ends overdue rooms first, then opens rooms starting within open-before; one failure is isolated. */
+class OrgScheduleJobTest {
+
+    private static final Instant NOW = Instant.parse("2026-11-30T10:00:00Z");
+
+    private final OrgStore store = mock(OrgStore.class);
+    private final StudySessionService sessions = mock(StudySessionService.class);
+    private final OrgProperties properties = new OrgProperties(Duration.ofDays(14), Duration.ofMinutes(15),
+            Duration.ofMinutes(1), 200);
+    private final OrgScheduleJob job = new OrgScheduleJob(store, sessions, properties, Clock.fixed(NOW, ZoneOffset.UTC));
+
+    @Test
+    void endsOverdueRoomsThenOpensRoomsStartingWithinOpenBefore() {
+        when(store.dueToEnd(NOW, OrgScheduleJob.BATCH)).thenReturn(List.of(1L, 2L));
+        when(store.dueToOpen(NOW.plus(Duration.ofMinutes(15)), OrgScheduleJob.BATCH)).thenReturn(List.of(3L, 4L));
+        when(sessions.endScheduled(1L)).thenReturn(true);
+        when(sessions.endScheduled(2L)).thenThrow(new IllegalStateException("db"));
+        when(sessions.openScheduled(3L)).thenReturn(true);
+        when(sessions.openScheduled(4L)).thenReturn(false);
+
+        int[] result = job.run();
+
+        assertThat(result).containsExactly(1, 1);
+        InOrder order = inOrder(sessions);
+        order.verify(sessions).endScheduled(1L);
+        order.verify(sessions).endScheduled(2L);
+        order.verify(sessions).openScheduled(3L);
+        order.verify(sessions).openScheduled(4L);
+    }
+
+    @Test
+    void scheduledRunSwallowsStoreFailures() {
+        when(store.dueToEnd(NOW, OrgScheduleJob.BATCH)).thenThrow(new IllegalStateException("db down"));
+
+        job.scheduledRun();
+    }
+
+    @Test
+    void invalidPropertiesStopStartup() {
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> new OrgProperties(Duration.ZERO,
+                Duration.ofMinutes(10), Duration.ofMinutes(1), 200)).isInstanceOf(IllegalArgumentException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> new OrgProperties(Duration.ofDays(1),
+                Duration.ofMinutes(-1), Duration.ofMinutes(1), 200)).isInstanceOf(IllegalArgumentException.class);
+    }
+}
