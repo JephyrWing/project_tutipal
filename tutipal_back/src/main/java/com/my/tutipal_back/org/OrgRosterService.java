@@ -420,6 +420,10 @@ public class OrgRosterService {
         if (teacher.status() != OrgMemberStatus.ACTIVE || teacher.userId() == null) {
             throw new ApiException(HttpStatus.CONFLICT, "담당 선생님이 아직 계정을 연결하지 않았어요");
         }
+        // 탈퇴한 계정이면 방장 잠금이 401 로 끝나므로(관리자 화면이 로그아웃으로 오해) 먼저 409 로 알린다
+        if (!store.accountActive(teacher.userId())) {
+            throw new ApiException(HttpStatus.CONFLICT, "담당 선생님 계정이 탈퇴했어요. 담당 선생님을 바꿔 주세요");
+        }
         return teacher.userId();
     }
 

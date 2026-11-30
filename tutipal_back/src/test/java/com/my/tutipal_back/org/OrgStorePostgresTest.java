@@ -185,6 +185,9 @@ class OrgStorePostgresTest {
         }
         assertThat(store.addCourseMember(course, student, NOW)).isFalse();
         assertThat(store.activeStudentUserIds(course)).containsExactly(STUDENT);
+        assertThat(store.accountActive(STUDENT)).isTrue();
+        assertThat(store.accountActive(WITHDRAWN)).isFalse();
+        assertThat(store.accountActive(424242L)).isFalse();
         assertThat(store.coursesTaughtBy(teacher)).containsExactly(course);
         assertThat(store.coursesOfMember(student)).containsExactly(course);
         assertThat(store.courses(org)).singleElement().satisfies(c -> {

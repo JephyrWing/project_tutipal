@@ -109,6 +109,13 @@ class OrgStore {
 
     // ---- members ----
 
+    /** 있고 탈퇴하지 않은 계정. */
+    boolean accountActive(long userId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS (SELECT 1 FROM users WHERE id = ? AND provider <> ?)", Boolean.class, userId,
+                User.WITHDRAWN_PROVIDER));
+    }
+
     boolean hasActiveRole(long userId, long orgId, OrgRole role) {
         return Boolean.TRUE.equals(jdbc.queryForObject("""
                 SELECT EXISTS (SELECT 1 FROM org_members

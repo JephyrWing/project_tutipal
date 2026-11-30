@@ -82,6 +82,7 @@ class OrgRosterServiceTest {
         when(store.lockMember(ORG, STUDENT_MEMBER)).thenReturn(Optional.of(student(OrgMemberStatus.ACTIVE)));
         when(store.lockCourse(ORG, COURSE)).thenReturn(Optional.of(course(false, TEACHER_MEMBER)));
         when(store.activeStudentUserIds(COURSE)).thenReturn(List.of(STUDENT_USER));
+        when(store.accountActive(TEACHER_USER)).thenReturn(true);
     }
 
     private static MemberRow teacher(OrgMemberStatus status) {
@@ -353,8 +354,11 @@ class OrgRosterServiceTest {
         assertStatus(() -> service.createOccurrence(ADMIN, ORG, COURSE, new OccurrenceRequest(start, null)),
                 HttpStatus.CONFLICT);
 
-        when(store.member(ORG, TEACHER_MEMBER)).thenReturn(Optional.of(teacher(OrgMemberStatus.INVITED)));
         Instant other = start.plus(Duration.ofDays(1));
+        when(store.accountActive(TEACHER_USER)).thenReturn(false);
+        assertStatus(() -> service.createOccurrence(ADMIN, ORG, COURSE, new OccurrenceRequest(other, null)),
+                HttpStatus.CONFLICT);
+        when(store.member(ORG, TEACHER_MEMBER)).thenReturn(Optional.of(teacher(OrgMemberStatus.INVITED)));
         assertStatus(() -> service.createOccurrence(ADMIN, ORG, COURSE, new OccurrenceRequest(other, null)),
                 HttpStatus.CONFLICT);
         when(store.lockCourse(ORG, COURSE)).thenReturn(Optional.of(course(false, null)));
