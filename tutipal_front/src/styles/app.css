@@ -294,6 +294,11 @@
 .tab-dot { position: absolute; top: 8px; right: 6px; width: 8px; height: 8px; border-radius: 50%; background: var(--red); }
 .live-body { flex: 1; min-height: 0; overflow: auto; }
 .live-badges { display: flex; gap: 8px; }
+.live-screen-scale { display: flex; align-items: center; gap: 12px; font-weight: 700; }
+.live-screen-scale input { width: min(180px, 45%); accent-color: var(--primary); }
+.live-screen-scale span:last-child { min-width: 4ch; font-variant-numeric: tabular-nums; }
+.live-screen-viewport { min-height: 0; overflow: auto; }
+.live-screen-size { margin-inline: auto; }
 .screen-frame { position: relative; width: 100%; background: var(--media-bg); border-radius: var(--radius); overflow: hidden; }
 .screen-frame video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .screen-frame.preview { aspect-ratio: 16 / 9; background: var(--surface-2); border: 2px dashed var(--line); }

@@ -86,6 +86,43 @@ async function allStopped(teacher) {
   await expect.poll(() => teacher.page.evaluate(() => window.pt116Captures.every(c => c.track.readyState === 'ended'))).toBe(true)
 }
 
+test('PT152 resizes the received video while preserving its ratio and playback', async () => {
+  const { teacher, student } = await pair()
+  const slider = student.page.getByRole('slider', { name: '화면 크기', exact: true })
+  await expect(slider).toHaveCount(0)
+  await start(teacher)
+  await expect.poll(() => frames(student)).toBeGreaterThan(2)
+  const viewport = student.page.getByRole('region', { name: '공유 화면', exact: true })
+  const geometry = () => viewport.evaluate((region) => {
+    const frame = region.querySelector('.screen-frame').getBoundingClientRect()
+    const video = region.querySelector('video')
+    return {
+      scale: Math.round(100 * frame.width / region.clientWidth),
+      aspectRatio: frame.width / frame.height,
+      videoAspectRatio: video.videoWidth / video.videoHeight,
+      horizontalScroll: region.scrollWidth > region.clientWidth,
+    }
+  })
+  await expect(slider).toHaveValue('100')
+  await expect.poll(async () => (await geometry()).scale).toBe(100)
+
+  await slider.press('Home')
+  await expect(slider).toHaveAttribute('aria-valuetext', '50%')
+  await expect.poll(async () => (await geometry()).scale).toBe(50)
+  await slider.press('End')
+  await expect(slider).toHaveAttribute('aria-valuetext', '150%')
+  await expect.poll(async () => (await geometry()).scale).toBe(150)
+  const enlarged = await geometry()
+  expect(enlarged.horizontalScroll).toBe(true)
+  expect(enlarged.aspectRatio).toBeCloseTo(enlarged.videoAspectRatio, 2)
+  const before = await frames(student)
+  await expect.poll(() => frames(student)).toBeGreaterThan(before + 2)
+
+  await panel(teacher).getByRole('button', { name: '공유 중지', exact: true }).click()
+  await expect(student.page.getByText('대기 중', { exact: true })).toBeVisible()
+  await expect(slider).toHaveCount(0)
+})
+
 test('PT116 teacher shares across quiz/help tabs and stops from either tab', async ({}, info) => {
   const { teacher, student } = await pair()
   await start(teacher)
