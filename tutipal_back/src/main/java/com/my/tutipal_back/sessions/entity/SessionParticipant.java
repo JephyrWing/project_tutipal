@@ -45,6 +45,9 @@ public class SessionParticipant extends BaseTimeEntity {
     }
 
     public boolean isTeacher() { return role == SessionRole.TEACHER; }
+
+    /** PT-134 기관 수업 방장 이전: 새 방장이 이미 학생으로 있으면 TEACHER 로 바꾼다. */
+    public void makeTeacher() { this.role = SessionRole.TEACHER; }
     public Long getId() { return id; }
     public Long getSessionId() { return sessionId; }
     public Long getUserId() { return userId; }

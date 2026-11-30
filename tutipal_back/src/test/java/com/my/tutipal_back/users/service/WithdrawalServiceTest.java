@@ -29,6 +29,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import com.my.tutipal_back.common.auth.service.ActiveSessions;
 import com.my.tutipal_back.common.exception.ApiException;
 import com.my.tutipal_back.livekit.service.ScreenShareService;
+import com.my.tutipal_back.org.OrgWithdrawal;
 import com.my.tutipal_back.sessions.service.StudySessionService;
 import com.my.tutipal_back.users.repository.AccountCleanup;
 import com.my.tutipal_back.users.repository.AccountLocks;
@@ -41,7 +42,9 @@ class WithdrawalServiceTest {
     private final StudySessionService studySessions = mock(StudySessionService.class);
     private final ScreenShareService helps = mock(ScreenShareService.class);
     private final ActiveSessions sessions = spy(new ActiveSessions());   // real per-account lock
-    private final WithdrawalService service = new WithdrawalService(locks, cleanup, studySessions, helps, sessions);
+    private final OrgWithdrawal orgs = mock(OrgWithdrawal.class);
+    private final WithdrawalService service = new WithdrawalService(locks, cleanup, studySessions, helps, sessions,
+            orgs);
 
     private void withdrawAndCommit(Long userId) {
         TransactionSynchronizationManager.initSynchronization();
@@ -53,6 +56,24 @@ class WithdrawalServiceTest {
         } finally {
             TransactionSynchronizationManager.clearSynchronization();
         }
+    }
+
+    /** PT-134: unopened org rooms are cancelled (roster → course → room locks) before the class rows are locked. */
+    @Test
+    void releasesOrgRoomsAfterLockingAndBeforeClosingOwnedRooms() {
+        when(locks.lockForWithdrawal(7L)).thenReturn(true);
+        when(cleanup.openOwnedSessionIds(7L)).thenReturn(List.of(5L));
+        when(cleanup.anonymize(7L)).thenReturn(1);
+
+        withdrawAndCommit(7L);
+
+        InOrder order = inOrder(locks, cleanup, orgs, studySessions);
+        order.verify(locks).lockForWithdrawal(7L);
+        order.verify(orgs).releaseOf(7L);
+        order.verify(cleanup).lockHelpSessions(7L);
+        order.verify(cleanup).openOwnedSessionIds(7L);
+        order.verify(studySessions).end(7L, 5L);
+        order.verify(cleanup).anonymize(7L);
     }
 
     @Test
@@ -133,7 +154,7 @@ class WithdrawalServiceTest {
         assertThatThrownBy(() -> service.withdraw(9L))
                 .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.NOT_FOUND));
         verify(cleanup, never()).anonymize(anyLong());
-        verifyNoInteractions(studySessions, helps, sessions);
+        verifyNoInteractions(studySessions, helps, sessions, orgs);
     }
 
     /**
@@ -148,7 +169,7 @@ class WithdrawalServiceTest {
                 .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.NOT_FOUND));
         verify(cleanup, never()).lockHelpSessions(any());
         verify(cleanup, never()).anonymize(anyLong());
-        verifyNoInteractions(studySessions, helps, sessions);
+        verifyNoInteractions(studySessions, helps, sessions, orgs);
     }
 
     @Test

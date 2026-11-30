@@ -10,6 +10,7 @@ import com.my.tutipal_back.common.auth.service.ActiveSessions;
 import com.my.tutipal_back.common.exception.ApiException;
 import com.my.tutipal_back.common.support.AfterCommit;
 import com.my.tutipal_back.livekit.service.ScreenShareService;
+import com.my.tutipal_back.org.OrgWithdrawal;
 import com.my.tutipal_back.sessions.service.StudySessionService;
 import com.my.tutipal_back.users.repository.AccountCleanup;
 import com.my.tutipal_back.users.repository.AccountLocks;
@@ -36,21 +37,26 @@ public class WithdrawalService {
     private final AccountLocks locks;
     private final AccountCleanup cleanup;
     private final StudySessionService studySessions;
+    private final OrgWithdrawal orgs;
     private final ScreenShareService helps;
     private final ActiveSessions sessions;
 
     public WithdrawalService(AccountLocks locks, AccountCleanup cleanup, StudySessionService studySessions,
-                             ScreenShareService helps, ActiveSessions sessions) {
+                             ScreenShareService helps, ActiveSessions sessions, OrgWithdrawal orgs) {
         this.locks = locks;
         this.cleanup = cleanup;
         this.studySessions = studySessions;
         this.helps = helps;
         this.sessions = sessions;
+        this.orgs = orgs;
     }
 
     @Transactional
     public void withdraw(Long userId) {
         if (!locks.lockForWithdrawal(userId)) throw notFound();
+        // PT-134: 열리기 전 기관 회차는 CANCELLED 로 닫고(다시 만들 수 있게) 명단을 정리한다 (flush 포함).
+        // 명단 → 강좌 → 수업 순서로 잠그므로 수업 행을 모두 잠그기 전에 부른다 (기관 관리자 명단 제거와 같은 순서)
+        orgs.releaseOf(userId);
         cleanup.lockHelpSessions(userId);
         for (Long sessionId : cleanup.openOwnedSessionIds(userId)) {
             studySessions.end(userId, sessionId);
