@@ -18,6 +18,8 @@ export const quizzes = {
   sendDraft: (sessionId, draftId, req) =>
     request(`/api/sessions/${sessionId}/quizzes/drafts/${draftId}/send`, send('POST', req)),
   list: (sessionId) => request(`/api/sessions/${sessionId}/quizzes`),
+  reuseTemplates: (sessionId, sourceSessionId) =>
+    request(`/api/sessions/${sessionId}/quizzes/reuse/${sourceSessionId}`),
   close: (quizId) => request(`/api/quizzes/${quizId}/close`, { method: 'POST' }),
   answers: (quizId) => request(`/api/quizzes/${quizId}/answers`),
   regrade: (answerId, correct) =>
