@@ -9,7 +9,8 @@ function contextOf(value) {
       || typeof value?.topic !== 'string' || !value.topic.trim() || value.topic.trim().length > 30
       || !['USER', 'ADMIN', 'STUDENT'].includes(value.role)) throw new Error('저장할 학습 맥락을 다시 확인해 주세요')
   const sessionId = value.sessionId == null ? null : idOf(value.sessionId)
-  if (value.sessionId != null && (!sessionId || !Number.isSafeInteger(Number(sessionId)) || value.role !== 'STUDENT')) {
+  if ((value.role === 'STUDENT' || value.sessionId != null)
+      && (!sessionId || !Number.isSafeInteger(Number(sessionId)) || value.role !== 'STUDENT')) {
     throw new Error('학생으로 참여한 수업을 다시 확인해 주세요')
   }
   const topic = value.topic.trim()
