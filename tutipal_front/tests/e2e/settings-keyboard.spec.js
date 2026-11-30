@@ -3,6 +3,13 @@ import { test, expect, login } from './fixtures.js'
 test('PT151 moves through settings tabs and into the active panel with the keyboard', async ({ apps }) => {
   const app = await apps.launch()
   await login(app, 2)
+  // The isolated Electron entry hides new windows, so activate the main window for keyboard traversal.
+  const mainWindow = await app.application.browserWindow(app.page)
+  await mainWindow.evaluate((window) => {
+    window.show()
+    window.focus()
+    window.webContents.focus()
+  })
   const navigation = app.page.getByRole('navigation', { name: '메인 메뉴' })
   await navigation.getByRole('link', { name: '설정', exact: true }).click()
   const menu = app.page.getByRole('tablist', { name: '설정 메뉴' })
@@ -10,8 +17,10 @@ test('PT151 moves through settings tabs and into the active panel with the keybo
   const panel = (name) => app.page.getByRole('tabpanel', { name, exact: true })
   const keyboard = app.page.keyboard
 
-  await navigation.getByRole('button', { name: '로그아웃', exact: true }).focus()
-  await keyboard.press('Tab')
+  const logout = navigation.getByRole('button', { name: '로그아웃', exact: true })
+  await logout.focus()
+  await expect(logout).toBeFocused()
+  await logout.press('Tab')
   await expect(tab('화면 분석')).toBeFocused()
   for (const [key, name] of [
     ['ArrowDown', '복습 기록'], ['ArrowDown', '집중도 체크'], ['ArrowDown', '계정'],
