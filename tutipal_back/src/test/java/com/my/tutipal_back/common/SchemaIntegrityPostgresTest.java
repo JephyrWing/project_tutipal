@@ -55,6 +55,7 @@ class SchemaIntegrityPostgresTest {
     void seed() {
         jdbc.update("DELETE FROM content_moderation_actions");
         jdbc.update("DELETE FROM quiz_draft_approvals");
+        jdbc.update("DELETE FROM quiz_answers");   // PT-142 tests (gradings go with them by CASCADE)
         jdbc.update("DELETE FROM quizzes");
         jdbc.update("DELETE FROM material_chunks");
         jdbc.update("DELETE FROM materials");
@@ -121,6 +122,67 @@ class SchemaIntegrityPostgresTest {
                 "idx_notices_author", "idx_materials_uploader", "idx_study_sessions_owner", "idx_help_user",
                 "idx_help_accepted_by", "idx_help_chat_sender", "idx_quiz_answers_user",
                 "idx_quiz_draft_approvals_teacher");
+    }
+
+    @Test
+    void v36MovesExistingVerdictsIntoTheGradingHistory() {
+        // PT-142: AI original → final verdict, oldest first; pending answers get no row
+        Flyway flyway = Flyway.configure().dataSource(dataSource).cleanDisabled(false).load();
+        try {
+            flyway.clean();
+            // V33 is on develop; V34 (PT-146) · V35 (PT-141) may not be on this branch yet, and later versions only add
+            Flyway.configure().dataSource(dataSource).target("33").load().migrate();
+            seed();
+            long quiz = quiz(SESSION);
+            long aiOnly = answer(quiz, 1, "AI", true, "ok", true, "ok");
+            long teacher = answer(quiz, 2, "TEACHER", false, null, true, "ok");
+            long auto = answer(quiz, 3, "AUTO", true, null, null, null);
+            long pending = answer(quiz, 4, null, null, null, null, null);
+
+            flyway.migrate();
+
+            assertThat(history(aiOnly)).containsExactly("AI:true");
+            assertThat(history(teacher)).containsExactly("AI:true", "TEACHER:false");
+            assertThat(history(auto)).containsExactly("AUTO:true");
+            assertThat(history(pending)).isEmpty();
+            // migrated verdicts carry no invented time (Codex 주요)
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM quiz_answer_gradings WHERE NOT migrated"
+                    + " OR created_at IS NOT NULL OR actor_id IS NOT NULL", Long.class)).isZero();
+        } finally {
+            flyway.clean();
+            flyway.migrate();
+        }
+    }
+
+    @Test
+    void gradingHistoryGoesWithItsAnswerAndOnlyTeacherRowsHaveAnActor() {
+        long answer = answer(quiz(SESSION), 1, "AI", true, "ok", true, "ok");
+        jdbc.update("INSERT INTO quiz_answer_gradings(answer_id,correct,graded_by,actor_id,created_at)"
+                + " VALUES (?,false,'TEACHER',?,now())", answer, TEACHER);
+        assertThatThrownBy(() -> jdbc.update("INSERT INTO quiz_answer_gradings(answer_id,correct,graded_by,actor_id,"
+                + "created_at) VALUES (?,true,'AI',?,now())", answer, TEACHER))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update("INSERT INTO quiz_answer_gradings(answer_id,correct,graded_by)"
+                + " VALUES (?,true,'AI')", answer)).as("an app row needs a time")
+                .isInstanceOf(DataIntegrityViolationException.class);
+
+        jdbc.update("DELETE FROM quiz_answers WHERE id = ?", answer);
+        assertThat(count("quiz_answer_gradings")).isZero();
+    }
+
+    private static long answer(long quiz, long n, String gradedBy, Boolean correct, String feedback,
+                               Boolean aiCorrect, String aiFeedback) {
+        long user = 9200L + n;
+        jdbc.update("INSERT INTO users(id,created_at,updated_at,name,provider,provider_id,role)"
+                + " VALUES (?,now(),now(),'synthetic','dev',?,'USER') ON CONFLICT DO NOTHING", user, "grading-" + user);
+        return jdbc.queryForObject("INSERT INTO quiz_answers(created_at,updated_at,quiz_id,user_id,text,correct,"
+                + "graded_by,feedback,ai_original_correct,ai_original_feedback) VALUES (now(),now(),?,?,'a',?,?,?,?,?)"
+                + " RETURNING id", Long.class, quiz, user, correct, gradedBy, feedback, aiCorrect, aiFeedback);
+    }
+
+    private static List<String> history(long answer) {
+        return jdbc.queryForList("SELECT graded_by || ':' || correct FROM quiz_answer_gradings WHERE answer_id = ?"
+                + " ORDER BY id", String.class, answer);
     }
 
     @Test

@@ -159,6 +159,7 @@
 - `QuizSummary{id, no, type, question, choices, answerIndex, modelAnswer, closesAt, open, answered, correct, pending, studentCount}` (교사용)
 - `StudentQuiz{id, sessionId, type, question, choices, closesAt, open, myAnswer}` (정답 없음), `MyAnswer{choiceIndex, text, correct, gradedBy, feedback}`
 - `AnswerRow{answerId, userId, name, choiceIndex, text, correct, gradedBy, feedback}`
+- `GradingRow{correct, gradedBy, feedback, actorId, actorName, gradedAt, migrated}` (PT-142 채점 이력: 자동·AI·선생님 판정마다 한 줄. 선생님 재채점만 actor가 있다. `migrated=true`는 도입 전 답안에서 옮긴 판정으로 `gradedAt`·actor가 null이고 순서도 실제와 다를 수 있다. 학생은 `MyAnswer`의 최종 판정만 본다)
 
 | 메서드 | 경로 | 권한 | 요청 | 응답 | 주요 오류 |
 | --- | --- | --- | --- | --- | --- |
@@ -171,6 +172,7 @@
 | POST | `/api/quizzes/{quizId}/close` | 교사 | — | 200 `QuizSummary` | — |
 | GET | `/api/quizzes/{quizId}/answers` | 교사 | — | 200 `AnswerRow[]` | — |
 | PUT | `/api/quiz-answers/{answerId}` | 교사 | `GradeRequest{correct: Boolean(필수)}` | 200 `AnswerRow` (`gradedBy=TEACHER`) | 404 응답 없음 |
+| GET | `/api/quiz-answers/{answerId}/gradings` | 교사 | — | 200 `GradingRow[]` (오래된 것부터, PT-142) | 403 학생, 404 응답 없음·수업 밖 |
 
 ### 2.6 개념 태그 · 인사이트 (PT-87, 원본 [PT-87_INSIGHTS_CONTRACT.md §3](PT-87_INSIGHTS_CONTRACT.md))
 
