@@ -316,18 +316,43 @@ jobs:
             sleep 1
           done
           test "$ready" = true
+      - name: Start disposable PostgreSQL for session rejoin checks
+        # PT-15 seeds this database at V38 before Spring runs V39.
+        shell: bash
+        run: |
+          set -euo pipefail
+          password=$(openssl rand -hex 24)
+          echo "::add-mask::$password"
+          echo "PT15_TEST_DB_PASSWORD=$password" >> "$GITHUB_ENV"
+          echo 'PT15_TEST_DB_URL=jdbc:postgresql://127.0.0.1:25463/tutipal_pt15_e2e' >> "$GITHUB_ENV"
+          echo 'PT15_TEST_DB_ALLOW_RESET=disposable' >> "$GITHUB_ENV"
+          container="tutipal-session-rejoin-${GITHUB_RUN_ID}"
+          docker run --detach --rm --name "$container" \
+            -p 127.0.0.1:25463:5432 \
+            -e POSTGRES_DB=tutipal_pt15_e2e -e POSTGRES_USER=tutipal_pt15_e2e \
+            -e POSTGRES_PASSWORD="$password" tutipal-review-postgres
+          ready=false
+          for attempt in $(seq 1 30); do
+            if docker exec "$container" pg_isready -h 127.0.0.1 -U tutipal_pt15_e2e -d tutipal_pt15_e2e; then
+              ready=true
+              break
+            fi
+            sleep 1
+          done
+          test "$ready" = true
+          docker exec "$container" psql -U tutipal_pt15_e2e -d tutipal_pt15_e2e -Atc 'SHOW server_version'
       - name: Run real database checks
         working-directory: tutipal_back
         run: |
           chmod +x gradlew
-          ./gradlew reviewDbTest ragDbTest insightsDbTest focusDbTest conversationDbTest seedDbTest adminUsersDbTest orgDbTest attendanceDbTest schemaDbTest orgImportDbTest predraftDbTest materialDbTest --no-daemon --continue
+          ./gradlew reviewDbTest ragDbTest insightsDbTest focusDbTest conversationDbTest seedDbTest adminUsersDbTest orgDbTest attendanceDbTest schemaDbTest orgImportDbTest predraftDbTest materialDbTest sessionRejoinDbTest --no-daemon --continue
       - name: Publish actual database test counts
         if: always()
         run: |
           python3 - <<'PY'
           import glob, os, sys, xml.etree.ElementTree as ET
           bad = False
-          for label, task in (('Review DB', 'reviewDbTest'), ('RAG DB', 'ragDbTest'), ('Insights DB', 'insightsDbTest'), ('Focus DB', 'focusDbTest'), ('Conversation DB', 'conversationDbTest'), ('Demo seed DB', 'seedDbTest'), ('Admin users DB', 'adminUsersDbTest'), ('Organization DB', 'orgDbTest'), ('Attendance DB', 'attendanceDbTest'), ('Schema DB', 'schemaDbTest'), ('Org import DB', 'orgImportDbTest'), ('Quiz pre-draft DB', 'predraftDbTest'), ('Material DB', 'materialDbTest')):
+          for label, task in (('Review DB', 'reviewDbTest'), ('RAG DB', 'ragDbTest'), ('Insights DB', 'insightsDbTest'), ('Focus DB', 'focusDbTest'), ('Conversation DB', 'conversationDbTest'), ('Demo seed DB', 'seedDbTest'), ('Admin users DB', 'adminUsersDbTest'), ('Organization DB', 'orgDbTest'), ('Attendance DB', 'attendanceDbTest'), ('Schema DB', 'schemaDbTest'), ('Org import DB', 'orgImportDbTest'), ('Quiz pre-draft DB', 'predraftDbTest'), ('Material DB', 'materialDbTest'), ('PT-15 SessionRejoinPostgresTest', 'sessionRejoinDbTest')):
               total = failed = skipped = 0
               for path in glob.glob(f'tutipal_back/build/test-results/{task}/TEST-*.xml'):
                   root = ET.parse(path).getroot()
@@ -374,6 +399,8 @@ jobs:
             tutipal_back/build/reports/tests/predraftDbTest
             tutipal_back/build/test-results/materialDbTest
             tutipal_back/build/reports/tests/materialDbTest
+            tutipal_back/build/test-results/sessionRejoinDbTest
+            tutipal_back/build/reports/tests/sessionRejoinDbTest
           retention-days: 14
       - name: Stop this run's disposable databases
         if: always()
@@ -391,3 +418,4 @@ jobs:
           docker stop "tutipal-schema-${GITHUB_RUN_ID}" || true
           docker stop "tutipal-predraft-${GITHUB_RUN_ID}" || true
           docker stop "tutipal-material-${GITHUB_RUN_ID}" || true
+          docker stop "tutipal-session-rejoin-${GITHUB_RUN_ID}" || true
