@@ -60,6 +60,25 @@ docker compose --env-file infra/.env.local -f infra/docker-compose.local.yml dow
 
 로컬과 운영 Compose는 프로젝트 이름과 DB 볼륨이 분리된다. 운영 데이터에 개발용 스키마를 덮어쓰지 않도록 구분한다.
 
+### 시연용 더미 데이터 (PT-56 · WBS-TUT-0048)
+
+로컬 Compose가 떠 있고 백엔드가 한 번 기동해 Flyway가 끝난 뒤에 실행한다. 로컬 DB(`tutipal-db`)에만 넣으며 운영 DB에는 쓰지 않는다.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File infra/seed/seed-demo.ps1
+# 시연 방이 망가졌을 때: 시연 방 3개만 지우고 다시 넣는다
+powershell -ExecutionPolicy Bypass -File infra/seed/seed-demo.ps1 -Reset
+```
+
+- 원본은 `infra/seed/demo-seed.sql`이다. 다시 실행해도 안전하다(행 수 그대로). 시연 방은 초대 코드(`DEMJAV`·`DEMENG`·`DEMMTH`)로 방마다 확인해 없는 방만 그 방의 데이터와 함께 만든다. 파일 전체가 한 트랜잭션이라 중간에 실패하면 아무것도 남지 않는다.
+- 안전장치: 스크립트는 `infra/.env.local`의 `COMPOSE_PROJECT_NAME`이 `-local`로 끝날 때만 실행하고(운영은 `tutipal`), 그 이름을 `docker compose -p`로 고정해 셸 환경변수로 대상이 바뀌지 않게 한다. SQL은 연결 설정 `tutipal.seed_target=local`이 없으면 아무것도 바꾸지 않고 멈춘다. 이 설정은 `seed-demo.ps1`만 로컬 DB 연결에 붙인다.
+- 계정은 개발 로그인 계정(`dev-1`~`dev-9`)과 같다. `DEV_LOGIN=true`에서 `POST /dev/login?n=1~9`로 들어간다. 계정이 없을 때만 1 김선생(코딩·수학 선생님), 2 이선생(영어 선생님), 3~8 학생, 9 운영 관리자(ADMIN)로 만든다.
+- **이미 있는 계정은 이름·권한을 바꾸지 않는다.** 개발 로그인을 먼저 썼다면 이름이 `개발 사용자 N` 그대로이고, 기존 `dev-9`는 ADMIN으로 올라가지 않는다(NOTICE로 알림). 시연 이름·관리자 계정이 필요하면 시연용 DB에서 개발 로그인 전에 시드를 먼저 넣는다.
+- 방 안의 일부 데이터만 지웠다면 그냥 다시 실행해서는 채워지지 않는다. `-Reset`을 쓴다. `infra/seed/demo-seed-reset.sql`이 초대 코드와 방장이 시드와 같은 방(`DEMJAV`·`DEMMTH` = `dev-1`, `DEMENG` = `dev-2`)과 그 방 안의 행(질문·답안·도움 요청·채팅·공지·게시글·댓글·참가자·개념·학생 질문·집중도·AI 대화 등)만 FK 순서대로 지우고, 이어서 시드를 다시 넣는다. 정리와 재적재는 한 트랜잭션(`psql -1`)이라 재적재가 실패하면 정리도 되돌아가 기존 시연 방이 그대로 남는다. 계정과 다른 방은 건드리지 않는다. 시연 방에 자료(PDF)가 있으면 저장소 파일이 남지 않게 멈추므로 앱의 자료 화면에서 먼저 삭제한다.
+- 검사: `DemoSeedPostgresTest`(Gradle `seedDbTest`, CI `Review PostgreSQL checks`)가 일회용 PostgreSQL에서 신규 적재·재실행·기존 계정 보존·리셋 후 재적재·실패 시 롤백·로컬 가드를 확인한다.
+- 넣는 데이터: 방 3개(진행 중 2, 종료 1), 이해도 질문 7개(마감)와 답안 23개(자동·AI·선생님 판정), 개념 태그 3개와 학생 질문 9개(이해도 대시보드·질문 군집화), 도움 요청 2건(대기 1), 공지 3개, 게시글 4개와 댓글 5개.
+- 자료(PDF·RAG 조각)와 AI 대화 기록은 넣지 않는다. 임베딩이 필요해 실제 업로드 흐름으로 만든다.
+
 ## 4. Electron 실행과 패키징
 
 ```powershell
