@@ -52,6 +52,7 @@ tasks.named('test') {
     exclude '**/ConversationRetentionPostgresTest.class'
     exclude '**/MaterialReconciliationPostgresTest.class'
     exclude '**/DemoSeedPostgresTest.class'
+    exclude '**/SchemaIntegrityPostgresTest.class'
 }
 
 tasks.register('materialDbTest', Test) {
@@ -109,6 +110,17 @@ tasks.register('conversationDbTest', Test) {
     classpath = sourceSets.test.runtimeClasspath
     useJUnitPlatform()
     include '**/ConversationRetentionPostgresTest.class'
+}
+
+// V31 스키마 정합성: 사본 컬럼(자료 조각 수업 · 기억 사용자 · 초안 수업) 복합 FK, CASCADE 유지, 숨김 기록 수업 FK,
+// 추가 FK 인덱스를 일회용 PostgreSQL 에서 확인한다. SCHEMA_TEST_DB_URL=jdbc:postgresql://127.0.0.1:PORT/tutipal_schema_e2e,
+// SCHEMA_TEST_DB_ALLOW_RESET=disposable, SCHEMA_TEST_DB_PASSWORD. Flyway clean 을 먼저 한다.
+tasks.register('schemaDbTest', Test) {
+    description = 'Runs V31 schema integrity checks against disposable PostgreSQL/pgvector'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform()
+    include '**/SchemaIntegrityPostgresTest.class'
 }
 
 // PT-56: 시연 시드(infra/seed/demo-seed.sql · demo-seed-reset.sql)를 일회용 PostgreSQL 에서 컨테이너의 psql 로 실행해
