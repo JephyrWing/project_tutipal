@@ -37,7 +37,7 @@ class QuizPredraftStore {
 
     /** 같은 CTE 를 수업 하나(claim · 상태) 와 여러 수업(dueSessions) 에서 쓴다. */
     private static final String MATERIAL_SET = """
-            SELECT session_id, count(*) AS n,
+            SELECT session_id, count(*) AS n, array_agg(id ORDER BY id) AS ids,
                    encode(sha256(convert_to(string_agg(id::text, ',' ORDER BY id), 'UTF8')), 'hex') AS k
             FROM materials WHERE status = 'DONE' AND hidden_at IS NULL %s GROUP BY session_id
             """;
@@ -104,9 +104,9 @@ class QuizPredraftStore {
     Optional<Claim> claim(long sessionId, Instant now, Instant until) {
         return jdbc.query("WITH m AS (" + MATERIAL_SET.formatted("AND session_id = ?") + """
                 )
-                INSERT INTO quiz_predraft_runs (session_id, material_key, material_count, teacher_id, status,
-                                                started_at)
-                SELECT s.id, m.k, m.n, s.owner_id, 'RUNNING', ?
+                INSERT INTO quiz_predraft_runs (session_id, material_key, material_count, material_ids, teacher_id,
+                                                status, started_at)
+                SELECT s.id, m.k, m.n, m.ids, s.owner_id, 'RUNNING', ?
                 FROM study_sessions s
                 JOIN quiz_predraft_settings p ON p.session_id = s.id AND p.enabled
                 JOIN m ON m.session_id = s.id
@@ -118,20 +118,22 @@ class QuizPredraftStore {
     }
 
     /**
-     * 초안에 넣을 자료 조각: 인덱싱된 청크를 자료 · 순서대로 세워 count 구간의 가운데 것을 하나씩 (청크가 count 보다
-     * 적으면 그만큼만).
+     * 초안에 넣을 자료 조각: 그 실행이 잡은 자료(material_ids) 중 아직 인덱싱 상태인 것의 청크를 자료 · 순서대로 세워
+     * count 구간의 가운데 것을 하나씩 (청크가 count 보다 적으면 그만큼만). 그 사이 새로 인덱싱된 자료는 다음 실행 몫이다.
      */
-    List<String> sampleChunks(long sessionId, int count) {
+    List<String> sampleChunks(long runId, int count) {
         return jdbc.queryForList("""
                 WITH ranked AS (
                     SELECT c.id, row_number() OVER (ORDER BY c.material_id, c.id) - 1 AS rn, count(*) OVER () AS n
-                    FROM material_chunks c JOIN materials m ON m.id = c.material_id
-                    WHERE m.session_id = ? AND m.status = 'DONE' AND m.hidden_at IS NULL
+                    FROM quiz_predraft_runs r
+                    JOIN materials m ON m.session_id = r.session_id AND m.id = ANY (r.material_ids)
+                    JOIN material_chunks c ON c.material_id = m.id
+                    WHERE r.id = ? AND m.status = 'DONE' AND m.hidden_at IS NULL
                 )
                 SELECT c.content FROM ranked r JOIN material_chunks c ON c.id = r.id
                 WHERE r.rn IN (SELECT floor((g + 0.5) * r.n / ?)::bigint FROM generate_series(0, ? - 1) g)
                 ORDER BY r.rn
-                """, String.class, sessionId, count, count);
+                """, String.class, runId, count, count);
     }
 
     /** RUNNING 인 실행만 끝낸다 (이미 오래돼 FAILED 로 바뀐 실행은 그대로). */

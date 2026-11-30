@@ -20,6 +20,8 @@ CREATE TABLE quiz_predraft_runs (
     -- hex SHA-256 of the sorted ids of the room's DONE (not hidden) materials, comma separated
     material_key   CHAR(64)     NOT NULL,
     material_count INTEGER      NOT NULL CHECK (material_count > 0),
+    -- the materials of that set: generation reads chunks only from these (a material indexed meanwhile is a new set)
+    material_ids   BIGINT[]     NOT NULL CHECK (cardinality(material_ids) = material_count),
     -- the room owner at claim time: AI quota is charged to this teacher and the drafts belong to them
     teacher_id     BIGINT       NOT NULL REFERENCES users (id),
     status         VARCHAR(10)  NOT NULL CHECK (status IN ('RUNNING', 'READY', 'FAILED')),

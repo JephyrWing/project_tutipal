@@ -85,7 +85,7 @@ class QuizPredraftServiceTest {
         useQuota(20);
         when(sessions.chatSettings(TEACHER, SESSION)).thenReturn(SETTINGS);
         when(store.enabled(SESSION)).thenReturn(true);
-        when(store.sampleChunks(SESSION, 3)).thenReturn(List.of("반복문 for", "조건문 if", "배열 index"));
+        when(store.sampleChunks(RUN, 3)).thenReturn(List.of("반복문 for", "조건문 if", "배열 index"));
         when(store.finish(anyLong(), any(), anyInt(), any(), any())).thenReturn(true);
         when(drafts.save(any())).thenAnswer(call -> call.getArgument(0));
     }
@@ -379,7 +379,7 @@ class QuizPredraftServiceTest {
     @Test
     void unexpectedErrorNeverLeavesTheRunRunning() {
         when(store.claim(eq(SESSION), any(), any())).thenReturn(Optional.of(CLAIM));
-        when(store.sampleChunks(SESSION, 3)).thenThrow(new IllegalStateException("db down"));
+        when(store.sampleChunks(RUN, 3)).thenThrow(new IllegalStateException("db down"));
 
         assertThat(service.runIfDue(SESSION)).isTrue();
 
@@ -389,7 +389,7 @@ class QuizPredraftServiceTest {
     @Test
     void noChunksStillUsesTheSessionTopic() {
         when(store.claim(eq(SESSION), any(), any())).thenReturn(Optional.of(CLAIM));
-        when(store.sampleChunks(SESSION, 3)).thenReturn(List.of());
+        when(store.sampleChunks(RUN, 3)).thenReturn(List.of());
         when(quizAi.generate(eq(SETTINGS), any(), isNull())).thenReturn(draft(QuizType.CHOICE, "Q"));
 
         service.runIfDue(SESSION);

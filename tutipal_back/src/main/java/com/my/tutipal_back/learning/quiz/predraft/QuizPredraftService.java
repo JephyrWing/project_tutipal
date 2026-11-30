@@ -171,7 +171,7 @@ public class QuizPredraftService {
             finish(claim, RunStatus.FAILED, 0, SESSION_CHANGED);
             return;
         }
-        List<String> hints = store.sampleChunks(claim.sessionId(), properties.count()).stream()
+        List<String> hints = store.sampleChunks(claim.runId(), properties.count()).stream()
                 .map(QuizPredraftService::hint)
                 .toList();
         List<QuizDraft> made = new ArrayList<>();

@@ -223,15 +223,22 @@ class QuizPredraftStorePostgresTest {
     }
 
     @Test
-    void sampleChunksSpreadsOverTheIndexedMaterials() {
+    void sampleChunksSpreadsOverTheClaimedMaterialsOnly() {
         long session = room("SCHEDULED", NOW.plus(Duration.ofHours(2)), false);
+        store.setEnabled(session, true, TEACHER, NOW);
         material(session, "DONE", "c0", "c1", "c2");
         material(session, "DONE", "c3", "c4", "c5");
         long hidden = material(session, "DONE", "hidden");
         jdbc.update("UPDATE materials SET hidden_at = now() WHERE id = ?", hidden);
+        long run = store.claim(session, NOW, UNTIL).orElseThrow().runId();
 
-        assertThat(store.sampleChunks(session, 3)).containsExactly("c1", "c3", "c5");
-        assertThat(store.sampleChunks(session, 10)).containsExactly("c0", "c1", "c2", "c3", "c4", "c5");
+        // indexed after the claim: belongs to the next material set, not to this run
+        material(session, "DONE", "late0", "late1");
+
+        assertThat(store.sampleChunks(run, 3)).containsExactly("c1", "c3", "c5");
+        assertThat(store.sampleChunks(run, 10)).containsExactly("c0", "c1", "c2", "c3", "c4", "c5");
+        assertThat(jdbc.queryForObject("SELECT material_count FROM quiz_predraft_runs WHERE id = ?", Integer.class,
+                run)).isEqualTo(2);
     }
 
     @Test
