@@ -67,6 +67,8 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.RequestBuilder;
+import org.springframework.test.web.servlet.request.AbstractMockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -494,7 +496,7 @@ class MaterialReconciliationPostgresTest {
         return session;
     }
 
-    private MockHttpServletRequestBuilder withCsrf(MockHttpServletRequestBuilder requestBuilder, MockHttpSession login)
+    private RequestBuilder withCsrf(AbstractMockHttpServletRequestBuilder<?> requestBuilder, MockHttpSession login)
             throws Exception {
         var token = mvc.perform(get("/api/auth/csrf").session(login)).andExpect(status().isOk())
                 .andReturn().getResponse().getCookie("XSRF-TOKEN");
@@ -502,7 +504,8 @@ class MaterialReconciliationPostgresTest {
         return requestBuilder.session(login).cookie(token).header("X-XSRF-TOKEN", token.getValue());
     }
 
-    private void assertDenied(MockHttpSession login, MockHttpServletRequestBuilder requestBuilder) throws Exception {
+    private void assertDenied(MockHttpSession login, AbstractMockHttpServletRequestBuilder<?> requestBuilder)
+            throws Exception {
         mvc.perform(withCsrf(requestBuilder, login)).andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.status").value(404));
     }
