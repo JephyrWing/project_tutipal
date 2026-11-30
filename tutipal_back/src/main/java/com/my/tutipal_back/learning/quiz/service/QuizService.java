@@ -7,6 +7,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
@@ -21,6 +22,7 @@ import com.my.tutipal_back.learning.quiz.dto.QuizDtos.AnswerRequest;
 import com.my.tutipal_back.learning.quiz.dto.QuizDtos.AnswerRow;
 import com.my.tutipal_back.learning.quiz.dto.QuizDtos.CreateQuizRequest;
 import com.my.tutipal_back.learning.quiz.dto.QuizDtos.GenerateQuizRequest;
+import com.my.tutipal_back.learning.quiz.dto.QuizDtos.GradingRow;
 import com.my.tutipal_back.learning.quiz.dto.QuizDtos.MyAnswer;
 import com.my.tutipal_back.learning.quiz.dto.QuizDtos.QuizDraft;
 import com.my.tutipal_back.learning.quiz.dto.QuizDtos.QuizSummary;
@@ -28,6 +30,7 @@ import com.my.tutipal_back.learning.quiz.dto.QuizDtos.StudentQuiz;
 import com.my.tutipal_back.learning.quiz.entity.GradedBy;
 import com.my.tutipal_back.learning.quiz.entity.Quiz;
 import com.my.tutipal_back.learning.quiz.entity.QuizAnswer;
+import com.my.tutipal_back.learning.quiz.entity.QuizAnswerGrading;
 import com.my.tutipal_back.learning.quiz.entity.QuizDraftApproval;
 import com.my.tutipal_back.learning.quiz.entity.QuizType;
 import com.my.tutipal_back.learning.quiz.repository.QuizAnswerRepository;
@@ -217,6 +220,7 @@ public class QuizService {
             answer = new QuizAnswer(quizId, userId, idx, null);
             answer.grade(idx.equals(quiz.getAnswerIndex()), GradedBy.AUTO, null);
             answers.save(answer);
+            gradeWriter.recordAutoGrade(answer);
         } else {
             if (req.text() == null || req.text().isBlank()) {
                 throw new ApiException(HttpStatus.BAD_REQUEST, "답을 입력해 주세요");
@@ -265,9 +269,29 @@ public class QuizService {
         QuizAnswer answer = answers.findForGrading(answerId)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "응답을 찾을 수 없어요"));
         answer.regradeByTeacher(correct);
+        gradeWriter.recordTeacherGrade(answer, userId);
         events.toUser(answer.getUserId(), "quizResult", quiz.getId());
         events.toTeacher(quiz.getSessionId(), "quizStats", quiz.getId());
         return answers(userId, quiz.getId()).stream().filter(r -> r.answerId().equals(answerId)).findFirst().orElseThrow();
+    }
+
+    /**
+     * PT-142: 채점 이력 (선생님만, 답안 목록과 같은 권한). 학생은 최종 판정(MyAnswer)만 본다.
+     * 다른 수업 답안 · 없는 답안은 404 로 구분하지 않는다.
+     */
+    @Transactional(readOnly = true)
+    public List<GradingRow> gradings(Long userId, Long answerId) {
+        Long quizId = answers.findQuizIdByAnswerId(answerId)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "응답을 찾을 수 없어요"));
+        sessions.requireTeacherOf(userId, findQuiz(quizId).getSessionId());
+        List<QuizAnswerGrading> rows = gradeWriter.history(answerId);
+        Map<Long, String> names = users.namesOf(rows.stream().map(QuizAnswerGrading::getActorId)
+                .filter(Objects::nonNull).distinct().toList());
+        return rows.stream()
+                .map(g -> new GradingRow(g.getCorrect(), g.getGradedBy(), g.getFeedback(), g.getActorId(),
+                        g.getActorId() == null ? null : names.getOrDefault(g.getActorId(), "(알 수 없음)"),
+                        g.getCreatedAt(), g.isMigrated()))
+                .toList();
     }
 
     /** 커밋 뒤 가상 스레드에서 호출하며 결과가 도착한 뒤에만 DB를 잠근다. */

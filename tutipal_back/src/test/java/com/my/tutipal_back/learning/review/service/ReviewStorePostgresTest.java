@@ -33,6 +33,7 @@ class ReviewStorePostgresTest {
         String password = System.getenv("REVIEW_TEST_DB_PASSWORD");
         if (password == null || password.isBlank()) throw new IllegalStateException("Missing disposable DB password");
         var ds = new DriverManagerDataSource(url, "tutipal_review_e2e", password);
+        Flyway.configure().dataSource(ds).cleanDisabled(false).load().clean();
         Flyway.configure().dataSource(ds).target("14").load().migrate();
         jdbc = new JdbcTemplate(ds);
         jdbc.update("INSERT INTO users(id,created_at,updated_at,name,provider,provider_id,role) VALUES "
@@ -42,9 +43,16 @@ class ReviewStorePostgresTest {
         jdbc.update("INSERT INTO review_items(user_id,summary,embedding,embedding_model,seen_count,seen_seconds,first_seen,last_seen) "
                 + "VALUES (101,'migration preservation',?::vector,'synthetic:1024',1,40,now(),now())", vector());
         long priorCount = jdbc.queryForObject("SELECT count(*) FROM review_items", Long.class);
+        // Regression: PT-142 V36 may already be applied; review V37 must then migrate without repair.
+        Flyway.configure().dataSource(ds).target("36").load().migrate();
+        assertThat(jdbc.queryForObject("SELECT seen_count FROM review_items WHERE summary='migration preservation'", Integer.class)).isEqualTo(1);
         Flyway.configure().dataSource(ds).load().migrate();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM flyway_schema_history WHERE version='37' AND success", Long.class)).isEqualTo(1L);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM review_items", Long.class)).isEqualTo(priorCount);
         assertThat(jdbc.queryForObject("SELECT review_generation FROM users WHERE id=101", Long.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT seen_count FROM review_items WHERE summary='migration preservation'", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT legacy_seen_count FROM review_items WHERE summary='migration preservation'", Integer.class)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT legacy_seen_seconds FROM review_items WHERE summary='migration preservation'", Integer.class)).isEqualTo(40);
     }
 
     @BeforeEach void setup() {
@@ -166,7 +174,7 @@ class ReviewStorePostgresTest {
 
     @Test void nearestIsolatesUserModelAndTimeWindow() {
         long own = insert(101, 40); insert(202, 40);
-        assertThat(store.nearest(101L, vector(), "synthetic:1024", NOW.minus(Duration.ofDays(7)), 0.7))
+        assertThat(store.nearest(101L, vector(), "synthetic:1024", NOW.minus(Duration.ofDays(30)), 0.7))
                 .hasValueSatisfying(item -> assertThat(item.id()).isEqualTo(own));
         assertThat(store.nearest(101L, vector(), "different-model", NOW.minusSeconds(1), 0.7)).isEmpty();
         assertThat(store.nearest(303L, vector(), "synthetic:1024", NOW.minusSeconds(1), 0.7)).isEmpty();
@@ -176,33 +184,33 @@ class ReviewStorePostgresTest {
     @Test void storedCountersReachThresholdsAndTimeDoesNotIncrementCount() {
         long id = insert(101, 599);
         assertThat(service.suggestIfDue(store.get(id), NOW)).isNull();
-        store.touch(id, 0, 1, NOW, NOW.minus(Duration.ofDays(7)));
+        store.observeVisit(id, 1, NOW.plusSeconds(1), NOW.minus(Duration.ofDays(30)));
         assertThat(store.get(id).seenCount()).isEqualTo(1);
         assertThat(service.suggestIfDue(store.get(id), NOW)).isNotNull();
         long repeated = insert(101, 0);
-        store.touch(repeated, 1, 0, NOW, NOW.minus(Duration.ofDays(7)));
+        store.observeVisit(repeated, 0, NOW.plusSeconds(180), NOW.minus(Duration.ofDays(30)));
         assertThat(service.suggestIfDue(store.get(repeated), NOW)).isNull();
-        store.touch(repeated, 1, 0, NOW, NOW.minus(Duration.ofDays(7)));
+        store.observeVisit(repeated, 0, NOW.plusSeconds(360), NOW.minus(Duration.ofDays(30)));
         assertThat(service.suggestIfDue(store.get(repeated), NOW)).isNotNull();
     }
 
     @Test void oldApproximateWindowResetsCountersButKeepsOtherUser() {
-        long id = store.insert(101L, "오래된 합성 복습", vector(), "synthetic:1024", 600, NOW.minus(Duration.ofDays(8)));
+        long id = store.insert(101L, "오래된 합성 복습", vector(), "synthetic:1024", 600, NOW.minus(Duration.ofDays(31)));
         long other = insert(202, 40);
-        store.touch(id, 0, 40, NOW, NOW.minus(Duration.ofDays(7)));
+        store.observeVisit(id, 40, NOW, NOW.minus(Duration.ofDays(30)));
         var item = store.get(id);
         assertThat(item.seenCount()).isEqualTo(1);
-        assertThat(item.seenSeconds()).isEqualTo(40);
-        assertThat(item.firstSeen()).isEqualTo(NOW);
+        assertThat(item.seenSeconds()).isZero();
+        assertThat(item.firstSeen()).isEqualTo(NOW.minus(Duration.ofDays(31)));
         assertThat(service.suggestIfDue(item, NOW)).isNull();
         assertThat(store.get(other).seenSeconds()).isEqualTo(40);
     }
 
-    @Test void exactlySevenDayWindowIsKept() {
-        long id = store.insert(101L, "7일 경계", vector(), "synthetic:1024", 100, NOW.minus(Duration.ofDays(7)));
-        store.touch(id, 1, 40, NOW, NOW.minus(Duration.ofDays(7)));
+    @Test void exactlyThirtyDayWindowIsKept() {
+        long id = store.insert(101L, "30일 경계", vector(), "synthetic:1024", 100, NOW.minus(Duration.ofDays(30)));
+        store.observeVisit(id, 40, NOW, NOW.minus(Duration.ofDays(30)));
         assertThat(store.get(id).seenCount()).isEqualTo(2);
-        assertThat(store.get(id).seenSeconds()).isEqualTo(140);
+        assertThat(store.get(id).seenSeconds()).isEqualTo(100);
     }
 
     @Test void reSuggestionIsAllowedExactlyAfter24Hours() {
@@ -213,9 +221,86 @@ class ReviewStorePostgresTest {
     }
 
     @Test void resetCountersInvalidateAnOlderEligibleSnapshot() {
-        long id = store.insert(101L, "초기화 전", vector(), "synthetic:1024", 600, NOW.minus(Duration.ofDays(8)));
+        long id = store.insert(101L, "초기화 전", vector(), "synthetic:1024", 600, NOW.minus(Duration.ofDays(31)));
         var snapshot = store.get(id);
-        store.touch(id, 0, 40, NOW, NOW.minus(Duration.ofDays(7)));
+        store.observeVisit(id, 40, NOW, NOW.minus(Duration.ofDays(30)));
         assertThat(service.suggestIfDue(snapshot, NOW)).isNull();
     }
+    ReviewService observerAt(Instant time) {
+        AiClient ai = mock(AiClient.class);
+        float[] v = new float[1024]; v[0] = 1;
+        when(ai.embedWithModel(any())).thenReturn(new AiClient.EmbedResponse("synthetic:1024", List.of(v)));
+        return new ReviewService(store, ai, Clock.fixed(time, ZoneOffset.UTC));
+    }
+
+    @Test void scrollingAndShortReturnCountOneVisitBut180SecondsStartsAnother() {
+        long id = insert(101, 0);
+        for (int n = 1; n <= 10; n++) {
+            observerAt(NOW.plusSeconds(n * 40)).observe(101L, "동일 내용 재요약", 40, UUID.randomUUID());
+        }
+        assertThat(store.get(id).seenCount()).isEqualTo(1); // Continuous >3 minutes is still one visit.
+        assertThat(store.get(id).seenSeconds()).isEqualTo(400);
+        store.observeVisit(id, 120, NOW.plusSeconds(579), NOW.minus(Duration.ofDays(30)));
+        assertThat(store.get(id).seenCount()).isEqualTo(1); // 179 seconds
+        int prior = store.get(id).seenSeconds();
+        store.observeVisit(id, 120, NOW.plusSeconds(759), NOW.minus(Duration.ofDays(30)));
+        assertThat(store.get(id).seenCount()).isEqualTo(2); // exactly 180
+        assertThat(store.get(id).seenSeconds()).isEqualTo(prior);
+        store.observeVisit(id, 120, NOW.plusSeconds(940), NOW.minus(Duration.ofDays(30)));
+        assertThat(store.get(id).seenCount()).isEqualTo(3); // 181
+        assertThat(store.get(id).seenSeconds()).isEqualTo(prior);
+    }
+
+    @Test void shortSwitchToAnotherBundleDoesNotIncreaseVisitCount() {
+        long a = insert(101, 0);
+        long b = store.insert(101L, "다른 내용", vector(), "different:1024", 0, NOW.plusSeconds(40));
+        observerAt(NOW.plusSeconds(80)).observe(101L, "원래 내용", 40, UUID.randomUUID());
+        assertThat(store.get(a).seenCount()).isEqualTo(1);
+        assertThat(store.get(b).seenCount()).isEqualTo(1);
+    }
+
+    @Test void concurrentReplayAppliesObservationOnceAndRetainsReceiptAfterDeletion() throws Exception {
+        long id = insert(101, 0);
+        UUID key = UUID.randomUUID();
+        var observer = observerAt(NOW.plusSeconds(40));
+        try (var pool = Executors.newFixedThreadPool(4)) {
+            var futures = IntStream.range(0, 4).mapToObj(n -> pool.submit(() ->
+                    observer.observe(101L, "재전송", 40, key))).toList();
+            for (var f : futures) assertThat(f.get(10, TimeUnit.SECONDS).recorded()).isTrue();
+        }
+        assertThat(store.get(id).seenCount()).isEqualTo(1);
+        assertThat(store.get(id).seenSeconds()).isEqualTo(40);
+        service.delete(101L, id);
+        observer.observe(101L, "재전송", 40, key);
+        assertThat(store.list(101L)).isEmpty();
+        observerAt(NOW.plusSeconds(50)).observe(202L, "다른 사용자", 40, key);
+        assertThat(store.list(202L)).hasSize(1); // Same UUID, independent account.
+    }
+
+    @Test void newWindowDuringContinuousVisitDoesNotInventAnotherVisit() {
+        long id = store.insert(101L, "30일 근사창", vector(), "synthetic:1024", 600, NOW.minus(Duration.ofDays(31)));
+        jdbc.update("UPDATE review_items SET visit_last_seen = ? WHERE id = ?", java.sql.Timestamp.from(NOW.minusSeconds(40)), id);
+        store.observeVisit(id, 40, NOW, NOW.minus(Duration.ofDays(30)));
+        assertThat(store.get(id).seenCount()).isZero();
+        assertThat(store.get(id).seenSeconds()).isEqualTo(40);
+    }
+
+    @Test void receivedTimeIsBoundedAndOlderRequestsCannotMoveClockBackwards() {
+        long id = insert(101, 0);
+        store.observeVisit(id, 120, NOW.plusSeconds(10), NOW.minus(Duration.ofDays(30)));
+        assertThat(store.get(id).seenSeconds()).isEqualTo(10);
+        store.observeVisit(id, 120, NOW.plusSeconds(5), NOW.minus(Duration.ofDays(30)));
+        assertThat(store.get(id).lastSeen()).isEqualTo(NOW.plusSeconds(10));
+        assertThat(store.get(id).seenSeconds()).isEqualTo(10);
+    }
+
+    @Test void firstNewObservationOfLegacyItemDoesNotInheritOldCountersOrTime() {
+        long id = insert(101, 600);
+        jdbc.update("UPDATE review_items SET seen_count=0, seen_seconds=0, legacy_seen_count=99, legacy_seen_seconds=9999, visit_window_start=NULL, visit_last_seen=NULL WHERE id=?", id);
+        assertThat(observerAt(NOW.plusSeconds(40)).observe(101L, "새 정책 관찰", 120, UUID.randomUUID()).suggestion()).isNull();
+        assertThat(store.get(id).seenCount()).isEqualTo(1);
+        assertThat(store.get(id).seenSeconds()).isZero();
+        assertThat(jdbc.queryForObject("SELECT legacy_seen_count FROM review_items WHERE id=?", Integer.class, id)).isEqualTo(99);
+    }
+
 }

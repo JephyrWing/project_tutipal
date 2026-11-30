@@ -10,7 +10,7 @@ package com.my.tutipal_back.learning.tutor.service;
 public interface StudentQuestionSink {
 
     /** Does nothing (no insights feature in this context). */
-    StudentQuestionSink NONE = (userId, sessionId, question) -> { };
+    StudentQuestionSink NONE = (userId, sessionId, conversationId, question) -> { };
 
-    void record(Long userId, Long sessionId, String question);
+    void record(long userId, long sessionId, long conversationId, String question);
 }

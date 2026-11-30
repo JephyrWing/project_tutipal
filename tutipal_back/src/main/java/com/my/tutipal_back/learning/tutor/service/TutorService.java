@@ -177,7 +177,7 @@ public class TutorService {
                      Consumer<String> onDelta, Consumer<AgentDtos.AgentEvent> onAgent, Runnable heartbeat,
                      ConversationMemory.StoredConversation conversation) {
         try {
-            recordStudentQuestion(userId, request, opened);
+            recordStudentQuestion(userId, request, opened, conversation);
             if (!agentEnabled || opened.role() == SessionRole.TEACHER) {
                 legacyChat(userId, request, opened.ticket(), onSources, onDelta, heartbeat);
             } else {
@@ -194,12 +194,13 @@ public class TutorService {
     }
 
     /**
-     * PT-87 AC-6: a session STUDENT turn without variantQuizId hands its last user message to the sink, before the
-     * answer is generated (the question counts even if the answer fails). Sink failures never stop the chat and
-     * only the exception class name is logged (never the question text).
+     * A stored session STUDENT turn without variantQuizId is counted before the answer is generated.
+     * A stateless turn has no conversation to link, so it does not create a new analysis copy.
      */
-    private void recordStudentQuestion(Long userId, ChatRequest request, OpenedChat opened) {
-        if (opened.role() != SessionRole.STUDENT || request.sessionId() == null || request.variantQuizId() != null
+    private void recordStudentQuestion(Long userId, ChatRequest request, OpenedChat opened,
+                                       ConversationMemory.StoredConversation conversation) {
+        if (conversation == null || opened.role() != SessionRole.STUDENT
+                || request.sessionId() == null || request.variantQuizId() != null
                 || request.messages() == null || request.messages().isEmpty()) {
             return;
         }
@@ -208,7 +209,7 @@ public class TutorService {
             return;
         }
         try {
-            questionSink.record(userId, request.sessionId(), last.content());
+            questionSink.record(userId, request.sessionId(), conversation.conversationId(), last.content());
         } catch (RuntimeException e) {
             log.warn("student question not recorded: {}", e.getClass().getSimpleName());
         }
