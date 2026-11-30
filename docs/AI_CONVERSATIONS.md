@@ -70,12 +70,12 @@ GAP-12 / FR-TUT-05 / NFR-SEC-11의 구현 원본. `docs/AI_WORKFLOW_CONTRACT.md`
 - 개인 보관 안내(Codex 2회차): 화면은 개인 대화 일수를 고정하지 않고 대화 목록·상세 응답의 `personalRetentionDays`(= `app.ai.conversations.personal-retention-days`, 운영에서 `AI_CONVERSATION_PERSONAL_RETENTION_DAYS`로 바꾼 값)를 안내에 쓴다. 응답에 없거나 1 이상 정수가 아니면(예: 예전 서버) 30으로 대체한다. 수업 대화 안내는 그 수업의 `aiRetentionDays`를 쓴다.
 - 예전 설정 `app.ai.conversations.retention-days`(`AI_CONVERSATION_RETENTION_DAYS`, 0 = 끔)는 없앴다. 그 환경변수를 넣어도 이제 아무 효과가 없다.
 
-## 대화 묶기(ThreadLocal)와 후속
+## 대화 전달(명시적 인자)과 후속
 
-PT-113(Draft)이 `TutorService` · `TutorController` · `ChatRequest` 주변을 고치고 있어 PT-106은 그 파일을 바꾸지 않는다. 대신 `ConversationTurnService`가 `tutor.openChat` / `tutor.chat`을 직접 부르고, `tutor.chat` 동안만 `ConversationBinding`(일반 ThreadLocal, 상속 안 됨)에 (사용자, 범위, 대화, 요약 id, 서버 이력)을 묶는다. `StoredConversationMemory`는 묶음이 있고 사용자·범위가 같을 때만 저장 데이터를 쓰고, 묶음이 없으면(`/api/tutor/chat`) 화면 이력만 쓴다(기존 동작과 같음).
+`ConversationTurnService`가 `tutor.openChat` / `tutor.chat`을 직접 부른다. 저장 대화 턴은 `ConversationService.prepareTurn`이 서버에서 만든 `ConversationMemory.StoredConversation`(사용자, 범위, 대화, 요약 id, 이력 창 시작)을 `TutorService.chat`의 마지막 인자로 넘기고, `AgentContextAssembler.assemble` → `ConversationMemory.recall`까지 인자로 그대로 간다. `StoredConversationMemory`는 이 값이 있고 사용자·범위가 같을 때만 저장 데이터를 쓰고, 없으면(`/api/tutor/chat`) 화면 이력만 쓴다(기존 동작과 같음). 화면 입력(`ChatRequest`)에는 대화 정보를 싣지 않는다.
 
-- 이 방식은 `TutorService`가 컨텍스트를 호출 스레드에서 동기로 조립한다는 전제에 기대며, `ConversationTurnAgentIntegrationTest`(실제 TutorService 연결)가 유일한 보호 장치다.
-- PT-113 병합 뒤 후속: `ChatRequest`에 conversationId를 실어 ThreadLocal 제거, `ConversationTurnController`와 `TutorController`의 SSE 처리 통합, `src/api/sse.js`와 `tutor.js` 파서 통합, ChatPage · SessionPage · 위젯의 자동 저장과 진입 링크, 계약 6.5의 기억 생성 기준 갱신, 계약 6.6의 대화 삭제 문구를 soft delete로 갱신.
+- 예전에는 `ConversationBinding`(ThreadLocal)에 묶었다. 이 방식은 컨텍스트를 호출 스레드에서 동기로 조립해야만 맞았다: SSE 스트림이 다른 스레드에서 이어지면 비고, 재사용 스레드에 남을 위험이 있었다. 지금은 스레드와 무관하며 `ConversationExplicitPassingTest`와 `ConversationTurnAgentIntegrationTest`(다른 스레드에서 recall, 재사용 스레드에 남지 않음)가 지킨다.
+- 남은 후속: `ConversationTurnController`와 `TutorController`의 SSE 처리 통합, `src/api/sse.js`와 `tutor.js` 파서 통합, ChatPage · SessionPage · 위젯의 자동 저장과 진입 링크, 계약 6.5의 기억 생성 기준 갱신, 계약 6.6의 대화 삭제 문구를 soft delete로 갱신.
 - 알려진 차이: 실패한 턴도 답변 조각이 나온 뒤면 CHAT 한도는 차감된다(PT-97 규칙) — 저장은 안 됨. 저장 직후 연결이 끊긴 턴은 화면에 실패로 보이지만 저장은 됐다: 같은 글을 다시 보내면 위 재생으로 한 번만 보이고, 글을 고쳐 보내거나 화면을 새로 고쳐 입력이 사라지면 새 턴이 된다(그때는 목록·새로 고침에서 앞 쌍이 보인다). 재생도 턴 자리를 잠깐 쓰므로 앞 턴이 아직 정리 중이면 429일 수 있다. 빈 대화 행 수에 상한이 없다(후속). 기억 20개 상한은 범위 단위 advisory 잠금(`pg_advisory_xact_lock`)으로 세운다. 상세 화면은 이 대화의 기억만 보여 주므로 범위 전체 기억 목록 화면은 후속이다. 턴 중복 방지·요약 자리는 서버 메모리 기준이라 다중 서버 잠금은 없다.
 
 ## 검증 경계
@@ -83,3 +83,18 @@ PT-113(Draft)이 `TutorService` · `TutorController` · `ChatRequest` 주변을 
 JUnit(`learning.conversation.*`, `AiClientSummarizeTest`)은 DB 없이 메모리 저장소와 SQL 문자열 검사로 확인한다(soft delete 필터·정리 SQL 모양·V21 컬럼/인덱스 문자열 포함, 실제 PostgreSQL 실행 계획은 확인 안 함). pytest `tests/test_agent_summarize.py`는 모델을 가짜로 바꿔 확인한다. node:test `tests/conversations.test.mjs`는 API 모듈과 화면 상태 함수다. 실제 PostgreSQL에서의 V21(CASCADE · 부분 UNIQUE) 적용, Playwright·Electron 실행, 실제 모델 요약 품질은 확인하지 않았다.
 
 보관 기간(PT-13): JUnit `ConversationRetentionTest`(메모리 저장소: 수업 만료 삭제 · 기간 안 유지 · 진행 중 수업 유지 · 0일 · NULL=90 · 저장 유지와 수업 기억 삭제 · 개인 30일 · 빈 대화 · 저장 해제), `JdbcConversationStoreRetentionSqlTest`(SQL 모양), `ConversationRetentionMigrationTest`(V24 문자열), `ConversationSaveToggleWebTest`(저장 토글 권한 · 응답 필드), `ConversationPersonalRetentionWebTest`(목록·상세·생성 응답의 `personalRetentionDays`가 설정값을 따름, Spring 바인딩 포함), `StudySessionAiRetentionTest` · `StudySessionAiRetentionWebTest`(필수 · 0..90 검증 400, 선생님만). 실제 PostgreSQL 검사는 `./gradlew conversationDbTest`(`ConversationRetentionPostgresTest`, `test`에서 제외, 일회용 DB `CONVERSATION_TEST_DB_URL=jdbc:postgresql://127.0.0.1:PORT/tutipal_conversation_e2e`, `CONVERSATION_TEST_DB_ALLOW_RESET=disposable`, `CONVERSATION_TEST_DB_PASSWORD`; env가 없으면 skip 대신 실패)로 V23 → 기존 수업 → V24 채움 · CHECK · 수업/개인 보관 삭제 · CASCADE · 저장 토글 · SKIP LOCKED · 기간 변경이 열린 수업 건너뛰기 · 정리 중 기간 변경 대기를 확인하며, CI `review-checks.yml`이 돌린다. node:test `tests/aiRetention.test.mjs`는 보관 기간 선택 · 안내 문구 · 저장 API다.
+
+
+## PT-124 저장 API의 화면 요약 (2026-11-29)
+
+PM10950/10952 승인. `POST /api/conversations/{id}/messages`에 선택 필드 `screenSummary`를 추가한다.
+문자열 최대4000 UTF-16 단위, 초과/숫자/boolean/배열/객체는400. 생략/null/빈 문자열은 허용하고 구형 요청은 그대로 동작한다.
+MessageRequest → ConversationTurnController → ConversationTurnService → ConversationService.prepareTurn에서
+해당 턴의 ChatRequest에만 전달한다. topic/sessionId는 서버 소유 대화에서 결정하며 client가 변경하지 않는다.
+요약 원문을 질문·대화DB·요약·기억에 저장하지 않는다. AI 답변에 화면 유래 내용이 포함될 수 있으므로
+화면 관련 정보가 전혀 저장되지 않는다고 안내하지 않는다. 다음 요청에서 요약이 없으면 null이며 이전 요약은 복원하지 않는다.
+
+동일 clientMessageId/content는 요약 변경 여부와 관계없이 기존 쌍을 먼저 재생한다(AI/CHAT 추가 없음).
+위젯 구현 시 같은 키와 같은 요약 snapshot을 재사용하고, 맥락 무효화 시 옛 요약을 사용하지 않는 책임은 화면에 있다.
+권한·동시턴·saved/done·중지·삭제·보관 조건은 기존 계약을 유지한다. 새 endpoint/migration 없음.
+이번 변경은 서버 최소 확장만이며 위젯 저장 전송·대화ID 수명·기록열기 IPC와 과거 출처/추천 복원은 포함하지 않는다.

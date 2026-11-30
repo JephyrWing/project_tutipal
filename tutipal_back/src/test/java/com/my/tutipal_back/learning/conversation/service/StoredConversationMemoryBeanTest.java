@@ -24,7 +24,6 @@ class StoredConversationMemoryBeanTest {
     void exactlyOneConversationMemoryBeanAndItIsTheStoredOne() {
         new ApplicationContextRunner()
                 .withBean(ConversationStore.class, FakeConversationStore::new)
-                .withBean(ConversationBinding.class)
                 .withBean(ConversationRecallReader.class)
                 .withBean(StoredConversationMemory.class)
                 .withUserConfiguration(ConversationMemoryConfig.class)

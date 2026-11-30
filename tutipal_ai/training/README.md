@@ -275,6 +275,7 @@ Expand-Archive $T\ext\llama-b12752-bin-win-cpu-x64.zip -DestinationPath $T\ext\l
 ### 학습 전 확인 (권장, 스크립트가 강제하지 않음)
 
 ```powershell
+cd tutipal_ai\training
 $DS = "$env:USERPROFILE\tutipal_datasets"
 $TRAIN = "$DS\derived\grading_v4_codex\train_aug_lt129.jsonl"
 .\.venv\Scripts\python.exe -m qlora.check_data --data $TRAIN               # 0: 형식·프롬프트 일치
@@ -288,11 +289,15 @@ $TRAIN = "$DS\derived\grading_v4_codex\train_aug_lt129.jsonl"
 ### 학습
 
 ```powershell
-$env:HF_HUB_OFFLINE = "1"
+cd tutipal_ai\training
+$T = "$env:USERPROFILE\tutipal_train"
+$TRAIN = "$env:USERPROFILE\tutipal_datasets\derived\grading_v4_codex\train_aug_lt129.jsonl"
 $RUN = "$T\runs\v4lt129_e2_seed42"
+$env:HF_HUB_OFFLINE = "1"
 & $T\.venv\Scripts\python.exe -m qlora.qlora_train --data $TRAIN --out $RUN --epochs 2 --lr 2e-4 --lora-r 16 --seed 42
-# 스모크: --max-steps 30 / 이어서: --resume / 길이 분포만: --stats-only (--out 불필요)
 ```
+
+- 다른 실행 방법: 스모크는 같은 명령 끝에 `--max-steps 30`, 끊긴 학습 이어서 하기는 `--resume`, 토큰 길이 분포만 보기는 `--stats-only`(`--out` 없이)를 붙인다.
 
 - 실제 사용 인자: `--epochs 2 --lr 2e-4 --lora-r 16 --seed 42`, 나머지 기본값 — 마이크로 배치 1 × 누적 16(유효 16), LoRA alpha 32·dropout 0.05, cosine, warmup 5%, `paged_adamw_8bit`, bf16, 체크포인트 46 step마다 최근 3개.
 - `--seq-len 0`(기본)이면 데이터 분포로 정한다: 최댓값이 p99의 1.3배 이하면 전부 담고, 64 단위로 올린다. v3 데이터는 1152, v4·lt129는 1088이 나왔다(긴 행 0개 탈락). 1152로 고정하려면 `--seq-len 1152`. seq-len을 넘는 행은 잘라 내지 않고 버리고 `run_meta.json`의 `rows_dropped_too_long`에 센다.
@@ -306,21 +311,44 @@ $RUN = "$T\runs\v4lt129_e2_seed42"
 
 Ollama는 이 모델의 LoRA 어댑터를 직접 못 읽으므로 병합한 뒤 llama.cpp로 GGUF를 만든다. llama.cpp는 **b12752**를 썼다(소스 tarball의 `convert_hf_to_gguf.py`·`gguf-py`, Windows CPU 바이너리 zip의 `llama-quantize.exe`. 받는 명령은 [환경 만들기](#환경-만들기)). 학습이 끝난 뒤, 학습과 따로 돌린다.
 
+아래 블록은 위에서부터 한 줄씩 그대로 실행한다(PowerShell, `tutipal_ai\training`에서). 학습과 다른 창에서 시작해도 되도록 0단계에서 변수를 다시 정한다.
+
+0단계. 변수(학습 때와 같은 값):
+
 ```powershell
-# 1) 병합(bf16, 베이스는 HF 캐시 스냅샷. 캐시 위치가 다르면 HF_HUB_CACHE, 또는 --base / TUTIPAL_QLORA_BASE 로 스냅샷 폴더)
-#    --out 폴더는 merge_adapter 가 만든다(이미 있으면 거부). <out>.partial 에 쓴 뒤 성공하면 이름을 바꾼다
+cd tutipal_ai\training
+$T = "$env:USERPROFILE\tutipal_train"
+$RUN = "$T\runs\v4lt129_e2_seed42"
+$env:HF_HUB_OFFLINE = "1"
+```
+
+1단계. 병합(bf16). 베이스는 HF 캐시 스냅샷을 쓴다(캐시 위치가 다르면 `HF_HUB_CACHE`, 또는 `--base`·`TUTIPAL_QLORA_BASE`로 스냅샷 폴더). `--out` 폴더는 `merge_adapter`가 만든다(이미 있으면 거부, `<out>.partial`에 쓴 뒤 성공하면 이름을 바꿈):
+
+```powershell
 & $T\.venv\Scripts\python.exe -m qlora.merge_adapter --adapter $RUN\adapter --out $RUN\merged
-# 2) bf16 GGUF. convert_hf_to_gguf.py 는 출력 폴더를 만들지 않으므로 먼저 만든다
+```
+
+2단계. bf16 GGUF. `convert_hf_to_gguf.py`는 출력 폴더를 만들지 않으므로 폴더를 먼저 만든다:
+
+```powershell
 New-Item -ItemType Directory -Force $RUN\gguf | Out-Null
 & $T\.venv\Scripts\python.exe $T\ext\llama.cpp-src\convert_hf_to_gguf.py $RUN\merged --outtype bf16 --outfile $RUN\gguf\v4lt129-bf16.gguf
-# 3) Q4_K_M 양자화(약 2.8GB)
+```
+
+3단계. Q4_K_M 양자화(약 2.8GB):
+
+```powershell
 & $T\ext\llama-bin\llama-quantize.exe $RUN\gguf\v4lt129-bf16.gguf $RUN\gguf\v4lt129-Q4_K_M.gguf Q4_K_M
-# 4) Modelfile(같은 폴더) → 등록
+```
+
+4단계. Modelfile(GGUF와 같은 폴더)을 만들고 Ollama에 등록한다(Ollama가 실행 중이어야 한다):
+
+```powershell
 .\.venv\Scripts\python.exe -m qlora.modelfile --gguf $RUN\gguf\v4lt129-Q4_K_M.gguf
 ollama create tutipal-grader-v4lt129 -f $RUN\gguf\Modelfile
 ```
 
-- Git Bash라면 폴더 만들기는 `mkdir -p "$RUN/gguf"`다. `ollama create`는 Ollama가 실행 중이어야 한다.
+- Git Bash라면 2단계의 폴더 만들기는 `mkdir -p "$RUN/gguf"`다.
 - 병합은 어댑터의 베이스 기록(`adapter\base_model.json`, `<run>\run_meta.json`, `adapter_config.json`의 `base_model_name_or_path`·`revision`)을 모두 모아 서로 맞는지 보고(기록이 없는 칸은 빼고 비교), 맞으면 `--base`의 모델 이름·리비전과 대조한다. 기록끼리 모순이거나 `--base`와 다르면 출력 폴더를 만들기 전에 종료 코드 2로 끝난다. 어댑터 가중치 이름(safetensors 헤더)과 베이스 인덱스 대조도 쓰기 전에 끝내서, 베이스에 없는 가중치나 lora_A·B 짝이 안 맞는 어댑터는 종료 2로 거부한다.
 - 병합 결과는 같은 부모의 `<out>.partial`에 쓰고 다 끝나면 `<out>`으로 이름을 바꾼다. 도중에 실패하면 임시 폴더를 지우므로 `<out>`은 완성됐을 때만 생긴다. `<out>`이 이미 있거나, 강제 종료 등으로 `<out>.partial`이 남아 있으면 종료 2로 거부한다(남은 폴더는 확인한 뒤 직접 지운다). `--base`는 HF 캐시 스냅샷 폴더(`...\models--<org>--<name>\snapshots\<리비전>`) 모양이어야 이름·리비전을 확인할 수 있다(다른 곳에 복사한 폴더는 거부). 리비전 기록이 없는 어댑터는 모델 이름만 확인하고 경고를 낸다.
 - 병합 결과는 nf4로 학습한 "4bit 베이스 + 어댑터"와 비트 단위로 같지 않고, 배포는 Q4_K_M이다. 그래서 **정확도는 반드시 Ollama에 올린 GGUF로** `run_eval`로 잰다.
@@ -328,13 +356,21 @@ ollama create tutipal-grader-v4lt129 -f $RUN\gguf\Modelfile
 
 ### 평가 (베이스와 비교)
 
-후보 파일(예: 베이스 `qwen3.5:4b` + 학습 모델들, 모두 `"think": false`)을 저장소 밖에 두고 같은 run에서 비교한다.
+후보 파일(예: 베이스 `qwen3.5:4b` + 학습 모델들, 모두 `"think": false`)을 저장소 밖에 두고 같은 run에서 비교한다. 2026-11-29 비교에 쓴 후보 파일은 `tutipal_datasets\derived\eval_results_20261129\cmp_candidates.json`이다.
+
+개발 세트(120건). 학습 데이터·모델 선택에 쓴다:
 
 ```powershell
-# 개발 세트(120건): 학습 데이터·모델 선택에 쓴다
-.\.venv\Scripts\python.exe -m eval.run_eval --candidates <cmp_candidates.json> --run-name cmp-dev-20261129
-# 봉인 세트(72건): 봉인 관리자가 모델당 한 번만, 개발 세트로 고른 뒤 보고용으로
-.\.venv\Scripts\python.exe -m eval.run_eval --candidates <cmp_candidates.json> --grade-set <sealed.jsonl> --sealed --run-name cmp-sealed-20261129
+cd tutipal_ai\training
+$CAND = "$env:USERPROFILE\tutipal_datasets\derived\eval_results_20261129\cmp_candidates.json"
+.\.venv\Scripts\python.exe -m eval.run_eval --candidates $CAND --run-name cmp-dev-20261129
+```
+
+봉인 세트(72건). 봉인 관리자가 개발 세트로 모델을 고른 뒤 보고용으로 모델당 한 번만 돌린다. `$SEALED`는 봉인 관리자가 보관한 파일 경로로 바꾼다:
+
+```powershell
+$SEALED = "C:\path\to\sealed.jsonl"
+.\.venv\Scripts\python.exe -m eval.run_eval --candidates $CAND --grade-set $SEALED --sealed --run-name cmp-sealed-20261129
 ```
 
 - **모델 선택은 개발 세트로 한다.** 봉인 세트 결과를 보고 모델·데이터를 고르면 봉인 세트가 아니다.
@@ -345,6 +381,14 @@ ollama create tutipal-grader-v4lt129 -f $RUN\gguf\Modelfile
 - **학습과 병합·GGUF 변환을 동시에 돌리지 않는다.** 2026-11-29 lt129 학습(12:51 시작) 중 v4 전체 모델의 병합·GGUF 변환을 같이 돌렸다가 RAM이 모자라 두 작업과 이를 띄운 에이전트 세션이 함께 종료됐다(학습은 22 step에서 끊겨 13:59에 처음부터 다시 했다). 한 번에 하나씩 돌린다.
 - 변환할 때 디스크가 **일시적으로 약 20GB** 필요하다: 병합 폴더 약 8.8GB + bf16 GGUF 약 8.7GB + Q4_K_M 약 2.8GB(세 개가 동시에 있을 때 약 20.3GB). bf16 GGUF를 만든 뒤 병합 폴더를 먼저 지우고 양자화하면 최대 약 17.5GB다. 학습 체크포인트(어댑터+옵티마이저 상태, 하나에 약 180MB)도 run마다 남는다.
 - 6GB GPU 기준 설정이다(`--batch 2`는 약 20% 빠르지만 VRAM을 넘어 공유 메모리로 샌다). 학습 중에는 Ollama 모델을 내려 둔다(`ollama stop <모델>`).
+
+## 복습 연결 추천 평가 (`eval.review_rec`)
+
+복습 기록(화면 요약)에서 내 오답 문항·수업 자료 조각을 추천하는 신호(임베딩·BM25·그래프·RRF·리랭커) 비교와 PT-53 묶음 판정(코사인 vs 코사인+BM25) 하네스. 데이터는 저장소 밖 JSONL, 사전 등록·결과·실행 명령은 `docs/REVIEW_REC_EVAL.md`. 하네스는 표준 라이브러리 + pypdf(코퍼스 PDF 조각낼 때만)만 쓴다.
+
+## 변형 문항 출제 검증 (PT-89 ①)
+
+PT-84 `generate_question_variant`의 전(검증 없이 1회 생성)/후(검증 파이프라인)를 원본 30문항(`eval/variant_originals.jsonl`)으로 비교한다. 판정은 **Codex CLI 자동 판정**(읽기 전용, 블라인드)이며 사람 판정이 아니다. 생성은 추론 서버 코드를 import하므로 `tutipal_ai/.venv`로 `eval.variant_generate`를, 블라인드 목록·판정·집계는 이 폴더 `.venv`로 `eval.variant_eval prep|judge|report`를 실행한다. 출력 폴더는 저장소 밖이어야 한다. 방법·결과는 [`docs/PT-89_VARIANT_EVAL.md`](../../docs/PT-89_VARIANT_EVAL.md).
 
 ## 주의
 

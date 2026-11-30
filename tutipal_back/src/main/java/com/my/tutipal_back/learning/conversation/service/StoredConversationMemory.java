@@ -1,7 +1,6 @@
 package com.my.tutipal_back.learning.conversation.service;
 
 import java.util.List;
-import java.util.Optional;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -14,11 +13,12 @@ import com.my.tutipal_back.learning.tutor.service.ConversationMemory;
  * PT-106 implementation of the PT-85 ConversationMemory port (contract 6.7). Being a {@code @Component}, it replaces
  * NoStoredConversationMemory (registered only when no other bean exists).
  *
- * <p>Bound turn (POST /api/conversations/{id}/messages): the stored history read at recall time (the last 39
+ * <p>Stored conversation turn (POST /api/conversations/{id}/messages, the conversation passed explicitly by
+ * TutorService, see {@link ConversationMemory.StoredConversation}): the stored history read at recall time (the last 39
  * messages after the bound summary's range, each cut to 8000, in one live-filtered query), the summary bound at
  * turn start
  * (re-queried every time, so an invalidated or deleted one is dropped; the assembler filters invalidated ones), and
- * the newest 20 memories of the same (user, scope). Unbound turn (/api/tutor/chat) or a user / scope mismatch:
+ * the newest 20 memories of the same (user, scope). No conversation (/api/tutor/chat) or a user / scope mismatch:
  * the screen history and nothing stored, without touching the store. No cache: every recall re-queries.
  *
  * <p>Fail-closed: if the bound conversation was deleted after the turn opened, its history and summary are not
@@ -36,33 +36,42 @@ public class StoredConversationMemory implements ConversationMemory {
 
     /** The only way this port reads stored data: one consistent snapshot per recall. */
     private final ConversationRecallReader reader;
-    private final ConversationBinding binding;
 
     @Autowired
-    public StoredConversationMemory(ConversationRecallReader reader, ConversationBinding binding) {
+    public StoredConversationMemory(ConversationRecallReader reader) {
         this.reader = reader;
-        this.binding = binding;
     }
 
     /** Tests: a reader over the given store (no transaction proxy, so no snapshot isolation). */
-    public StoredConversationMemory(ConversationStore store, ConversationBinding binding) {
-        this(new ConversationRecallReader(store), binding);
+    public StoredConversationMemory(ConversationStore store) {
+        this(new ConversationRecallReader(store));
     }
 
+    /** No stored conversation (/api/tutor/chat): the screen history, the store is not touched. */
     @Override
     public Recall recall(Long userId, AgentDtos.Scope scope, String question,
                          List<AgentDtos.ContextMessage> screenHistory) {
-        Optional<ConversationBinding.Bound> bound = binding.current()
-                .filter(b -> userId != null && b.userId() == userId && b.scope().equals(scope));
-        if (bound.isEmpty()) {
-            return new Recall(screenHistory == null ? List.of() : screenHistory, null, List.of());
+        return new Recall(screenHistory == null ? List.of() : screenHistory, null, List.of());
+    }
+
+    /**
+     * The conversation comes as an argument from ConversationTurnService through TutorService, so the result does
+     * not depend on which thread assembles the context and nothing is left behind after the turn.
+     */
+    @Override
+    public Recall recall(Long userId, AgentDtos.Scope scope, String question,
+                         List<AgentDtos.ContextMessage> screenHistory, StoredConversation conversation) {
+        if (conversation == null || userId == null || conversation.userId() != userId
+                || !conversation.scope().equals(scope)) {
+            return recall(userId, scope, question, screenHistory);
         }
-        ConversationBinding.Bound b = bound.get();
-        ConversationRecallReader.Snapshot read = reader.read(b.userId(), b.conversationId(), b.summaryId(),
-                b.afterMessageId(), scope.sessionId(), ConversationService.MAX_HISTORY, MAX_MEMORIES);
+        long owner = conversation.userId();
+        ConversationRecallReader.Snapshot read = reader.read(owner, conversation.conversationId(),
+                conversation.summaryId(), conversation.afterMessageId(), scope.sessionId(),
+                ConversationService.MAX_HISTORY, MAX_MEMORIES);
         ConversationStore.Summary s = read.summary();
         StoredSummary summary = s == null ? null
-                : new StoredSummary(SUMMARY_PREFIX + s.id(), b.userId(), scope, s.text(), s.invalidatedAt());
+                : new StoredSummary(SUMMARY_PREFIX + s.id(), owner, scope, s.text(), s.invalidatedAt());
         List<AgentDtos.ContextMessage> history = read.history().stream()
                 .map(m -> new AgentDtos.ContextMessage(m.role(),
                         ConversationService.cut(m.content(), ConversationService.MAX_HISTORY_MESSAGE_LENGTH)))
