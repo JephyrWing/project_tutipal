@@ -241,7 +241,7 @@ public class StudySessionService {
     }
 
     /**
-     * PT-134 끝나지 않은 기관 수업의 방장을 넘긴다 (담당 선생님이 기관에서 빠지거나 바뀔 때). 이전 방장의 TEACHER 참가는
+     * PT-134 끝나지 않은 기관 수업의 방장을 넘긴다 (강좌 담당 선생님이 바뀔 때, 새 방장 = 새 담당 선생님). 이전 방장의 TEACHER 참가는
      * 지우고 새 방장을 TEACHER 로 둔다. 끝난 수업 · 개인 수업 · 같은 사람이면 아무것도 하지 않고 false.
      */
     @Transactional(propagation = Propagation.MANDATORY)

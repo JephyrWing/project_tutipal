@@ -204,22 +204,6 @@ class OrgStore {
                 + " ORDER BY id FOR UPDATE", (row, i) -> member(row), userId);
     }
 
-    /**
-     * 이 기관의 ACTIVE ORG_ADMIN 중 가장 먼저 지정된 사람 (제외할 계정 · 탈퇴 계정 빼고). 고른 관리자의 명단 행과 users 행을
-     * FOR SHARE 로 잠근다: 그 관리자의 탈퇴(users FOR NO KEY UPDATE)는 이 트랜잭션이 끝난 뒤 진행돼 넘겨받은 방까지 다시
-     * 정리한다. 이미 탈퇴 중인(행이 잠긴) 관리자는 기다리지 않고 건너뛴다(SKIP LOCKED): 두 관리자가 동시에 탈퇴할 때 서로의
-     * users 행을 기다리는 교착을 막는다. 고를 사람이 없으면 호출하는 쪽이 회차를 취소한다.
-     */
-    Optional<Long> firstActiveAdmin(long orgId, long excludeUserId) {
-        return jdbc.queryForList("""
-                SELECT m.user_id FROM org_members m JOIN users u ON u.id = m.user_id
-                WHERE m.org_id = ? AND m.org_role = 'ORG_ADMIN' AND m.status = 'ACTIVE' AND m.user_id <> ?
-                  AND u.provider <> ?
-                ORDER BY m.id LIMIT 1
-                FOR SHARE OF m, u SKIP LOCKED
-                """, Long.class, orgId, excludeUserId, User.WITHDRAWN_PROVIDER).stream().findFirst();
-    }
-
     List<Membership> activeMemberships(long userId) {
         return jdbc.query("""
                 SELECT m.org_id, o.name, m.org_role FROM org_members m JOIN organizations o ON o.id = m.org_id
@@ -342,29 +326,19 @@ class OrgStore {
                 + " ORDER BY id", Long.class, (Object) courseIds.toArray(Long[]::new));
     }
 
-    /** 끝나지 않은 회차 중 이 계정이 방장인 것 (선생님을 기관에서 뺄 때). */
-    List<Long> liveSessionsOwnedBy(List<Long> courseIds, long ownerUserId) {
-        if (courseIds.isEmpty()) {
-            return List.of();
-        }
-        return jdbc.queryForList("SELECT id FROM study_sessions WHERE course_id = ANY (?) AND ended_at IS NULL"
-                + " AND owner_id = ? ORDER BY id", Long.class, courseIds.toArray(Long[]::new), ownerUserId);
-    }
-
     /** 아직 열리지 않은 회차 (강좌 보관 때 취소). */
     List<Long> scheduledSessionsOfCourse(long courseId) {
         return jdbc.queryForList("SELECT id FROM study_sessions WHERE course_id = ? AND ended_at IS NULL"
                 + " AND status = 'SCHEDULED' ORDER BY id", Long.class, courseId);
     }
 
-    /** 회원 탈퇴: 이 계정이 방장인 시작 전 기관 수업 (SCHEDULED, 또는 OPEN 이지만 시작 시각 전). */
-    List<OwnedRoom> unstartedOrgRoomsOwnedBy(long userId, Instant now) {
+    /** 회원 탈퇴: 이 계정이 방장인 아직 열리지 않은(SCHEDULED) 기관 수업. */
+    List<OwnedRoom> scheduledOrgRoomsOwnedBy(long userId) {
         return jdbc.query("""
                 SELECT id, org_id FROM study_sessions
-                WHERE owner_id = ? AND org_id IS NOT NULL AND ended_at IS NULL
-                  AND (status = 'SCHEDULED' OR scheduled_at > ?)
+                WHERE owner_id = ? AND org_id IS NOT NULL AND ended_at IS NULL AND status = 'SCHEDULED'
                 ORDER BY id
-                """, (row, i) -> new OwnedRoom(row.getLong("id"), row.getLong("org_id")), userId, utc(now));
+                """, (row, i) -> new OwnedRoom(row.getLong("id"), row.getLong("org_id")), userId);
     }
 
     boolean occurrenceExists(long courseId, Instant scheduledAt) {

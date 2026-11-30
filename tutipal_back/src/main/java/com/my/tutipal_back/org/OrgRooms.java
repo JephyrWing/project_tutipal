@@ -24,7 +24,10 @@ class OrgRooms {
         this.sessions = sessions;
     }
 
-    /** 방장 이전 (sessionIds = 끝나지 않은 회차). 실제로 바뀐 수업마다 감사 기록. */
+    /**
+     * 방장 이전 (sessionIds = 끝나지 않은 회차). 새 방장은 언제나 그 강좌의 담당 선생님 계정이다 (PM 2026-11-30:
+     * ORG_ADMIN 은 방장이 되지 않는다). 실제로 바뀐 수업마다 감사 기록.
+     */
     @Transactional(propagation = Propagation.MANDATORY)
     int transferRooms(long orgId, List<Long> sessionIds, long newOwnerUserId, Long actorId, String reason,
                       Instant now) {
@@ -37,6 +40,25 @@ class OrgRooms {
             }
         }
         return moved;
+    }
+
+    /**
+     * 담당 선생님이 없어질 때(기관에서 빠짐 · 담당 비움 · 미연결 선생님으로 바꿈 · 탈퇴): 아직 열리지 않은(SCHEDULED) 회차를
+     * CANCELLED 로 닫는다 (ENDED 가 아니므로 새 담당이 정해지면 같은 시각에 다시 만들 수 있다). 열린 수업은 방장을 그대로 둔다.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    int cancelScheduledRooms(long orgId, List<Long> courseIds, Long actorId, String reason, Instant now) {
+        int cancelled = 0;
+        for (Long courseId : courseIds) {
+            for (Long sessionId : store.scheduledSessionsOfCourse(courseId)) {
+                if (sessions.cancelScheduled(sessionId)) {
+                    cancelled++;
+                    store.audit(orgId, actorId, OrgAudit.OCCURRENCE_CANCELLED, OrgAudit.SESSION, sessionId, reason,
+                            now);
+                }
+            }
+        }
+        return cancelled;
     }
 
     @Transactional(propagation = Propagation.MANDATORY)

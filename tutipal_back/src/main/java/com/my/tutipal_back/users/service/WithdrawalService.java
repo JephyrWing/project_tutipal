@@ -55,7 +55,7 @@ public class WithdrawalService {
     public void withdraw(Long userId) {
         if (!locks.lockForWithdrawal(userId)) throw notFound();
         cleanup.lockHelpSessions(userId);
-        // PT-134: 시작 전 기관 수업은 닫지 않고 기관 관리자에게 넘기거나(없으면 취소) 명단을 정리한다 (flush 포함)
+        // PT-134: 열리기 전 기관 회차는 CANCELLED 로 닫고(다시 만들 수 있게) 명단을 정리한다 (flush 포함)
         orgs.releaseOf(userId);
         for (Long sessionId : cleanup.openOwnedSessionIds(userId)) {
             studySessions.end(userId, sessionId);

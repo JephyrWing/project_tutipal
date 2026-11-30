@@ -216,21 +216,11 @@ class OrgStorePostgresTest {
         participant(ended, STUDENT, "STUDENT");
 
         assertThat(store.liveSessionsOfCourses(List.of(course))).containsExactly(dueOpen, future, overdue);
-        assertThat(store.liveSessionsOwnedBy(List.of(course), TEACHER)).containsExactly(dueOpen, future, overdue);
-        assertThat(store.liveSessionsOwnedBy(List.of(course), ADMIN)).isEmpty();
         assertThat(store.scheduledSessionsOfCourse(course)).containsExactly(dueOpen, future);
-        // withdrawal: unstarted org rooms of the owner (not the OPEN room whose start passed), first live admin
-        assertThat(store.unstartedOrgRoomsOwnedBy(TEACHER, NOW)).extracting(OrgStore.OwnedRoom::sessionId)
+        // withdrawal: only SCHEDULED org rooms of the owner (not the OPEN room)
+        assertThat(store.scheduledOrgRoomsOwnedBy(TEACHER)).extracting(OrgStore.OwnedRoom::sessionId)
                 .containsExactly(dueOpen, future);
-        assertThat(store.unstartedOrgRoomsOwnedBy(ADMIN, NOW)).isEmpty();
-        assertThat(store.firstActiveAdmin(org, TEACHER)).isEmpty();
-        store.insertMember(org, WITHDRAWN, OrgRole.ORG_ADMIN, null, "탈퇴 관리자", OrgMemberStatus.ACTIVE, null, null,
-                NOW);
-        store.insertMember(org, ADMIN, OrgRole.ORG_ADMIN, null, "관리자", OrgMemberStatus.ACTIVE, null, null, NOW);
-        assertThat(store.firstActiveAdmin(org, TEACHER)).contains(ADMIN);
-        assertThat(store.firstActiveAdmin(org, ADMIN)).isEmpty();
-        // an admin in the middle of withdrawing is skipped; otherwise the chosen admin is locked FOR SHARE
-        assertAdminLookupSkipsWithdrawingAdmin(org, ADMIN);
+        assertThat(store.scheduledOrgRoomsOwnedBy(ADMIN)).isEmpty();
         List<OrgStore.MemberRow> teacherRows = tx.execute(s -> store.liveMembershipsOf(TEACHER));
         assertThat(teacherRows).extracting(OrgStore.MemberRow::id).containsExactly(teacher);
         assertThat(store.dueToOpen(NOW.plus(Duration.ofMinutes(10)), 10)).containsExactly(dueOpen);
@@ -283,28 +273,6 @@ class OrgStorePostgresTest {
                 .containsExactly(0L);
         assertThatThrownBy(() -> store.audit(org, ADMIN, "X", "NOPE", 1, null, NOW))
                 .isInstanceOf(DataIntegrityViolationException.class);
-    }
-
-    private void assertAdminLookupSkipsWithdrawingAdmin(long org, long adminUserId) {
-        try (java.sql.Connection withdrawal = dataSource.getConnection()) {
-            withdrawal.setAutoCommit(false);
-            try (var lock = withdrawal.prepareStatement("SELECT provider FROM users WHERE id = ? FOR NO KEY UPDATE")) {
-                lock.setLong(1, adminUserId);
-                lock.executeQuery().close();
-            }
-            // an admin whose withdrawal holds the users row is skipped, not waited for (no deadlock between two
-            // withdrawing admins); lock_timeout would fail the lookup if it waited
-            java.util.Optional<Long> whileLocked = tx.execute(s -> {
-                jdbc.execute("SET LOCAL lock_timeout = '300ms'");
-                return store.firstActiveAdmin(org, TEACHER);
-            });
-            assertThat(whileLocked).isEmpty();
-            withdrawal.rollback();
-        } catch (java.sql.SQLException e) {
-            throw new IllegalStateException(e);
-        }
-        java.util.Optional<Long> chosen = tx.execute(s -> store.firstActiveAdmin(org, TEACHER));
-        assertThat(chosen).contains(adminUserId);
     }
 
     private static long room(long org, long course, Instant start, Instant end, String status, Instant endedAt) {

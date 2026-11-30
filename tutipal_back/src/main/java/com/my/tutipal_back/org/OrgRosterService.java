@@ -138,9 +138,9 @@ public class OrgRosterService {
     }
 
     /**
-     * 명단에서 빼기 (REMOVED, 강좌 명단에서도 빠짐). 선생님이면 담당 강좌의 끝나지 않은 수업 중 그 선생님이 방장인 것을
-     * 지금 처리하는 기관 관리자에게 넘기고(감사 기록) 강좌 담당을 비운다. 학생이면 아직 열리지 않은 수업에서 뺀다.
-     * 끝난 수업은 그대로. 이미 빠진 사람이면 아무것도 하지 않는다.
+     * 명단에서 빼기 (REMOVED, 강좌 명단에서도 빠짐). 선생님이면 담당 강좌의 아직 열리지 않은 회차를 CANCELLED 로 닫고
+     * (감사 기록) 강좌 담당을 비운다. 열린 수업은 방장을 그대로 두고, 기관 관리자에게 넘기지 않는다 (PM 2026-11-30).
+     * 학생이면 아직 열리지 않은 수업에서 뺀다. 끝난 수업은 그대로. 이미 빠진 사람이면 아무것도 하지 않는다.
      */
     @Transactional
     public void removeMember(long actorId, long orgId, long memberId) {
@@ -155,10 +155,7 @@ public class OrgRosterService {
         if (member.orgRole() == OrgRole.ORG_TEACHER) {
             List<Long> courseIds = store.coursesTaughtBy(memberId);
             store.lockCourses(courseIds);
-            if (member.userId() != null) {
-                rooms.transferRooms(orgId, store.liveSessionsOwnedBy(courseIds, member.userId()), actorId, actorId,
-                        "teacherMemberId=" + memberId + " removed", now);
-            }
+            rooms.cancelScheduledRooms(orgId, courseIds, actorId, "teacherMemberId=" + memberId + " removed", now);
             store.clearTeacher(memberId, now);
         } else if (member.userId() != null) {
             List<Long> courseIds = store.coursesOfMember(memberId);
@@ -189,8 +186,9 @@ public class OrgRosterService {
     }
 
     /**
-     * 강좌 수정. 담당 선생님이 바뀌면 끝나지 않은 회차의 방장도 넘긴다: 새 선생님이 계정을 연결했으면 그 선생님에게,
-     * 담당을 비우거나 아직 연결하지 않은 선생님으로 바꾸면 지금 처리하는 기관 관리자에게 (이전 선생님 권한이 남지 않게).
+     * 강좌 수정. 담당 선생님이 계정을 연결한 다른 선생님으로 바뀌면 끝나지 않은 회차의 방장을 그 선생님에게 넘긴다.
+     * 담당을 비우거나 아직 연결하지 않은 선생님으로 바꾸면 아직 열리지 않은 회차는 CANCELLED, 열린 수업은 방장 그대로
+     * (기관 관리자는 방장이 되지 않는다, PM 2026-11-30).
      * 이미 만든 회차의 시각 · 제목은 바꾸지 않는다 (회차를 취소하고 다시 만든다).
      */
     @Transactional
@@ -207,9 +205,13 @@ public class OrgRosterService {
         Long newTeacher = fields.teacherMemberId();
         if (!Objects.equals(newTeacher, current.fields().teacherMemberId())) {
             Long teacherUser = newTeacher == null ? null : requireMember(orgId, newTeacher).userId();
-            rooms.transferRooms(orgId, store.liveSessionsOfCourses(List.of(courseId)),
-                    teacherUser != null ? teacherUser : actorId, actorId,
-                    "course teacher changed to memberId=" + newTeacher, now);
+            String reason = "course teacher changed to memberId=" + newTeacher;
+            if (teacherUser != null) {
+                rooms.transferRooms(orgId, store.liveSessionsOfCourses(List.of(courseId)), teacherUser, actorId,
+                        reason, now);
+            } else {
+                rooms.cancelScheduledRooms(orgId, List.of(courseId), actorId, reason, now);
+            }
         }
         store.audit(orgId, actorId, OrgAudit.COURSE_UPDATED, OrgAudit.COURSE, courseId, null, now);
         return course(orgId, courseId);

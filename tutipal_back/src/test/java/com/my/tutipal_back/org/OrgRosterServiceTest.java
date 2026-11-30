@@ -48,7 +48,7 @@ import com.my.tutipal_back.users.service.UserService;
 /**
  * PT-134 org admin service: OrgAccess gates every call (other org → 403, nothing written), roster ids are scoped by
  * org (404), claim codes are stored only as hashes, occurrences pre-create rooms with the course teacher as owner and
- * the linked course students, and a removed teacher's live rooms move to the acting org admin (audited).
+ * the linked course students, and a removed teacher's unopened rooms are cancelled (an org admin never owns a room).
  */
 class OrgRosterServiceTest {
 
@@ -197,21 +197,24 @@ class OrgRosterServiceTest {
     }
 
     @Test
-    void removedTeacherHandsLiveRoomsToTheActingOrgAdminWithAuditAndClearsTheCourse() {
+    void removedTeacherCancelsUnopenedRoomsNeverMakesTheAdminOwnerAndClearsTheCourse() {
         when(store.coursesTaughtBy(TEACHER_MEMBER)).thenReturn(List.of(COURSE));
-        when(store.liveSessionsOwnedBy(List.of(COURSE), TEACHER_USER)).thenReturn(List.of(41L, 42L));
-        when(sessions.transferOrgOwner(41L, ADMIN)).thenReturn(true);
-        when(sessions.transferOrgOwner(42L, ADMIN)).thenReturn(true);
+        when(store.scheduledSessionsOfCourse(COURSE)).thenReturn(List.of(41L, 42L));
+        when(sessions.cancelScheduled(41L)).thenReturn(true);
+        when(sessions.cancelScheduled(42L)).thenReturn(true);
 
         service.removeMember(ADMIN, ORG, TEACHER_MEMBER);
 
         verify(store).lockCourses(List.of(COURSE));
-        verify(sessions).transferOrgOwner(41L, ADMIN);
-        verify(sessions).transferOrgOwner(42L, ADMIN);
-        verify(store).audit(eq(ORG), eq(ADMIN), eq(OrgAudit.SESSION_OWNER_TRANSFERRED), eq(OrgAudit.SESSION), eq(41L),
+        verify(sessions).cancelScheduled(41L);
+        verify(sessions).cancelScheduled(42L);
+        verify(store).audit(eq(ORG), eq(ADMIN), eq(OrgAudit.OCCURRENCE_CANCELLED), eq(OrgAudit.SESSION), eq(41L),
                 anyString(), eq(NOW));
-        verify(store).audit(eq(ORG), eq(ADMIN), eq(OrgAudit.SESSION_OWNER_TRANSFERRED), eq(OrgAudit.SESSION), eq(42L),
+        verify(store).audit(eq(ORG), eq(ADMIN), eq(OrgAudit.OCCURRENCE_CANCELLED), eq(OrgAudit.SESSION), eq(42L),
                 anyString(), eq(NOW));
+        // PM 2026-11-30: an org admin never becomes a room owner; open rooms keep their owner
+        verify(sessions, never()).transferOrgOwner(any(), any());
+        verify(store, never()).liveSessionsOfCourses(any());
         verify(store).clearTeacher(TEACHER_MEMBER, NOW);
         verify(store).remove(TEACHER_MEMBER, NOW);
         verify(store).audit(ORG, ADMIN, OrgAudit.MEMBER_REMOVED, OrgAudit.MEMBER, TEACHER_MEMBER, "role=ORG_TEACHER",
@@ -288,17 +291,18 @@ class OrgRosterServiceTest {
         service.updateCourse(ADMIN, ORG, COURSE, courseRequest(newTeacherMember));
 
         verify(sessions).transferOrgOwner(41L, 21L);
+        verify(sessions, never()).cancelScheduled(any());
     }
 
     @Test
-    void clearingTheTeacherOrPickingAnUnlinkedOneHandsLiveRoomsToTheActingAdmin() {
-        when(store.liveSessionsOfCourses(List.of(COURSE))).thenReturn(List.of(41L));
-        when(sessions.transferOrgOwner(41L, ADMIN)).thenReturn(true);
+    void clearingTheTeacherOrPickingAnUnlinkedOneCancelsUnopenedRoomsWithoutAnyTransfer() {
+        when(store.scheduledSessionsOfCourse(COURSE)).thenReturn(List.of(41L));
+        when(sessions.cancelScheduled(41L)).thenReturn(true);
         when(store.courses(ORG)).thenReturn(List.of(new OrgDtos.Course(COURSE, "수학 A", "수학", null, null, 1,
                 LocalTime.of(19, 0), 50, null, null, 30, false, 0)));
 
         service.updateCourse(ADMIN, ORG, COURSE, courseRequest(null));
-        verify(sessions).transferOrgOwner(41L, ADMIN);
+        verify(sessions).cancelScheduled(41L);
 
         long unlinked = 202L;
         MemberRow unlinkedRow = new MemberRow(unlinked, ORG, null, OrgRole.ORG_TEACHER, null, "미연결",
@@ -306,7 +310,10 @@ class OrgRosterServiceTest {
         when(store.member(ORG, unlinked)).thenReturn(Optional.of(unlinkedRow));
         when(store.lockMember(ORG, unlinked)).thenReturn(Optional.of(unlinkedRow));
         service.updateCourse(ADMIN, ORG, COURSE, courseRequest(unlinked));
-        verify(sessions, times(2)).transferOrgOwner(41L, ADMIN);
+        verify(sessions, times(2)).cancelScheduled(41L);
+        verify(sessions, never()).transferOrgOwner(any(), any());
+        verify(store, times(2)).audit(eq(ORG), eq(ADMIN), eq(OrgAudit.OCCURRENCE_CANCELLED), eq(OrgAudit.SESSION),
+                eq(41L), anyString(), eq(NOW));
     }
 
     @Test
