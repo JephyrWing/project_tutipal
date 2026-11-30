@@ -118,8 +118,15 @@ public class JdbcConversationStore implements ConversationStore {
 
     @Override
     public void softDeleteConversation(long conversationId, Instant now) {
-        jdbc.update("UPDATE ai_conversations SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL", time(now),
-                conversationId);
+        jdbc.update("""
+                WITH deleted AS (
+                    UPDATE ai_conversations SET deleted_at = ?
+                    WHERE id = ? AND deleted_at IS NULL
+                    RETURNING id, user_id, session_id
+                )
+                DELETE FROM chat_questions q USING deleted c
+                WHERE q.conversation_id = c.id AND q.user_id = c.user_id AND q.session_id = c.session_id
+                """, time(now), conversationId);
     }
 
     @Override

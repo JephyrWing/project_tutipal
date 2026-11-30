@@ -29,8 +29,8 @@ public class ChatQuestionRecorder implements StudentQuestionSink {
      * proxy transaction would make the commit itself throw (PostgreSQL aborted the transaction).
      */
     @Override
-    public void record(Long userId, Long sessionId, String question) {
-        if (userId == null || sessionId == null || question == null) {
+    public void record(long userId, long sessionId, long conversationId, String question) {
+        if (question == null) {
             return;
         }
         String text = question.strip();
@@ -41,7 +41,7 @@ public class ChatQuestionRecorder implements StudentQuestionSink {
             text = text.substring(0, text.offsetByCodePoints(0, MAX_CODE_POINTS));
         }
         try {
-            store.insertIfActiveStudent(sessionId, userId, text);
+            store.insertIfActiveStudent(sessionId, userId, conversationId, text);
         } catch (RuntimeException e) {
             log.warn("student question not stored: {}", e.getClass().getSimpleName());
         }
