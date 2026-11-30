@@ -228,6 +228,7 @@ export function TeacherShareTab({ sessionId, active = true, onShow }) {
 /** 목업 13 학생 "라이브" 탭: 선생님 공유 화면 보기 */
 export function StudentLiveTab({ sessionId }) {
   const [track, setTrack] = useState(null)
+  const [screenScale, setScreenScale] = useState(100)
   const getInfo = useCallback(() => screenshare.classToken(sessionId), [sessionId])
   const connection = useRoom(getInfo, setTrack)
   const { room, error } = connection
@@ -238,7 +239,21 @@ export function StudentLiveTab({ sessionId }) {
         {!room && !error && <span className="muted small">연결 중…</span>}
       </div>
       <ConnectionNotice {...connection} />
-      {track ? <RemoteScreen track={track} /> : (
+      {track ? (
+        <>
+          <label className="live-screen-scale">
+            <span>화면 크기</span>
+            <input type="range" min={50} max={150} step={5} value={screenScale}
+              aria-valuetext={`${screenScale}%`} onChange={(event) => setScreenScale(event.target.valueAsNumber)} />
+            <span aria-hidden="true">{screenScale}%</span>
+          </label>
+          <div className="live-screen-viewport" role="region" aria-label="공유 화면" tabIndex={0}>
+            <div className="live-screen-size" style={{ width: `${screenScale}%` }}>
+              <RemoteScreen track={track} />
+            </div>
+          </div>
+        </>
+      ) : (
         <div className="session-empty">
           <Mascot mood="sleep" size={110} />
           <p className="muted">선생님이 화면을 공유하면 여기에 바로 보여요</p>
