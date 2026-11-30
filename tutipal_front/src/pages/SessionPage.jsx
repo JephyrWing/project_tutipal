@@ -16,6 +16,7 @@ import { StudentQuizModal, TeacherQuizTab } from './QuizPanels'
 import { FocusBadge, FocusNotice, StudentFocusCard, useFocusStates } from './FocusPanels'
 import InsightsTab from './InsightsPanels'
 import TeacherResultsPanel from './TeacherResultsPanel'
+import AttendancePanel from './AttendancePanel'
 
 /** 세션 화면: 내 역할에 따라 학생 홈(목업 13) 또는 선생님 모드(목업 20 · 21) */
 export default function SessionPage() {
@@ -189,7 +190,8 @@ function StudentView({ session, reload }) {
 /** PT-87: 닫힌 방에서도 선생님은 개념 분석(TOP3 · 숙련도)을 볼 수 있다 (서버도 끝난 수업 조회를 허용). */
 function EndedTeacherView({ session }) {
   const [search] = useSearchParams()
-  const results = search.get('tab') === 'results'
+  const view = search.get('tab')
+  const results = view === 'results'
   return (
     <div className="page session-page">
       <div className="card session-body row-between">
@@ -198,9 +200,11 @@ function EndedTeacherView({ session }) {
       </div>
       <nav className="ended-room-actions" aria-label="종료 수업 보기">
         <Link className="btn btn-sm" to="?tab=results" aria-current={results ? 'page' : undefined}>학습 결과</Link>
-        <Link className="btn btn-sm" to="?tab=insights" aria-current={results ? undefined : 'page'}>개념 분석</Link>
+        <Link className="btn btn-sm" to="?tab=insights" aria-current={results || view === 'attendance' ? undefined : 'page'}>개념 분석</Link>
+        <Link className="btn btn-sm" to="?tab=attendance" aria-current={view === 'attendance' ? 'page' : undefined}>출석</Link>
       </nav>
-      {results ? <TeacherResultsPanel sessionId={session.id} /> : <InsightsTab sessionId={session.id} />}
+      {results ? <TeacherResultsPanel sessionId={session.id} />
+        : view === 'attendance' ? <AttendancePanel sessionId={session.id} /> : <InsightsTab sessionId={session.id} />}
     </div>
   )
 }
@@ -224,7 +228,7 @@ function TeacherView({ session, onChange, reload }) {
     }
     if (e.type === 'ended') reload()
     if (e.type === 'joined' || e.type === 'left' || e.type === 'presence') setPeopleKey((k) => k + 1)
-    if (e.type === 'quizStats' || e.type === 'quiz' || e.type === 'quizClosed') setQuizKey((k) => k + 1)
+    if (e.type === 'quizStats' || e.type === 'quiz' || e.type === 'quizClosed' || e.type === 'quizPredraft') setQuizKey((k) => k + 1)
     if (e.type === 'notice' || e.type === 'notices') setBoardKeys((v) => ({ ...v, notice: v.notice + 1 }))
     if (e.type === 'posts') setBoardKeys((v) => ({ ...v, board: v.board + 1 }))
     if (e.type === 'materials' || e.type === 'materialAlert') setBoardKeys((v) => ({ ...v, materials: v.materials + 1 }))
@@ -245,6 +249,7 @@ function TeacherView({ session, onChange, reload }) {
       <SessionHead session={session} badge="선생님 모드" live={live} />
       <nav className="tabs" role="tablist">
         <button role="tab" aria-selected={tab === 'people'} onClick={() => setTab('people')}>참가자</button>
+        <button role="tab" aria-selected={tab === 'attendance'} onClick={() => setTab('attendance')}>출석</button>
         <button role="tab" aria-selected={tab === 'settings'} onClick={() => setTab('settings')}>주제 설정</button>
         <button role="tab" aria-selected={tab === 'quiz'} onClick={() => setTab('quiz')}>이해도 질문</button>
         <button role="tab" aria-selected={tab === 'results'} onClick={() => setTab('results')}>학습 결과</button>
@@ -259,6 +264,7 @@ function TeacherView({ session, onChange, reload }) {
       </nav>
       {shareOpened && <TeacherShareTab sessionId={session.id} active={tab === 'share'} onShow={() => setTab('share')} />}
       {tab === 'people' && <Participants sessionId={session.id} reloadKey={peopleKey} focusKey={focusKey} />}
+      {tab === 'attendance' && <AttendancePanel sessionId={session.id} reloadKey={peopleKey} />}
       {tab === 'quiz' && <TeacherQuizTab sessionId={session.id} reloadKey={quizKey} />}
       {tab === 'results' && <TeacherResultsPanel sessionId={session.id} reloadKey={quizKey + rosterKey} />}
       {tab === 'help' && <TeacherHelpTab sessionId={session.id} reloadKey={helpKey} />}

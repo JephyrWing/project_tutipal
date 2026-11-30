@@ -69,10 +69,11 @@ test('서버 로그아웃 실패를 완료로 숨기지 않고 같은 로그인�
 
 test('만료된 테스트 쿠키의 참여 요청 401은 화면을 정리하고 재로그인을 안내한다', async ({ apps }, testInfo) => {
   const app = await apps.launch()
-  // Keep background home reads from consuming the expiry before the deliberate join request.
+  // Keep unrelated home and navigation reads from detecting expiry before the join request.
   await app.page.route('**/api/sessions', route => route.fulfill({ status: 200, json: [] }))
   await app.page.route('**/api/sessions/ended', route => route.fulfill({ status: 200, json: [] }))
   await app.page.route('**/api/review/items', route => route.fulfill({ status: 200, json: [] }))
+  await app.page.route('**/api/orgs/me', route => route.fulfill({ status: 200, json: { orgs: [] } }))
   await login(app, 2)
   // Only the disposable test profile is touched; no credential value is read.
   await app.application.evaluate(({ session }) => session.defaultSession.cookies.remove('http://127.0.0.1:28080', 'TUTIPAL_SESSION'))
@@ -91,6 +92,7 @@ test('지연된 홈 조회가 쿠키 삭제 뒤 401을 받으면 클릭 없이 �
   const app = await apps.launch()
   await app.page.route('**/api/sessions', route => route.fulfill({ status: 200, json: [] }))
   await app.page.route('**/api/review/items', route => route.fulfill({ status: 200, json: [] }))
+  await app.page.route('**/api/orgs/me', route => route.fulfill({ status: 200, json: { orgs: [] } }))
   let release, requested
   const gate = new Promise(resolve => { release = resolve })
   const entered = new Promise(resolve => { requested = resolve })

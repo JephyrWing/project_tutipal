@@ -102,7 +102,7 @@ class ConceptInsightsPostgresTest {
         seedExistingRows();
         Map<String, Long> before = counts();
 
-        Flyway.configure().dataSource(dataSource).target("27").load().migrate();
+        Flyway.configure().dataSource(dataSource).target("36").load().migrate();
 
         // AC-1: existing rows are preserved and nothing is backfilled
         assertThat(counts()).isEqualTo(before);

@@ -60,6 +60,14 @@ public final class QuizDtos {
                               long answered, long correct, long pending, long studentCount) {
     }
 
+    /**
+     * PT-142: 채점 이력 한 줄 (선생님용, 오래된 것부터). actorId · actorName 은 선생님 재채점일 때만. migrated = true 는
+     * 기능 도입 전 답안에서 옮긴 판정으로, 시각(gradedAt = null) · 채점자 · 순서를 알 수 없다.
+     */
+    public record GradingRow(Boolean correct, GradedBy gradedBy, String feedback, Long actorId, String actorName,
+                             Instant gradedAt, boolean migrated) {
+    }
+
     /** 목업 24: 응답 하나 (선생님용). */
     public record AnswerRow(Long answerId, Long userId, String name, Integer choiceIndex, String text,
                             Boolean correct, GradedBy gradedBy, String feedback,

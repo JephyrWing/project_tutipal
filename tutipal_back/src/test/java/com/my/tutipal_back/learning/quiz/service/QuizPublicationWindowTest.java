@@ -46,7 +46,7 @@ class QuizPublicationWindowTest {
     private final SessionEvents events = mock(SessionEvents.class);
     private final MutableClock clock = new MutableClock(CLOSE);
     private final QuizService service = new QuizService(quizzes, answers, sessions, null, null, events, null,
-            null, null, clock);
+            null, mock(QuizGradeWriter.class), clock);   // PT-142: choice answers append an AUTO grading
 
     @ParameterizedTest
     @ValueSource(longs = {-1, 0, 1})

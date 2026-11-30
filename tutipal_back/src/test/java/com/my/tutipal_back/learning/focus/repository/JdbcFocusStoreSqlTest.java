@@ -19,7 +19,7 @@ import com.my.tutipal_back.learning.focus.FocusState;
 /**
  * PT-90 SQL shape of JdbcFocusStore without a database (real Postgres is not run in JUnit):
  * AC-5 same minute ON CONFLICT DO NOTHING, AC-6 the 15-minute read, AC-7 one row per current STUDENT,
- * AC-2 consent upsert and the three-table delete, AC-9 batched expiry by ended sessions.
+ * AC-2 consent history (PT-141: active row, withdraw marks instead of delete), AC-9 batched expiry by ended sessions.
  */
 class JdbcFocusStoreSqlTest {
 
@@ -117,30 +117,41 @@ class JdbcFocusStoreSqlTest {
     }
 
     @Test
-    void consentReadsByUser() {
+    void consentReadsTheActiveRowOfTheUser() {
         quietly(() -> store.consent(2L));
 
-        assertThat(sql()).anySatisfy(s -> assertThat(s).contains("from focus_consents").contains("user_id"));
+        assertThat(sql()).anySatisfy(s -> assertThat(s).contains("from focus_consents").contains("user_id")
+                .contains("withdrawn_at is null").contains("superseded_at is null"));
         assertThat(args()).contains(2L);
     }
 
     @Test
-    void saveConsentUpsertsVersionAndTime() {
+    void saveConsentLocksTheActiveRowThenInsertsWithoutOverwriting() {
         quietly(() -> store.saveConsent(2L, "2026-11-26", T));
 
-        assertThat(sql()).anySatisfy(s -> assertThat(s).contains("insert into focus_consents").contains("version")
-                .contains("consented_at").contains("on conflict (user_id) do update"));
+        List<String> sent = sql();
+        // PT-141: consent changes of one user are serialized first (advisory lock), then the active row is locked
+        assertThat(sent.getFirst()).contains("pg_advisory_xact_lock");
+        assertThat(sent.get(1)).contains("from focus_consents").contains("withdrawn_at is null")
+                .endsWith("for update");
+        // PT-141: history is never overwritten; a concurrent insert keeps the other active row
+        assertThat(sent).anySatisfy(s -> assertThat(s).contains("insert into focus_consents").contains("version")
+                .contains("consented_at").contains("on conflict (user_id) where").contains("do nothing"));
+        assertThat(sent).noneSatisfy(s -> assertThat(s).contains("do update"));
         assertThat(args()).contains(2L, "2026-11-26");
     }
 
     @Test
-    void deleteUserDataRemovesSamplesStatesAndConsent() {
-        quietly(() -> store.deleteUserData(2L));
+    void withdrawMarksTheConsentAndDeletesSamplesAndStates() {
+        quietly(() -> store.withdraw(2L, T));
 
         List<String> sent = sql();
         assertThat(sent).anySatisfy(s -> assertThat(s).startsWith("delete from focus_samples").contains("user_id"));
         assertThat(sent).anySatisfy(s -> assertThat(s).startsWith("delete from focus_states").contains("user_id"));
-        assertThat(sent).anySatisfy(s -> assertThat(s).startsWith("delete from focus_consents").contains("user_id"));
+        // PT-141: the consent row is kept as history
+        assertThat(sent).anySatisfy(s -> assertThat(s).startsWith("update focus_consents set withdrawn_at")
+                .contains("superseded_at is null"));
+        assertThat(sent).noneSatisfy(s -> assertThat(s).startsWith("delete from focus_consents"));
         assertThat(args()).contains(2L);
     }
 
@@ -172,10 +183,12 @@ class JdbcFocusStoreSqlTest {
     }
 
     @Test
-    void deleteUserDataDeletesTheConsentFirst() {
-        quietly(() -> store.deleteUserData(2L));
+    void withdrawSerializesThenTouchesTheConsentBeforeTheRows() {
+        quietly(() -> store.withdraw(2L, T));
 
-        assertThat(sql().getFirst()).startsWith("delete from focus_consents");
+        List<String> sent = sql();
+        assertThat(sent.getFirst()).contains("pg_advisory_xact_lock");
+        assertThat(sent.get(1)).startsWith("update focus_consents");
     }
 
     @Test

@@ -542,7 +542,7 @@ POST /v1/focus/predict      헤더 X-Internal-Key (internal_only만 적용, 모�
 | `POST /api/sessions/{id}/focus` `{rows:[{exeName, idleSec, switchCount}]}` | 진행 중 수업의 STUDENT 본인 + 현재 버전 동의 | 200 `{state, updatedAt}`. 비참여 404, 종료 410, 교사 403, 동의 없음 403("저장 동의가 필요해요"), 50초 안 재제출 429, 형식 오류 400(입력값 미포함) |
 | `GET /api/sessions/{id}/focus` | 그 수업 교사 | 현재 STUDENT 전원 `[{userId, state, updatedAt}]`. 실행 파일 이름·카테고리·원시값 없음 |
 | `GET /api/sessions/{id}/focus/me` | 그 수업 학생 본인 | `{state, updatedAt}` |
-| `GET` · `PUT {version}` · `DELETE /api/focus/consent` | 로그인 사용자 | 동의 조회·저장(다른 버전 409)·철회(204, 그 사용자의 consent를 먼저 지운 뒤 samples·states 즉시 삭제). 화면: 수업 화면 집중도 카드와 수업과 무관한 `설정 > 집중도 체크`(브라우저 포함) |
+| `GET` · `PUT {version}` · `DELETE /api/focus/consent` | 로그인 사용자 | 동의 조회·저장(다른 버전 409)·철회(204, 그 사용자의 유효 동의에 `withdrawn_at`을 먼저 남긴 뒤 samples·states 즉시 삭제. PT-141: 동의 행은 이력으로 보관, 새 문구 버전 동의 시 이전 행은 `superseded_at`). 화면: 수업 화면 집중도 카드와 수업과 무관한 `설정 > 집중도 체크`(브라우저 포함) |
 
 - 행 `exeName`은 null 또는 `^[a-z0-9._-]{1,64}\.exe$`, 1~15행, 오래된 순. 분은 서버 시각으로 정한다(n행이면 `floor(now) - (n-1-i)`분, 같은 분은 기존 행 유지).
 - 흐름: 권한·동의 → 제출 간격 → 행 저장(짧은 트랜잭션, 세션 행 잠금 후 다시 확인, 동의 행은 `FOR SHARE`로 읽어 철회와 직렬화) → 최근 15분 행으로 FastAPI 호출(트랜잭션 밖, `app.focus.predict-timeout` 2s) → 상태 저장 → `events.toTeacher(sessionId, "focus", studentId)`. FastAPI 실패(상태 코드·시간 초과·연결·형식·8KB 초과 응답)는 UNKNOWN, `insufficient_data`는 PENDING. 모델 실패와 관계없이 제출은 200이다. 단, 모델을 기다리는 동안 학생이 나갔거나(404 "방을 찾을 수 없어요") 수업이 끝났거나(410 "이미 닫힌 방이에요") 동의를 철회했으면(403 "저장 동의가 필요해요") 상태를 저장하지 않고 일반 거절과 같은 오류를 돌려준다(앱은 이 응답에 수집을 멈춘다).
@@ -554,7 +554,7 @@ POST /v1/focus/predict      헤더 X-Internal-Key (internal_only만 적용, 모�
 
 **데스크톱 수집 경계**: `docs/DESKTOP_SECURITY_CHECKS.md`의 "집중도 수집" 행.
 
-**알려진 한계**: 카테고리 표는 서버 한 곳(`FocusCategories`, devdesk 학습 표 + 수업 도구)이며 규칙 일치도 정량 평가·보정은 후속이다. 제출 간격 제한은 서버 메모리라 서버가 여러 대면 대마다 따로 센다. 동의 철회와 제출이 겹치면 동의 행 잠금으로 직렬화된다: 저장이 먼저면 철회가 기다렸다가 그 행까지 지우고, 철회가 먼저면 저장이 403 또는 상태 저장 생략이 된다(실제 PostgreSQL 검사: `./gradlew focusDbTest` = `FocusStorePostgresTest`, CI `review-checks.yml`의 review-db job이 일회용 DB로 실행하고 실행 수 0이면 실패). 학습 표의 공백 있는 이름("league of legends", "winamax poker")과 `+`가 들어간 "notepad++"는 실행 파일 규칙에 맞지 않아 표에서 뺐다(그런 프로그램은 null → other).
+**알려진 한계**: 카테고리 표는 서버 한 곳(`FocusCategories`, devdesk 학습 표 + 수업 도구)이며 규칙 일치도 정량 평가·보정은 후속이다. 제출 간격 제한은 서버 메모리라 서버가 여러 대면 대마다 따로 센다. 동의 철회와 제출이 겹치면 동의 행 잠금으로 직렬화된다: 저장이 먼저면 철회가 기다렸다가(철회의 동의 행 UPDATE가 같은 행 잠금) 방금 저장된 samples·states까지 지우고(동의 행은 `withdrawn_at` 표시로 보관). 동의 저장과 철회는 사용자별 advisory 트랜잭션 락으로 서로 직렬화한다, 철회가 먼저면 저장이 403 또는 상태 저장 생략이 된다(실제 PostgreSQL 검사: `./gradlew focusDbTest` = `FocusStorePostgresTest`, CI `review-checks.yml`의 review-db job이 일회용 DB로 실행하고 실행 수 0이면 실패). 학습 표의 공백 있는 이름("league of legends", "winamax poker")과 `+`가 들어간 "notepad++"는 실행 파일 규칙에 맞지 않아 표에서 뺐다(그런 프로그램은 null → other).
 
 ## 9. 주관식 채점 전용 모델 `/v1/chat` `purpose` (PT-88, 2026-11-29)
 

@@ -37,6 +37,224 @@ async function waitForGraceEnd(quiz) {
   await expect.poll(() => Date.now() > Date.parse(quiz.closesAt) + 3000).toBe(true)
 }
 
+async function openManualForm(teacher) {
+  await teacher.page.getByRole('button', { name: '직접 문제 출제', exact: true }).click()
+  return teacher.page.getByRole('dialog', { name: '직접 문제 출제' })
+}
+
+async function copyPublishedQuestion(form, roomId, quizId) {
+  await form.getByRole('button', { name: '지난 수업 문제 불러오기' }).click()
+  await form.getByRole('combobox', { name: '종료 수업' }).selectOption(String(roomId))
+  await form.getByRole('combobox', { name: '지난 문항' }).selectOption(String(quizId))
+  await form.getByRole('button', { name: '선택한 문제 복사' }).click()
+}
+
+test('PT-127 객관식 복사·거절 후 보존·다시 불러오기·새 수업 집계', async ({ apps }) => {
+  test.setTimeout(90_000)
+  const { teacher, student, room } = await quizRoom(apps, 'PT-127 새 수업')
+  const teacherUrl = teacher.page.url()
+  const studentUrl = student.page.url()
+  await teacher.page.goto(new URL('/', teacherUrl).href)
+  const source = await createRoom(teacher, 'PT-127 지난 수업')
+  await student.page.goto(new URL('/', studentUrl).href)
+  await joinRoom(student, source.code)
+  await expect(student.page.getByRole('heading', { name: /PT-127 지난 수업/ })).toBeVisible()
+
+  const sourcePath = `/api/sessions/${source.id}/quizzes`
+  const content = { type: 'CHOICE', question: '원본: 수도는 어디인가요?', choices: ['부산', '서울'], answerIndex: 1, timeLimitSec: 300 }
+  const original = await quizRequest(teacher, sourcePath, content)
+  expect(original.status).toBe(201)
+  const originalAnswers = `/api/quizzes/${original.data.id}/answers`
+  expect((await quizRequest(student, originalAnswers, { choiceIndex: 1 })).status).toBe(200)
+  expect((await quizRequest(teacher, `/api/sessions/${source.id}/end`, undefined, 'POST')).status).toBe(200)
+  const sourceBefore = (await quizRequest(teacher, sourcePath)).data
+  const sourceAnswers = (await quizRequest(teacher, originalAnswers)).data
+  const sourceResultsPath = `/api/sessions/${source.id}/learning-results`
+  const sourceResults = await quizRequest(teacher, sourceResultsPath)
+  expect(sourceResults.status).toBe(200)
+  expect(sourceBefore[0]).toMatchObject({ answered: 1, correct: 1 })
+
+  await teacher.page.goto(teacherUrl)
+  await student.page.goto(studentUrl)
+  await teacher.page.getByRole('tab', { name: '이해도 질문' }).click()
+  const form = await openManualForm(teacher)
+  const question = form.getByRole('textbox', { name: '질문', exact: true })
+  const timeLimit = form.getByRole('combobox', { name: /제한 시간/ })
+  await copyPublishedQuestion(form, source.id, original.data.id)
+  await expect(question).toHaveValue(content.question)
+  await expect(form.getByPlaceholder('보기 1')).toHaveValue('부산')
+  await expect(form.getByPlaceholder('보기 2')).toHaveValue('서울')
+  await expect(form.getByRole('radio', { name: '2번을 정답으로' })).toBeChecked()
+  await expect(timeLimit).toHaveValue('60')
+
+  const targetPath = `/api/sessions/${room.id}/quizzes`
+  expect((await quizRequest(teacher, targetPath)).data).toEqual([])
+  expect((await quizRequest(student, `${targetPath}/open`)).data).toEqual([])
+  await expect(student.page.getByRole('dialog', { name: '선생님 질문' })).toHaveCount(0)
+
+  await question.fill('화면을 닫기 전 입력')
+  await form.getByRole('button', { name: '닫기', exact: true }).click()
+  await openManualForm(teacher)
+  await expect(question).toHaveValue('')
+  await copyPublishedQuestion(form, source.id, original.data.id)
+  await expect(question).toHaveValue(content.question)
+  await question.fill('재접속하기 전 입력')
+  await teacher.page.reload()
+  await expect(teacher.page.getByText('실시간', { exact: true })).toBeVisible()
+  await teacher.page.getByRole('tab', { name: '이해도 질문' }).click()
+  await openManualForm(teacher)
+  await expect(question).toHaveValue('')
+  await copyPublishedQuestion(form, source.id, original.data.id)
+  await expect(question).toHaveValue(content.question)
+
+  const publishedQuestion = '새 수업에서 보낸 질문'
+  await question.fill(publishedQuestion)
+  await form.getByPlaceholder('보기 1').fill('인천')
+  await timeLimit.selectOption('30')
+  const blockingQuiz = await quizRequest(teacher, targetPath, {
+    type: 'TEXT', question: '먼저 보낸 질문', modelAnswer: '합성 답안', timeLimitSec: 120,
+  })
+  expect(blockingQuiz.status).toBe(201)
+  const rejected = teacher.page.waitForResponse(response =>
+    new URL(response.url()).pathname === targetPath && response.request().method() === 'POST')
+  await form.getByRole('button', { name: '전체 학생에게 보내기' }).click()
+  expect((await rejected).status()).toBe(423)
+  await expect(form.getByText(/마감 후 3초/)).toBeVisible()
+  await expect(question).toHaveValue(publishedQuestion)
+  await expect(form.getByPlaceholder('보기 1')).toHaveValue('인천')
+  await expect(timeLimit).toHaveValue('30')
+  expect((await quizRequest(student, `${targetPath}/open`)).data.map(quiz => quiz.id)).toEqual([blockingQuiz.data.id])
+
+  const closed = await quizRequest(teacher, `/api/quizzes/${blockingQuiz.data.id}/close`, undefined, 'POST')
+  expect(closed.status).toBe(200)
+  await waitForGraceEnd(closed.data)
+  const sent = teacher.page.waitForResponse(response =>
+    new URL(response.url()).pathname === targetPath && response.request().method() === 'POST')
+  const beforeSend = Date.now()
+  await form.getByRole('button', { name: '전체 학생에게 보내기' }).click()
+  const response = await sent
+  expect(response.status()).toBe(201)
+  const created = await response.json()
+  expect(created.id).not.toBe(original.data.id)
+  expect(created.closesAt).not.toBe(original.data.closesAt)
+  expect(Date.parse(created.closesAt)).toBeGreaterThan(beforeSend + 27_000)
+  expect(Date.parse(created.closesAt)).toBeLessThan(Date.now() + 33_000)
+  expect(created).toMatchObject({ answered: 0, correct: 0, pending: 0 })
+  const studentDialog = student.page.getByRole('dialog', { name: '선생님 질문' })
+  await expect(studentDialog.getByText(publishedQuestion, { exact: true })).toBeVisible()
+  const { data: studentQuiz } = await quizRequest(student, `/api/quizzes/${created.id}`)
+  expect(studentQuiz).toMatchObject({ choices: ['인천', '서울'], myAnswer: null })
+  expect(studentQuiz).not.toHaveProperty('answerIndex')
+  expect((await quizRequest(student, `/api/quizzes/${created.id}/answers`, { choiceIndex: 1 })).status).toBe(200)
+  const after = (await quizRequest(teacher, targetPath)).data.find(quiz => quiz.id === created.id)
+  expect(after).toMatchObject({ answered: 1, correct: 1 })
+  expect((await quizRequest(teacher, sourcePath)).data).toEqual(sourceBefore)
+  expect((await quizRequest(teacher, originalAnswers)).data).toEqual(sourceAnswers)
+  expect(await quizRequest(teacher, sourceResultsPath)).toEqual(sourceResults)
+})
+
+test('PT-127 승인 전송 AI 주관식만 복사하고 수업 소유권을 검증한다', async ({ apps }) => {
+  const { teacher, student, room } = await quizRoom(apps, 'PT-127 AI 대상')
+  const targetUrl = teacher.page.url()
+  const other = await apps.launch()
+  await login(other, 3)
+  const foreign = await createRoom(other, 'PT-127 다른 교사의 수업')
+  await teacher.page.goto(new URL('/', targetUrl).href)
+  const source = await createRoom(teacher, 'PT-127 AI 원본')
+  const sourcePath = `/api/sessions/${source.id}/quizzes`
+  const reuse = (target, origin) => `/api/sessions/${target}/quizzes/reuse/${origin}`
+  expect((await quizRequest(teacher, reuse(room.id, source.id))).status).toBe(409)
+
+  const generate = () => quizRequest(teacher, `${sourcePath}/generate`, { type: 'TEXT', hint: 'PT50DRAFT' })
+  const ai = await generate()
+  expect(ai.status).toBe(200)
+  const aiPath = `${sourcePath}/drafts/${ai.data.draftId}`
+  expect((await quizRequest(teacher, `${aiPath}/approve`, ai.data)).status).toBe(204)
+  const sent = await quizRequest(teacher, `${aiPath}/send`, ai.data)
+  expect(sent.status).toBe(201)
+  const unsent = await generate()
+  expect(unsent.status).toBe(200)
+  expect((await quizRequest(teacher, `${sourcePath}/drafts/${unsent.data.draftId}/approve`, {
+    ...unsent.data, question: '승인만 하고 전송하지 않은 문항',
+  })).status).toBe(204)
+  expect((await quizRequest(teacher, `/api/sessions/${source.id}/end`, undefined, 'POST')).status).toBe(200)
+
+  expect((await quizRequest(student, reuse(room.id, source.id))).status).toBe(404)
+  expect((await quizRequest(other, reuse(foreign.id, source.id))).status).toBe(404)
+  expect((await quizRequest(teacher, reuse(foreign.id, source.id))).status).toBe(404)
+  expect((await quizRequest(teacher, reuse(source.id, source.id))).status).toBe(410)
+  const templates = await quizRequest(teacher, reuse(room.id, source.id))
+  expect(templates).toEqual({ status: 200, data: [{
+    id: sent.data.id, type: 'TEXT', question: ai.data.question, choices: null,
+    answerIndex: null, modelAnswer: ai.data.modelAnswer,
+  }] })
+
+  await teacher.page.goto(targetUrl)
+  await teacher.page.getByRole('tab', { name: '이해도 질문' }).click()
+  const form = await openManualForm(teacher)
+  await copyPublishedQuestion(form, source.id, sent.data.id)
+  await expect(form.getByRole('tab', { name: '주관식' })).toHaveAttribute('aria-selected', 'true')
+  await expect(form.getByRole('textbox', { name: '질문', exact: true })).toHaveValue(ai.data.question)
+  await expect(form.getByRole('textbox', { name: /모범 답안/ })).toHaveValue(ai.data.modelAnswer)
+  expect((await quizRequest(student, `/api/sessions/${room.id}/quizzes/open`)).data).toEqual([])
+  await expect(student.page.getByRole('dialog', { name: '선생님 질문' })).toHaveCount(0)
+})
+
+test('PT-127 교사가 직접 작성한 주관식을 복사·편집해 새 수업에 전송한다', async ({ apps }) => {
+  const { teacher, student, room } = await quizRoom(apps, 'PT-127 직접 주관식 대상')
+  const targetUrl = teacher.page.url()
+  await teacher.page.goto(new URL('/', targetUrl).href)
+  const source = await createRoom(teacher, 'PT-127 직접 주관식 원본')
+  await teacher.page.getByRole('tab', { name: '이해도 질문' }).click()
+
+  const originalQuestion = '점심시간에 지켜야 할 약속을 설명하세요.'
+  const originalAnswer = '차례를 지키고 자리를 정리합니다.'
+  const sourcePath = `/api/sessions/${source.id}/quizzes`
+  const form = await openManualForm(teacher)
+  const question = form.getByRole('textbox', { name: '질문', exact: true })
+  const modelAnswer = form.getByRole('textbox', { name: /모범 답안/ })
+  const send = form.getByRole('button', { name: '전체 학생에게 보내기' })
+  await form.getByRole('tab', { name: '주관식' }).click()
+  await question.fill(originalQuestion)
+  await modelAnswer.fill(originalAnswer)
+  const originalResponse = teacher.page.waitForResponse(response =>
+    new URL(response.url()).pathname === sourcePath && response.request().method() === 'POST')
+  await send.click()
+  const original = await originalResponse
+  expect(original.status()).toBe(201)
+  const originalQuiz = await original.json()
+  expect((await quizRequest(teacher, `/api/sessions/${source.id}/end`, undefined, 'POST')).status).toBe(200)
+  const originalAfterClosing = (await quizRequest(teacher, sourcePath)).data
+
+  await teacher.page.goto(targetUrl)
+  await teacher.page.getByRole('tab', { name: '이해도 질문' }).click()
+  await openManualForm(teacher)
+  await copyPublishedQuestion(form, source.id, originalQuiz.id)
+  await expect(form.getByRole('tab', { name: '주관식' })).toHaveAttribute('aria-selected', 'true')
+  await expect(question).toHaveValue(originalQuestion)
+  await expect(modelAnswer).toHaveValue(originalAnswer)
+  const nextQuestion = '실험 수업에서 지켜야 할 약속을 설명하세요.'
+  const nextAnswer = '보호구를 착용하고 안전 수칙을 지킵니다.'
+  await question.fill(nextQuestion)
+  await modelAnswer.fill(nextAnswer)
+
+  const targetPath = `/api/sessions/${room.id}/quizzes`
+  expect((await quizRequest(student, `${targetPath}/open`)).data).toEqual([])
+  const sentResponse = teacher.page.waitForResponse(response =>
+    new URL(response.url()).pathname === targetPath && response.request().method() === 'POST')
+  await send.click()
+  const sent = await sentResponse
+  expect(sent.status()).toBe(201)
+  const copiedQuiz = await sent.json()
+  expect(copiedQuiz).toMatchObject({ type: 'TEXT', question: nextQuestion, modelAnswer: nextAnswer, answered: 0 })
+  expect(copiedQuiz.id).not.toBe(originalQuiz.id)
+  await expect(student.page.getByRole('dialog', { name: '선생님 질문' }).getByText(nextQuestion)).toBeVisible()
+  const { data: visible } = await quizRequest(student, `/api/quizzes/${copiedQuiz.id}`)
+  expect(visible).toMatchObject({ type: 'TEXT', question: nextQuestion, myAnswer: null })
+  expect(visible).not.toHaveProperty('modelAnswer')
+  expect((await quizRequest(teacher, sourcePath)).data).toEqual(originalAfterClosing)
+})
+
 test('PT-68 직접 출제·제출·답안 관리와 수업별 권한', async ({ apps }) => {
   const { teacher, student, room } = await quizRoom(apps, 'PT-68 직접 출제')
   const otherTeacher = await apps.launch()
