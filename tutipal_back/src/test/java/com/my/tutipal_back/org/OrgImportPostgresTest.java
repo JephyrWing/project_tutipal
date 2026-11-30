@@ -39,7 +39,7 @@ import com.my.tutipal_back.sessions.service.StudySessionService;
 import com.my.tutipal_back.users.service.UserService;
 
 /**
- * PT-136 V34 and the whole import flow against a disposable PostgreSQL with the real OrgStore / OrgRosterService
+ * PT-136 V32 and the whole import flow against a disposable PostgreSQL with the real OrgStore / OrgRosterService
  * (rooms and accounts mocked): dedicated Gradle task orgImportDbTest only (excluded from test).
  * IMPORT_TEST_DB_URL=jdbc:postgresql://127.0.0.1:PORT/tutipal_import_e2e, IMPORT_TEST_DB_ALLOW_RESET=disposable,
  * IMPORT_TEST_DB_PASSWORD (user tutipal_import_e2e). Flyway clean first; missing env fails instead of skipping.

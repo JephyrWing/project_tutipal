@@ -22,7 +22,7 @@ import com.my.tutipal_back.org.OrgImportDtos.ImportAction;
 import com.my.tutipal_back.org.OrgImportDtos.ImportCounts;
 import com.my.tutipal_back.org.OrgImportDtos.ImportKind;
 
-/** PT-136 가져오기 SQL (V34). 명단 · 강좌 쓰기는 OrgRosterService 를 거치고, 여기서는 그 밖의 몇 열만 쓴다. */
+/** PT-136 가져오기 SQL (V32). 명단 · 강좌 쓰기는 OrgRosterService 를 거치고, 여기서는 그 밖의 몇 열만 쓴다. */
 @Repository
 class OrgImportStore {
 

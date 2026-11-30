@@ -226,7 +226,7 @@ jobs:
           done
           test "$ready" = true
       - name: Start disposable PostgreSQL for org import checks
-        # PT-136: separate database for the CSV import flow (V34). Reuses the tutipal-review-postgres image built by the
+        # PT-136: separate database for the CSV import flow (V32). Reuses the tutipal-review-postgres image built by the
         # first step (keep the step order). Port 25461 (not used by the other tracks).
         shell: bash
         run: |
