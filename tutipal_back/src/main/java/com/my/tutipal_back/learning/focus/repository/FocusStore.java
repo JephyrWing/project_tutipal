@@ -36,19 +36,27 @@ public interface FocusStore {
     /** Every current STUDENT participant of the session, with the state if there is one. */
     List<StudentState> studentStates(long sessionId);
 
+    /** The active consent (not withdrawn, not superseded by a newer version), if any. */
     Optional<Consent> consent(long userId);
 
     /**
-     * Reads the consent and keeps it locked against a withdrawal until the transaction ends (FOR SHARE). Writes use
-     * this, so a withdrawal either waits for the write and then deletes its rows, or runs first and the write sees
-     * no consent.
+     * Reads the active consent and keeps it locked against a withdrawal until the transaction ends (FOR SHARE).
+     * Writes use this, so a withdrawal either waits for the write and then deletes its rows, or runs first and the
+     * write sees no active consent.
      */
     Optional<Consent> lockConsent(long userId);
 
-    void saveConsent(long userId, String version, Instant consentedAt);
+    /**
+     * PT-141: records a consent and returns the active one. The same version as the active consent keeps that row;
+     * another version marks the active row superseded and adds a new row. Concurrent calls end with one active row.
+     */
+    Consent saveConsent(long userId, String version, Instant consentedAt);
 
-    /** Deletes the user's consent first (row lock, see lockConsent), then samples and states. */
-    void deleteUserData(long userId);
+    /**
+     * PT-141 withdrawal: marks the active consent withdrawn (the row is kept as history; this takes its row lock, see
+     * lockConsent), then deletes the user's samples and states.
+     */
+    void withdraw(long userId, Instant withdrawnAt);
 
     int deleteExpiredSamples(Instant endedBefore, int limit);
 

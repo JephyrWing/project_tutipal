@@ -103,7 +103,8 @@ class OrgImportPostgresTest {
         StudySessionService sessions = mock(StudySessionService.class);
         UserService users = mock(UserService.class);
         OrgAccess access = new OrgAccess(store, users);
-        OrgRosterService roster = new OrgRosterService(store, access, new OrgRooms(store, sessions), sessions, users,
+        OrgRosterService roster = new OrgRosterService(store, access, new OrgRooms(store, sessions),
+                new OrgTeacherGrace(store, sessions, OrgProperties.defaults()), sessions, users,
                 OrgProperties.defaults(), Clock.systemUTC());
         service = new OrgImportService(roster, store, importStore, access, users, OrgImportProperties.defaults(),
                 OrgProperties.defaults(), Clock.systemUTC());

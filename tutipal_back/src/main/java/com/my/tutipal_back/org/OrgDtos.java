@@ -90,6 +90,21 @@ public final class OrgDtos {
                              SessionStatus status, long participantCount) {
     }
 
+    // ---- 경고 (PT-146) ----
+
+    public enum OrgAlertType {
+        /** 담당 선생님이 없어 열리지 않은 회차가 deleteAt 에 취소될 강좌. */
+        COURSE_TEACHER_MISSING
+    }
+
+    /**
+     * missingSince = 담당 선생님이 없어진 시각, deleteAt = missingSince + app.org.teacher-grace (남은 SCHEDULED 회차 취소),
+     * affectedOccurrences = 남은 SCHEDULED 회차 수 (1 이상), nextOccurrenceAt = 그중 가장 이른 시작.
+     */
+    public record OrgAlert(OrgAlertType type, long courseId, String courseTitle, Instant missingSince, Instant deleteAt,
+                           long affectedOccurrences, Instant nextOccurrenceAt) {
+    }
+
     // ---- 감사 기록 ----
 
     public record AuditEntry(long id, Long actorId, String action, String targetType, long targetId, String detail,
@@ -107,7 +122,8 @@ public final class OrgDtos {
     public record ClaimResult(long orgId, String orgName, OrgRole orgRole, String displayName) {
     }
 
-    public record MyOrg(long orgId, String name, List<OrgRole> roles) {
+    /** alertCount (PT-146) = 내가 ORG_ADMIN 인 기관의 경고 수 (GET .../admin/alerts 의 개수). 관리자가 아니면 0. */
+    public record MyOrg(long orgId, String name, List<OrgRole> roles, long alertCount) {
     }
 
     public record UpcomingSession(long sessionId, long orgId, Long courseId, String title, Instant scheduledAt,
