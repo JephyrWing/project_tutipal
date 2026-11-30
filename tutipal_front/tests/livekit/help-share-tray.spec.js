@@ -89,6 +89,10 @@ test('PT120 the real tray stops a background student publisher and requires fres
   await student.page.getByRole('button', { name: '화면 공유 시작', exact: true }).click()
   await expect.poll(() => frames(teacher)).toBeGreaterThan(2)
   await expect.poll(() => trayState(student)).toEqual({ label: '공유 중: PT120 generated canvas', enabled: true })
+  expect(await student.page.evaluate(async () => {
+    try { await window.desktop.prepareHelpShare('screen:120:0'); return false }
+    catch { return true }
+  })).toBe(true)
   // Widget and foreign frame cannot clear even a current synthetic selection ticket.
   await student.application.evaluate(({ ipcMain, BrowserWindow }) => {
     const widget = BrowserWindow.getAllWindows().find(w => new URL(w.webContents.getURL()).pathname === '/widget')

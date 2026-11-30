@@ -438,8 +438,12 @@ if (!app.requestSingleInstanceLock()) {
     ipcMain.handle('help-share-sources', event => fromOurPage(event) ? helpShareSources() : [])
     ipcMain.handle('help-share-prepare', async (event, sourceId) => {
       if (!fromHelpShareOwner(event)) throw new Error('공유 요청을 허용하지 않아요')
+      if (helpShareTray.state().active) throw new Error('현재 화면 공유를 먼저 중지해 주세요')
       const target = await prepareHelpShare(sourceId, event.sender)
-      if (!fromHelpShareOwner(event)) throw new Error('공유 요청이 취소됐어요')
+      if (!fromHelpShareOwner(event)) {
+        chooseShareSource(null)
+        throw new Error('공유 요청이 취소됐어요')
+      }
       const stopTicket = helpShareTray.prepare(event.sender, target)
       if (!stopTicket) throw new Error('공유 상태를 준비하지 못했어요')
       return { ...target, stopTicket }
