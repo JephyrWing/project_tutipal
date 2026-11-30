@@ -8,6 +8,8 @@ function widgetChatContext(url, base) {
   const legacy = new Map([['general', '자유 주제'], ['coding', '코딩'], ['english', '영어'], ['math', '수학']])
   const selected = current.pathname === '/chat' ? current.searchParams.get('topic') : null
   const topic = (legacy.get(selected) ?? selected?.trim()) || '자유 주제'
-  return { topic: topic.slice(0, 100), ...(sessionId ? { sessionId } : {}) }
+  const mode = sessionId ? 'session' : /^\/conversations(?:\/|$)/.test(current.pathname) ? 'record'
+    : ['/', '/chat', '/settings'].includes(current.pathname) ? 'personal' : 'unavailable'
+  return { mode, topic: topic.slice(0, 100), ...(sessionId ? { sessionId } : {}) }
 }
 module.exports = { widgetChatContext }
