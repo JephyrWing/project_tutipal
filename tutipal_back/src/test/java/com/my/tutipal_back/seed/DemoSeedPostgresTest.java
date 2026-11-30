@@ -296,13 +296,16 @@ class DemoSeedPostgresTest {
                       'posts', 'session_participants', 'materials', 'session_concepts', 'ai_conversations')
                 """, String.class);
 
+        // V31: content_moderation_actions got a session FK; the draft's sent quiz FK became (sent_quiz_id, session_id).
         assertThat(new TreeSet<>(rows)).isEqualTo(new TreeSet<>(Set.of(
+                "content_moderation_actions.session_id -> study_sessions",
                 "help_requests.session_id -> study_sessions",
                 "materials.session_id -> study_sessions",
                 "notices.session_id -> study_sessions",
                 "posts.session_id -> study_sessions",
                 "quiz_answers.quiz_id -> quizzes",
                 "quiz_draft_approvals.sent_quiz_id -> quizzes",
+                "quiz_draft_approvals.session_id -> quizzes",
                 "quiz_draft_approvals.session_id -> study_sessions",
                 "quizzes.session_id -> study_sessions",
                 "session_participants.session_id -> study_sessions")));

@@ -1,7 +1,5 @@
 package com.my.tutipal_back.attendance;
 
-import java.time.Duration;
-import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 
@@ -36,16 +34,14 @@ class AttendanceService {
 
     private final AttendanceStore store;
     private final AttendancePolicy policy;
-    private final AttendanceProperties properties;
     private final StudySessionService sessions;
     private final UserService users;
     private final Presence presence;
 
-    AttendanceService(AttendanceStore store, AttendancePolicy policy, AttendanceProperties properties,
-                      StudySessionService sessions, UserService users, Presence presence) {
+    AttendanceService(AttendanceStore store, AttendancePolicy policy, StudySessionService sessions,
+                      UserService users, Presence presence) {
         this.store = store;
         this.policy = policy;
-        this.properties = properties;
         this.sessions = sessions;
         this.users = users;
         this.presence = presence;
@@ -55,7 +51,7 @@ class AttendanceService {
         sessions.requireTeacherOf(teacherId, sessionId);
         SessionTimes times = store.sessionTimes(sessionId)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "방을 찾을 수 없어요"));
-        if (times.endedAt() != null && times.endedAt().isBefore(retainedSince())) {
+        if (policy.expired(times.endedAt())) {
             throw new ApiException(HttpStatus.GONE, "출석 기록 보관 기간이 지났어요");
         }
         List<Row> rows = store.roster(sessionId);
@@ -73,7 +69,7 @@ class AttendanceService {
     }
 
     List<MyAttendanceResponse> history(long userId) {
-        return store.history(userId, retainedSince(), HISTORY_LIMIT).stream()
+        return store.history(userId, policy.retainedSince(), HISTORY_LIMIT).stream()
                 .map(this::mine)
                 .toList();
     }
@@ -82,9 +78,5 @@ class AttendanceService {
         return new MyAttendanceResponse(r.sessionId(), r.title(), r.startedAt(), r.endedAt(),
                 policy.status(r.startedAt(), r.firstJoinedAt()), r.firstJoinedAt(),
                 AttendancePolicy.minutes(policy.dwellSeconds(r.dwellSeconds(), r.openSince(), r.endedAt())));
-    }
-
-    private Instant retainedSince() {
-        return policy.now().minus(Duration.ofDays(properties.retentionDays()));
     }
 }
