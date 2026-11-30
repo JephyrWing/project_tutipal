@@ -8,6 +8,7 @@ const MENU = [
   { to: '/chat', icon: 'chat', label: '도우미 챗봇', ready: true },
   { to: '/conversations', icon: 'talk', label: 'AI 대화 기록', ready: true, end: false },
   { to: '/review', icon: 'book', label: '복습 기록', ready: true },
+  { to: '/orgs', icon: 'school', label: '내 기관', ready: true, end: false },
   { to: '/stats', icon: 'chart', label: '학습 기록 (준비 중)', ready: false },
   { to: '/settings', icon: 'settings', label: '설정', ready: true },
 ]
@@ -35,6 +36,11 @@ export default function AppShell() {
         {me?.role === 'ADMIN' && (
           <NavLink to="/admin/content" className="side-item" title="콘텐츠 관리" aria-label="콘텐츠 관리">
             <Icon name="shield" />
+          </NavLink>
+        )}
+        {me?.role === 'ADMIN' && (
+          <NavLink to="/admin/orgs" className="side-item" title="기관 관리" aria-label="기관 관리">
+            <Icon name="school" />
           </NavLink>
         )}
         <button className="side-item side-bottom" disabled={loggingOut} onClick={() => void logout()} title="로그아웃" aria-label="로그아웃">
