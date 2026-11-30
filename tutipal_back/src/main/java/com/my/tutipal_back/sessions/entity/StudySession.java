@@ -4,6 +4,8 @@ import java.time.Instant;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
@@ -55,9 +57,41 @@ public class StudySession extends BaseTimeEntity {
     @JdbcTypeCode(SqlTypes.SMALLINT)
     private Integer aiRetentionDays;
 
+    /** PT-134 기관 수업이면 기관 id (개인 수업은 null). */
+    private Long orgId;
+
+    /** PT-134 기관 강좌의 회차 수업이면 강좌 id. */
+    private Long courseId;
+
+    /** PT-134 미리 만든 수업의 시작 · 종료 예정 시각 (개인 수업은 null). */
+    private Instant scheduledAt;
+
+    private Instant scheduledEndAt;
+
+    /** PT-134 상태. 종료 여부의 기준은 계속 endedAt 이고, SCHEDULED(열기 전) · CANCELLED(회차 취소) 를 더한다. */
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 10)
+    private SessionStatus status = SessionStatus.OPEN;
+
     public static final int MAX_AI_RETENTION_DAYS = 90;
 
     protected StudySession() {
+    }
+
+    /** PT-134 기관 강좌 회차: 시작 전(SCHEDULED) 상태로 미리 만든다. */
+    public static StudySession scheduled(String title, String topic, String inviteCode, Long ownerId,
+                                         int aiRetentionDays, Long orgId, Long courseId,
+                                         Instant scheduledAt, Instant scheduledEndAt) {
+        if (orgId == null || scheduledAt == null || scheduledEndAt == null || !scheduledAt.isBefore(scheduledEndAt)) {
+            throw new IllegalArgumentException("scheduled room needs orgId and scheduledAt < scheduledEndAt");
+        }
+        StudySession session = new StudySession(title, topic, inviteCode, ownerId, aiRetentionDays);
+        session.orgId = orgId;
+        session.courseId = courseId;
+        session.scheduledAt = scheduledAt;
+        session.scheduledEndAt = scheduledEndAt;
+        session.status = SessionStatus.SCHEDULED;
+        return session;
     }
 
     public StudySession(String title, String topic, String inviteCode, Long ownerId, int aiRetentionDays) {
@@ -86,8 +120,50 @@ public class StudySession extends BaseTimeEntity {
     public void end(Instant now) {
         if (endedAt == null) {
             endedAt = now;
+            status = SessionStatus.ENDED;
         }
     }
+
+    /** PT-134 회차 취소: 끝난 수업과 같이 막히고 상태만 CANCELLED. */
+    public void cancel(Instant now) {
+        if (endedAt == null) {
+            endedAt = now;
+            status = SessionStatus.CANCELLED;
+        }
+    }
+
+    /** PT-134 예정 수업 열기 (SCHEDULED 일 때만). 바뀌었으면 true. */
+    public boolean open() {
+        if (endedAt == null && status == SessionStatus.SCHEDULED) {
+            status = SessionStatus.OPEN;
+            return true;
+        }
+        return false;
+    }
+
+    /** PT-134 담당 선생님이 기관에서 빠지거나 바뀌면 끝나지 않은 수업의 방장을 넘긴다. */
+    public void transferOwner(Long newOwnerId) {
+        if (endedAt != null) {
+            throw new IllegalStateException("ended rooms keep their owner");
+        }
+        this.ownerId = newOwnerId;
+    }
+
+    public boolean isOrgSession() { return orgId != null; }
+    public boolean isScheduled() { return endedAt == null && status == SessionStatus.SCHEDULED; }
+
+    /** endedAt 이 기준: API 밖에서 ended_at 만 채운 행도 ENDED 로 본다. */
+    public SessionStatus getStatus() {
+        if (endedAt != null) {
+            return status == SessionStatus.CANCELLED ? SessionStatus.CANCELLED : SessionStatus.ENDED;
+        }
+        return status == SessionStatus.SCHEDULED ? SessionStatus.SCHEDULED : SessionStatus.OPEN;
+    }
+
+    public Long getOrgId() { return orgId; }
+    public Long getCourseId() { return courseId; }
+    public Instant getScheduledAt() { return scheduledAt; }
+    public Instant getScheduledEndAt() { return scheduledEndAt; }
 
     public boolean isEnded() { return endedAt != null; }
     public Long getId() { return id; }

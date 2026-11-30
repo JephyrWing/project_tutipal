@@ -164,6 +164,16 @@ app:
     zone: Asia/Seoul
     # FastAPI /v1/focus/predict 전체 대기 (넘으면 "알 수 없음")
     predict-timeout: 2s
+  # PT-134 기관(학원 · 학교) 명단 · 미리 만든 회차 수업
+  org:
+    # 명단 연결 코드 유효 기간 (발급 · 재발급부터). 코드는 해시만 저장하고 한 번 쓰면 지운다
+    claim-code-ttl: 14d
+    # 미리 만든 회차 수업을 시작 몇 분 전에 열지 (SCHEDULED -> OPEN). 끝 예정 시각에 자동 종료
+    open-before: ${ORG_ROOM_OPEN_BEFORE:10m}
+    # 열기 · 닫기 작업 주기
+    schedule-interval: 1m
+    # 강좌 일정으로 한 번에 만들 수 있는 회차 수
+    max-generated-occurrences: 200
   livekit:
     api-key: ${LIVEKIT_API_KEY:}
     api-secret: ${LIVEKIT_API_SECRET:}
