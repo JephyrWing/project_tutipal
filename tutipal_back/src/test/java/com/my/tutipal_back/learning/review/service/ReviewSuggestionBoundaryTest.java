@@ -24,6 +24,8 @@ class ReviewSuggestionBoundaryTest {
         service = new ReviewService(store, ai, Clock.fixed(NOW, ZoneOffset.UTC));
         lenient().when(store.recordIfCurrent(anyLong(), anyLong(), any(), any())).thenAnswer(invocation ->
                 ((java.util.function.Supplier<?>) invocation.getArgument(2)).get());
+        lenient().when(store.claimObservation(anyLong(), any(), any())).thenReturn(true);
+        lenient().when(store.hasVisit(anyLong())).thenReturn(true);
         lenient().when(store.markSuggestedIfDue(11L, NOW, NOW.minus(Duration.ofDays(1)), 3, 600)).thenReturn(true);
     }
 
@@ -44,13 +46,13 @@ class ReviewSuggestionBoundaryTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"179,true", "180,true", "181,false"})
-    void unchangedScreenRequiresRecentObservation(int age, boolean recorded) {
+    @CsvSource({"179,true", "180,true", "181,true"})
+    void unchangedScreenUsesKnownBundleAcrossVisitBoundary(int age, boolean recorded) {
         when(store.latest(7L)).thenReturn(Optional.of(item(1, 0, NOW.minusSeconds(age), null)));
         if (recorded) when(store.get(11L)).thenReturn(item(1, 40, NOW, null));
         assertThat(service.observe(7L, null, 40).recorded()).isEqualTo(recorded);
         verifyNoInteractions(ai);
-        if (!recorded) verify(store, never()).touch(anyLong(), anyInt(), anyInt(), any(), any());
+        if (!recorded) verify(store, never()).observeVisit(anyLong(), anyInt(), any(), any());
     }
 
     @ParameterizedTest
@@ -59,7 +61,7 @@ class ReviewSuggestionBoundaryTest {
         when(store.latest(7L)).thenReturn(Optional.of(item(1, 0, NOW, null)));
         when(store.get(11L)).thenReturn(item(1, expected, NOW, null));
         assertThat(service.observe(7L, "", input).recorded()).isTrue();
-        verify(store).touch(11L, 0, expected, NOW, NOW.minus(Duration.ofDays(7)));
+        verify(store).observeVisit(11L, expected, NOW, NOW.minus(Duration.ofDays(30)));
     }
 
     @Test void noPriorScreenDoesNotCreateARecord() {

@@ -21,7 +21,7 @@ import com.my.tutipal_back.common.exception.ApiException;
 
 /**
  * 복습 (목업 09 · 10). 위젯이 화면 요약을 받을 때마다 observe() 로 알려 준다.
- * 비슷한 요약(임베딩 유사도 0.7 이상, 최근 7일)은 한 묶음으로 세고, 3번 이상 보거나 10분 이상 보면 복습을 제안한다 (같은 묶음은 하루 한 번).
+ * 비슷한 요약(임베딩 유사도 0.7 이상, 최근 30일 근사 집계)은 한 묶음으로 세고, 3번 이상 보거나 10분 이상 보면 복습을 제안한다 (같은 묶음은 하루 한 번).
  * 화면 분석을 시작한 위젯이 보낸 요약과 학습 시간을 로그인한 본인에게 기록한다.
  */
 @Service
@@ -30,10 +30,8 @@ public class ReviewService {
     private static final Logger log = LoggerFactory.getLogger(ReviewService.class);
     static final int MIN_COUNT = 3;
     static final int MIN_SECONDS = 600;
-    static final Duration WINDOW = Duration.ofDays(7);
+    static final Duration WINDOW = Duration.ofDays(30);
     static final Duration SUGGEST_GAP = Duration.ofDays(1);
-    /** 화면이 그대로일 때 시간만 더하는 건, 마지막으로 본 지 이만큼 안이면 (위젯 주기 40초의 몇 배) */
-    static final Duration STILL_LOOKING = Duration.ofMinutes(3);
     /**
      * 같은 묶음으로 볼 유사도. 2026-11-16 bge-m3 실측: 같은 화면을 다르게 요약한 것끼리 0.72~0.83,
      * for 문 vs while 문(비슷하지만 다른 주제) 0.62~0.65, 관계없는 화면 0.52 이하 → 0.7.
@@ -67,17 +65,22 @@ public class ReviewService {
      * 실패해도 위젯 동작에는 영향 없게 recorded=false 로만 알린다.
      */
     public Observed observe(Long userId, String summary, int seconds) {
+        return observe(userId, summary, seconds, null);
+    }
+
+    public Observed observe(Long userId, String summary, int seconds, java.util.UUID observationId) {
         int secs = Math.clamp(seconds, 0, 120);
         Instant now = clock.instant();
         try {
             long generation = store.generation(userId);
             if (summary == null || summary.isBlank()) {
                 return store.recordIfCurrent(userId, generation, () -> {
+                    if (!store.claimObservation(userId, observationId, now)) return new Observed(true, null);
                     Item last = store.latest(userId).orElse(null);
-                    if (last == null || last.lastSeen().isBefore(now.minus(STILL_LOOKING))) {
+                    if (last == null || !store.hasVisit(last.id())) {
                         return new Observed(false, null);
                     }
-                    store.touch(last.id(), 0, secs, now, now.minus(WINDOW));
+                    store.observeVisit(last.id(), secs, now, now.minus(WINDOW));
                     return new Observed(true, suggestIfDue(store.get(last.id()), now));
                 }, new Observed(false, null));
             } else {
@@ -86,13 +89,14 @@ public class ReviewService {
                 AiClient.EmbedResponse embedded = ai.embedWithModel(List.of(text));
                 String vec = AiClient.pgVector(embedded.vectors().getFirst());
                 return store.recordIfCurrent(userId, generation, () -> {
+                    if (!store.claimObservation(userId, observationId, now)) return new Observed(true, null);
                     Long id;
                     Item near = store.nearest(userId, vec, embedded.model(), now.minus(WINDOW), SIMILAR).orElse(null);
                     if (near != null) {
-                        store.touch(near.id(), 1, secs, now, now.minus(WINDOW));
+                        store.observeVisit(near.id(), secs, now, now.minus(WINDOW));
                         id = near.id();
                     } else {
-                        id = store.insert(userId, text, vec, embedded.model(), secs, now);
+                        id = store.insert(userId, text, vec, embedded.model(), 0, now);
                     }
                     return new Observed(true, suggestIfDue(store.get(id), now));
                 }, new Observed(false, null));

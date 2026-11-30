@@ -109,4 +109,25 @@ class ReviewPrivacyWebTest {
         verify(store).deleteAll(101L);
         verifyNoMoreInteractions(store);
     }
+    @Test void observationIdUsesAuthenticatedOwnerAndRejectsMalformedUuid() throws Exception {
+        String key = "20e604e4-8b5b-4d14-a7c0-139d433f553e";
+        mvc.perform(withCsrf(post("/api/review/observe?userId=202").contentType("application/json")
+                .content("{\"summary\":null,\"seconds\":40,\"observationId\":\"" + key + "\"}"), session))
+                .andExpect(status().isOk());
+        verify(store).generation(101L);
+        reset(store);
+        mvc.perform(withCsrf(post("/api/review/observe").contentType("application/json")
+                .content("{\"seconds\":40,\"observationId\":\"invalid\"}"), session))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(store);
+    }
+
+    @Test void observeStillRequiresCsrfAndLogin() throws Exception {
+        mvc.perform(post("/api/review/observe").session(session).contentType("application/json")
+                .content("{\"seconds\":40}")).andExpect(status().isForbidden());
+        mvc.perform(withCsrf(post("/api/review/observe").contentType("application/json")
+                .content("{\"seconds\":40}"), new MockHttpSession())).andExpect(status().isUnauthorized());
+        verifyNoInteractions(store);
+    }
+
 }
