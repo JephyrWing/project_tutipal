@@ -28,7 +28,8 @@ export default function OrgImportPanel({ orgId }) {
   const [kind, setKind] = useState('MEMBERS')
   const [file, setFile] = useState(null)
   const [preview, setPreview] = useState(null)
-  const [issued, setIssued] = useState(null)
+  // 확정으로 받은 연결 코드는 사용자가 닫을 때까지 쌓아 둔다 (다음 가져오기 · 실패가 지우지 않게).
+  const [issued, setIssued] = useState([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const [notice, setNotice] = useState('')
@@ -58,7 +59,6 @@ export default function OrgImportPanel({ orgId }) {
       setError('파일이 너무 커요 (2MB 까지).')
       return
     }
-    setIssued(null)
     void run(async () => setPreview(await api.preview(kind, file)))
   }
 
@@ -70,7 +70,7 @@ export default function OrgImportPanel({ orgId }) {
       const codes = issuedOf(result)
       setPreview(null)
       setFile(null)
-      setIssued(codes)
+      setIssued((list) => [...list, ...codes])
       setNotice(codes.length ? `가져오기를 마쳤어요. 새 연결 코드 ${codes.length}개를 지금 저장해 주세요.` : '가져오기를 마쳤어요.')
     })
   }
@@ -127,7 +127,7 @@ export default function OrgImportPanel({ orgId }) {
           </div>
         </div>
       )}
-      <ClaimCodeReveal issued={issued} onClose={() => setIssued(null)} filename={`org-${orgId}-import-codes.csv`} />
+      <ClaimCodeReveal issued={issued} onClose={() => setIssued([])} filename={`org-${orgId}-import-codes.csv`} />
     </div>
   )
 }
