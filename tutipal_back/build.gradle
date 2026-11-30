@@ -50,6 +50,7 @@ tasks.named('test') {
     exclude '**/FocusStorePostgresTest.class'
     exclude '**/ConceptInsightsPostgresTest.class'
     exclude '**/ConversationRetentionPostgresTest.class'
+    exclude '**/ConversationCancelSavePostgresTest.class'
     exclude '**/MaterialReconciliationPostgresTest.class'
     exclude '**/DemoSeedPostgresTest.class'
     exclude '**/AdminUsersPostgresTest.class'
@@ -115,6 +116,7 @@ tasks.register('conversationDbTest', Test) {
     classpath = sourceSets.test.runtimeClasspath
     useJUnitPlatform()
     include '**/ConversationRetentionPostgresTest.class'
+    include '**/ConversationCancelSavePostgresTest.class'
 }
 
 // V31 스키마 정합성: 사본 컬럼(자료 조각 수업 · 기억 사용자 · 초안 수업) 복합 FK, CASCADE 유지, 숨김 기록 수업 FK,

@@ -178,7 +178,7 @@ public class ConversationTurnService {
             throw new ApiException(HttpStatus.BAD_GATEWAY, EMPTY_ANSWER);
         }
         String streamed = answer.toString();
-        ConversationStore.SavedPair pair = save(turn, streamed);
+        ConversationStore.SavedPair pair = save(turn, streamed, heartbeat);
         String stored = pair.assistant().content();
         if (!stored.equals(streamed)) {
             // another request with the same key saved first: the ids point at its answer, so send that text too
@@ -191,12 +191,13 @@ public class ConversationTurnService {
     /**
      * savePair serializes requests with the same key on the conversation row lock. If the unique index still
      * fires (the transaction was rolled back, message_count untouched), the pair the other request stored is the
-     * result: the screen gets the normal saved / done.
+     * result: the screen gets the normal saved / done. The heartbeat runs again inside savePair after the lock
+     * (PT-150), so a stop while waiting for it saves nothing.
      */
-    private ConversationStore.SavedPair save(OpenedTurn turn, String answer) {
+    private ConversationStore.SavedPair save(OpenedTurn turn, String answer, Runnable heartbeat) {
         try {
             return conversations.savePair(turn.userId, turn.conversationId, turn.question, answer,
-                    turn.clientMessageId);
+                    turn.clientMessageId, heartbeat);
         } catch (DuplicateKeyException e) {
             if (turn.clientMessageId == null) {
                 throw e;
