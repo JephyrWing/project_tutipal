@@ -48,14 +48,16 @@ import com.my.tutipal_back.sessions.service.StudySessionService;
 /**
  * PT-87 AC-6 (TutorService side): the student question is handed to StudentQuestionSink at the start of
  * chat(..., heartbeat), after access check and CHAT reservation, for both the agent and the legacy path.
- * Only STUDENT turns with a sessionId, without variantQuizId, whose last message is the user's.
- * Assumes the new constructor parameter StudentQuestionSink is the last one.
+ * Only stored STUDENT turns with a sessionId, without variantQuizId, whose last message is the user's.
  */
 @ExtendWith(OutputCaptureExtension.class)
 class TutorServiceQuestionSinkTest {
 
     private static final long USER = 2L;
     private static final long SESSION = 10L;
+    private static final long CONVERSATION_ID = 41L;
+    private static final ConversationMemory.StoredConversation CONVERSATION =
+            new ConversationMemory.StoredConversation(USER, AgentDtos.Scope.session(SESSION), CONVERSATION_ID, null, 0);
     private static final long QUIZ = 77L;
     private static final String MARKER = "SECRET-Q-3141 for문이 안 끝나요";
 
@@ -104,7 +106,7 @@ class TutorServiceQuestionSinkTest {
 
     private void run(TutorService service, ChatRequest request) {
         OpenedChat opened = service.openChat(USER, request);
-        service.chat(USER, request, opened, s -> { }, deltas::add, e -> { }, () -> { });
+        service.chat(USER, request, opened, s -> { }, deltas::add, e -> { }, () -> { }, CONVERSATION);
     }
 
     private static AgentDtos.Meta meta() {
@@ -120,7 +122,7 @@ class TutorServiceQuestionSinkTest {
     void legacyStudentTurnRecordsTheLastUserMessage() {
         run(legacy(), inSession("range가 뭐예요?", "0부터 세요", MARKER));
 
-        verify(sink).record(USER, SESSION, MARKER);
+        verify(sink).record(USER, SESSION, CONVERSATION_ID, MARKER);
         assertThat(deltas).containsExactly("답변");
     }
 
@@ -135,7 +137,7 @@ class TutorServiceQuestionSinkTest {
 
         run(agent(), inSession(MARKER));
 
-        verify(sink).record(USER, SESSION, MARKER);
+        verify(sink).record(USER, SESSION, CONVERSATION_ID, MARKER);
         assertThat(deltas).contains("힌트");
     }
 
@@ -146,13 +148,23 @@ class TutorServiceQuestionSinkTest {
         ChatRequest request = inSession(MARKER);
         OpenedChat opened = service.openChat(USER, request);
 
-        assertThatThrownBy(() -> service.chat(USER, request, opened, s -> { }, deltas::add, e -> { }, () -> { }))
+        assertThatThrownBy(() -> service.chat(USER, request, opened, s -> { }, deltas::add, e -> { }, () -> { }, CONVERSATION))
                 .isInstanceOf(IllegalStateException.class);
 
-        verify(sink).record(USER, SESSION, MARKER);
+        verify(sink).record(USER, SESSION, CONVERSATION_ID, MARKER);
     }
 
     // ------------------------------------------------------------------ not recorded
+
+    @Test
+    void statelessStudentTurnAnswersButDoesNotCreateAnUnlinkedCopy() {
+        TutorService service = legacy();
+        ChatRequest request = inSession(MARKER);
+        service.chat(USER, request, service.openChat(USER, request), s -> { }, deltas::add, e -> { }, () -> { });
+
+        assertThat(deltas).containsExactly("답변");
+        verify(sink, never()).record(anyLong(), anyLong(), anyLong(), anyString());
+    }
 
     @Test
     void teacherTurnIsNotRecorded() {
@@ -161,7 +173,7 @@ class TutorServiceQuestionSinkTest {
         run(legacy(), inSession(MARKER));
         run(agent(), inSession(MARKER));
 
-        verify(sink, never()).record(anyLong(), anyLong(), anyString());
+        verify(sink, never()).record(anyLong(), anyLong(), anyLong(), anyString());
     }
 
     @Test
@@ -170,7 +182,7 @@ class TutorServiceQuestionSinkTest {
 
         run(legacy(), personal);
 
-        verify(sink, never()).record(anyLong(), anyLong(), anyString());
+        verify(sink, never()).record(anyLong(), anyLong(), anyLong(), anyString());
     }
 
     @Test
@@ -188,7 +200,7 @@ class TutorServiceQuestionSinkTest {
         });
         run(agent(), variant);
 
-        verify(sink, never()).record(anyLong(), anyLong(), anyString());
+        verify(sink, never()).record(anyLong(), anyLong(), anyLong(), anyString());
     }
 
     @Test
@@ -198,7 +210,7 @@ class TutorServiceQuestionSinkTest {
         assertThatThrownBy(() -> run(legacy(), variant)).isInstanceOfSatisfying(
                 com.my.tutipal_back.common.exception.ApiException.class,
                 e -> assertThat(e.getCode()).isEqualTo("VARIANT_DISABLED"));
-        verify(sink, never()).record(anyLong(), anyLong(), anyString());
+        verify(sink, never()).record(anyLong(), anyLong(), anyLong(), anyString());
         verify(ai, never()).chatStream(anyString(), anyList(), any());
     }
 
@@ -206,14 +218,15 @@ class TutorServiceQuestionSinkTest {
     void turnEndingWithAnAssistantMessageIsNotRecorded() {
         run(legacy(), inSession(MARKER, "앞선 답변"));
 
-        verify(sink, never()).record(anyLong(), anyLong(), anyString());
+        verify(sink, never()).record(anyLong(), anyLong(), anyLong(), anyString());
     }
 
     // ------------------------------------------------------------------ failure isolation
 
     @Test
     void sinkFailureDoesNotStopTheChatAndIsNotLoggedWithTheText(CapturedOutput output) {
-        doThrow(new IllegalStateException("could not save " + MARKER)).when(sink).record(anyLong(), anyLong(), anyString());
+        doThrow(new IllegalStateException("could not save " + MARKER)).when(sink)
+                .record(anyLong(), anyLong(), anyLong(), anyString());
 
         assertThatCode(() -> run(legacy(), inSession(MARKER))).doesNotThrowAnyException();
 
@@ -223,6 +236,7 @@ class TutorServiceQuestionSinkTest {
 
     @Test
     void noneSinkDoesNothing() {
-        assertThatCode(() -> StudentQuestionSink.NONE.record(USER, SESSION, MARKER)).doesNotThrowAnyException();
+        assertThatCode(() -> StudentQuestionSink.NONE.record(USER, SESSION, CONVERSATION_ID, MARKER))
+                .doesNotThrowAnyException();
     }
 }
