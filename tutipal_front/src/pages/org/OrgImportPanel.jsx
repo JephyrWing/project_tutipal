@@ -110,7 +110,7 @@ export default function OrgImportPanel({ orgId, onImported }) {
         </label>
         <label>CSV 파일
           <input key={fileKey} className="input" type="file" accept=".csv,text/csv" disabled={busy}
-            onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
+            onChange={(event) => { setFile(event.target.files?.[0] ?? null); setBatch(null) }} />
         </label>
         <div className="row-gap">
           <button type="submit" className="btn btn-primary" disabled={busy || !file}>미리 보기</button>
