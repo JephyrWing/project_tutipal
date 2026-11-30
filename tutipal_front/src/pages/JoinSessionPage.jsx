@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { isQuotaError } from '../api/client'
 import { sessions } from '../api/sessions'
@@ -12,11 +12,21 @@ export default function JoinSessionPage() {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [lock, lockFor] = useRetryLock()
+  const codeRevision = useRef(0)
   const message = lock ? '초대 코드 시도 횟수를 초과했어요.' : error
+
+  function onCodeChange(e) {
+    const nextCode = e.target.value.replace(/[^0-9a-z]/gi, '').toUpperCase().slice(0, 6)
+    if (nextCode === code) return
+    codeRevision.current += 1
+    setCode(nextCode)
+    setError('')
+  }
 
   async function onSubmit(e) {
     e.preventDefault()
     if (code.length !== 6 || busy || lock) return
+    const submittedRevision = codeRevision.current
     setBusy(true)
     setError('')
     try {
@@ -25,7 +35,7 @@ export default function JoinSessionPage() {
     } catch (err) {
       if (isQuotaError(err)) {
         lockFor(err)
-      } else {
+      } else if (submittedRevision === codeRevision.current) {
         setError(err instanceof Error ? err.message : '참여하지 못했어요')
       }
       setBusy(false)
@@ -40,7 +50,7 @@ export default function JoinSessionPage() {
         <input
           className="code-input"
           value={code}
-          onChange={(e) => setCode(e.target.value.replace(/[^0-9a-z]/gi, '').toUpperCase().slice(0, 6))}
+          onChange={onCodeChange}
           placeholder="A7K2Q9"
           aria-label="초대 코드 6자리"
           autoComplete="off"
