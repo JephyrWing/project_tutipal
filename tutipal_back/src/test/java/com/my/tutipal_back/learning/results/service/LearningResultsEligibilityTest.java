@@ -25,6 +25,7 @@ import com.my.tutipal_back.learning.quiz.service.QuizVariantAccess.Reason;
 import com.my.tutipal_back.learning.results.dto.LearningResultsPage.Item;
 import com.my.tutipal_back.learning.results.dto.LearningResultsPage.SessionOption;
 import com.my.tutipal_back.learning.results.repository.LearningResultsStore;
+import com.my.tutipal_back.learning.results.repository.LearningResultsStore.HistoryRow;
 
 class LearningResultsEligibilityTest {
     private final LearningResultsStore store = mock(LearningResultsStore.class);
@@ -41,7 +42,8 @@ class LearningResultsEligibilityTest {
         var rows = List.of(item(11, 21, 31, "CHOICE"), item(12, 22, 32, "TEXT"));
         var sessions = List.of(new SessionOption(31, "수업"));
         when(store.count(7L, null, "INCORRECT")).thenReturn(41L);
-        when(store.list(7L, null, "INCORRECT", 20, 20L)).thenReturn(rows);
+        when(store.list(7L, null, "INCORRECT", 20, 20L))
+                .thenReturn(rows.stream().map(item -> new HistoryRow(item, false)).toList());
         when(store.sessions(7L)).thenReturn(sessions);
         when(variants.check(7L, 31L, 21L)).thenReturn(new Eligibility(true, null));
         when(variants.check(7L, 32L, 22L)).thenReturn(new Eligibility(false, Reason.OPEN));
@@ -69,7 +71,8 @@ class LearningResultsEligibilityTest {
     @Test
     void freshHistoryReflectsSharedRegradeWithoutRemovingTheSubmission() {
         when(store.count(7L, 31L, "ALL")).thenReturn(1L);
-        when(store.list(7L, 31L, "ALL", 20, 0L)).thenReturn(List.of(item(11, 21, 31, "CHOICE")));
+        when(store.list(7L, 31L, "ALL", 20, 0L))
+                .thenReturn(List.of(new HistoryRow(item(11, 21, 31, "CHOICE"), false)));
         when(variants.check(7L, 31L, 21L)).thenReturn(new Eligibility(true, null), new Eligibility(false, Reason.NOT_WRONG));
         assertThat(service.history(7, 0, 20, 31L, "ALL").items().getFirst().practiceEligibility().eligible()).isTrue();
         var regraded = service.history(7, 0, 20, 31L, "ALL");
@@ -81,7 +84,8 @@ class LearningResultsEligibilityTest {
     @ParameterizedTest
     @ValueSource(ints = {400, 403, 404, 410})
     void permissionAndExistenceFailuresNeverBecomeAnEligibilityReason(int status) {
-        when(store.list(7L, null, "ALL", 20, 0L)).thenReturn(List.of(item(11, 21, 31, "CHOICE")));
+        when(store.list(7L, null, "ALL", 20, 0L))
+                .thenReturn(List.of(new HistoryRow(item(11, 21, 31, "CHOICE"), false)));
         var denial = new ApiException(HttpStatus.valueOf(status), "권한/존재 확인 실패");
         when(variants.check(7L, 31L, 21L)).thenThrow(denial);
         assertThatThrownBy(() -> service.history(7, 0, 20, null, "ALL")).isSameAs(denial);
@@ -100,7 +104,8 @@ class LearningResultsEligibilityTest {
     void sharedChecksAreLimitedToTheRequestedPage(int size) {
         var page = IntStream.range(0, size).mapToObj(i -> item(1000 + i, 2000 + i, 31, "CHOICE")).toList();
         when(store.count(7L, null, "ALL")).thenReturn(10000L);
-        when(store.list(7L, null, "ALL", size, 0L)).thenReturn(page);
+        when(store.list(7L, null, "ALL", size, 0L))
+                .thenReturn(page.stream().map(item -> new HistoryRow(item, false)).toList());
         for (var row : page) when(variants.check(7L, 31L, row.quizId())).thenReturn(new Eligibility(true, null));
         assertThat(service.history(7, 0, size, null, "ALL").items()).hasSize(size);
         for (var row : page) verify(variants).check(7L, 31L, row.quizId());
@@ -111,5 +116,24 @@ class LearningResultsEligibilityTest {
     void invalidQueryNeverLoadsOrChecksItems() {
         assertThatThrownBy(() -> service.history(7, -1, 20, null, "ALL")).isInstanceOf(ApiException.class);
         verifyNoInteractions(store, variants);
+    }
+
+    @Test
+    void endedSubmissionDoesNotCallActivePracticeCheck() {
+        var ended = item(11, 21, 31, "CHOICE");
+        var active = item(12, 22, 32, "TEXT");
+        when(store.count(7L, null, "ALL")).thenReturn(2L);
+        when(store.list(7L, null, "ALL", 20, 0L))
+                .thenReturn(List.of(new HistoryRow(ended, true), new HistoryRow(active, false)));
+        when(variants.check(7L, 32L, 22L)).thenReturn(new Eligibility(true, null));
+
+        var result = service.history(7, 0, 20, null, "ALL");
+
+        assertThat(result.items()).extracting(Item::answerId).containsExactly(11L, 12L);
+        assertThat(result.items().getFirst().practiceEligibility().reason()).isEqualTo("SESSION_ENDED");
+        assertThat(result.items().getFirst().practiceEligibility().eligible()).isFalse();
+        assertThat(result.items().getLast().practiceEligibility().eligible()).isTrue();
+        verify(variants).check(7L, 32L, 22L);
+        verifyNoMoreInteractions(variants);
     }
 }
