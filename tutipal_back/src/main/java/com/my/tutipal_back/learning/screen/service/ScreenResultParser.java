@@ -7,6 +7,7 @@ import org.springframework.http.HttpStatus;
 import com.my.tutipal_back.common.exception.ApiException;
 import com.my.tutipal_back.learning.screen.dto.ScreenResponse;
 import tools.jackson.core.JacksonException;
+import tools.jackson.core.StreamReadFeature;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -14,6 +15,7 @@ import tools.jackson.databind.json.JsonMapper;
 /** 모델 원문을 응답/로그에 노출하지 않고 구조만 검사한다. 의미 정확도를 보증하지 않는다. */
 final class ScreenResultParser {
     private static final JsonMapper JSON = JsonMapper.builder()
+            .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build();
     private static final Set<String> WARNINGS = Set.of("insufficient_evidence", "unsupported_content");
 
@@ -47,8 +49,13 @@ final class ScreenResultParser {
     private static String text(JsonNode node, int max) {
         if (!node.isString()) throw invalid();
         String value = node.asString().strip();
-        if (value.isEmpty() || value.length() > max) throw invalid();
+        if (value.length() > max || value.codePoints().allMatch(ScreenResultParser::isBodyWhitespace)) throw invalid();
         return value;
+    }
+
+    private static boolean isBodyWhitespace(int codePoint) {
+        // Keep Java's existing whitespace and include Unicode White_Space (NBSP, NEL, etc.).
+        return Character.isWhitespace(codePoint) || Character.isSpaceChar(codePoint) || codePoint == 0x85;
     }
 
     private static ApiException invalid() {
