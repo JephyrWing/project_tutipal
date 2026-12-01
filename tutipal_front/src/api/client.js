@@ -4,6 +4,8 @@
  */
 export class ApiRequestError extends Error {
   status
+  /** @type {string | undefined} */
+  code
   /** 다시 쓸 수 있는 시각 (서버 시계 기준, 화면에 HH:mm 으로 보여 줄 때만 쓴다). @type {Date | null} */
   retryAt
   /**
@@ -17,6 +19,7 @@ export class ApiRequestError extends Error {
   constructor(error) {
     super(error.message)
     this.status = error.status
+    this.code = error.code
     this.retryAt = error.retryAt ?? null
     this.retryAfterMs = error.retryAfterMs ?? null
     this.feature = error.feature ?? null
@@ -47,6 +50,7 @@ function errorFrom(res, body) {
   const { retryAt, retryAfterMs } = quota ? retryOf(res, body, Date.now()) : { retryAt: null, retryAfterMs: null }
   return new ApiRequestError({
     status: res.status,
+    code: typeof body?.code === 'string' ? body.code : undefined,
     message: body?.message ?? res.statusText,
     retryAt,
     retryAfterMs,

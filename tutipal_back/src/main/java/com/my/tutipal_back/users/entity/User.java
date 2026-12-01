@@ -64,6 +64,8 @@ public class User extends BaseTimeEntity {
 
     public Long getId() { return id; }
     public String getProvider() { return provider; }
+    /** 소셜 쪽 사용자 id. 화면 응답(UserResponse)에는 넣지 않는다 (PT-121 운영 지정 대조용). */
+    public String getProviderId() { return providerId; }
     public String getName() { return name; }
     public Role getRole() { return role; }
 }

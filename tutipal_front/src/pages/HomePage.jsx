@@ -15,6 +15,8 @@ const ROOM_CARDS = [
 export default function HomePage() {
   const { me } = useAuth()
   const [mine, setMine] = useState(null)
+  const [mineFailed, setMineFailed] = useState(false)
+  const [mineAttempt, setMineAttempt] = useState(0)
   const [ended, setEnded] = useState(null)
   const [endedError, setEndedError] = useState('')
   const [reviewCount, setReviewCount] = useState(0)
@@ -31,7 +33,20 @@ export default function HomePage() {
     }
   }
   useEffect(() => {
-    sessions.mine().then(setMine, () => setMine([]))
+    let active = true
+    sessions.mine().then(
+      (rooms) => { if (active) setMine(rooms) },
+      () => { if (active) setMineFailed(true) },
+    )
+    return () => { active = false }
+  }, [mineAttempt])
+
+  function retryMine() {
+    setMineFailed(false)
+    setMineAttempt(attempt => attempt + 1)
+  }
+
+  useEffect(() => {
     sessions.endedMine().then(setEnded, () => setEndedError('종료한 수업을 불러오지 못했어요'))
     reviewApi.items().then((l) => setReviewCount(l.length), () => undefined)
   }, [])
@@ -60,10 +75,15 @@ export default function HomePage() {
       <Link to="/stats" className="card review-strip">
         <span className="review-icon"><Icon name="chart" size={30} /></span>
         <strong>내 제출 기록</strong>
-        <span className="muted">진행 중인 참여 수업의 내 답안과 판정을 모아 봐요</span>
+        <span className="muted">참여 중인 수업과 종료한 수업의 내 답안·판정을 모아 봐요</span>
       </Link>
 
-      <section className="room-lists">
+      {mineFailed ? (
+        <section className="card room-list" aria-label="진행 중인 방">
+          <p className="error-text" role="alert">방 목록을 불러오지 못했어요.</p>
+          <button type="button" className="btn" onClick={retryMine}>다시 시도</button>
+        </section>
+      ) : <section className="room-lists">
         <RoomList
           title="내가 방장인 방"
           rooms={owned}
@@ -76,7 +96,7 @@ export default function HomePage() {
           empty="아직 참여한 방이 없어요. 초대 코드를 받으면 방 참여하기로 들어가요"
           onPin={togglePin}
         />
-      </section>
+      </section>}
 
       {(owned?.length > 0 || ended?.length > 0 || endedError) && <EndedRooms rooms={ended} error={endedError} />}
 

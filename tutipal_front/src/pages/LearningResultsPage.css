@@ -5,3 +5,10 @@
 .result-row h2 { margin: 16px 0; font-size: 1.1rem; white-space: pre-wrap; }
 .result-answer, .result-row li { white-space: pre-wrap; }
 .results-pagination { display: flex; justify-content: center; align-items: center; gap: 18px; margin: 24px 0; }
+.result-practice { margin-top: 14px; }
+.practice-panel { margin-top: 12px; padding: 16px; border: 1px solid currentColor; border-radius: 12px; }
+.practice-panel h3 { margin: 0 0 8px; }
+.practice-panel p { white-space: pre-wrap; }
+.practice-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.practice-panel fieldset { display: grid; gap: 8px; margin: 12px 0; }
+.practice-panel textarea { width: 100%; }

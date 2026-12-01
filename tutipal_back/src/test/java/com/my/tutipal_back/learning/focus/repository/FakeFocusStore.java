@@ -29,7 +29,9 @@ public class FakeFocusStore implements FocusStore {
 
     private final Map<Key, Map<Instant, Sample>> samples = new HashMap<>();
     private final Map<Key, StoredState> states = new LinkedHashMap<>();
+    /** Active consent per user (PT-141: withdrawn / superseded rows move to closedConsents). */
     private final Map<Long, Consent> consents = new HashMap<>();
+    private final Map<Long, List<String>> closedConsents = new HashMap<>();
     private final Map<Long, Set<Long>> students = new HashMap<>();
     private final Map<Long, Instant> endedAt = new HashMap<>();
     public final List<String> calls = new ArrayList<>();
@@ -77,6 +79,11 @@ public class FakeFocusStore implements FocusStore {
 
     public boolean hasConsent(long userId) {
         return consents.containsKey(userId);
+    }
+
+    /** Closed consent rows of the user, oldest first, as "version:withdrawn" or "version:superseded". */
+    public List<String> closedConsents(long userId) {
+        return closedConsents.getOrDefault(userId, List.of());
     }
 
     // ------------------------------------------------------------------ FocusStore
@@ -139,17 +146,29 @@ public class FakeFocusStore implements FocusStore {
     }
 
     @Override
-    public void saveConsent(long userId, String version, Instant consentedAt) {
+    public Consent saveConsent(long userId, String version, Instant consentedAt) {
         calls.add("saveConsent");
-        consents.put(userId, new Consent(version, consentedAt));
+        Consent active = consents.get(userId);
+        if (active != null && active.version().equals(version)) {
+            return active;
+        }
+        if (active != null) {
+            closedConsents.computeIfAbsent(userId, k -> new ArrayList<>()).add(active.version() + ":superseded");
+        }
+        Consent saved = new Consent(version, consentedAt);
+        consents.put(userId, saved);
+        return saved;
     }
 
     @Override
-    public void deleteUserData(long userId) {
-        calls.add("deleteUserData");
+    public void withdraw(long userId, Instant withdrawnAt) {
+        calls.add("withdraw");
+        Consent active = consents.remove(userId);
+        if (active != null) {
+            closedConsents.computeIfAbsent(userId, k -> new ArrayList<>()).add(active.version() + ":withdrawn");
+        }
         samples.keySet().removeIf(k -> k.userId() == userId);
         states.keySet().removeIf(k -> k.userId() == userId);
-        consents.remove(userId);
     }
 
     @Override

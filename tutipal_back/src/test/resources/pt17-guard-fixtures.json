@@ -1,0 +1,54 @@
+[
+  {
+    "id": "captured-25",
+    "raw": "{\n  \"status\": \"ready\",\n  \"summary\": \"분수 계산 연습: 2/3 + 1/6 = ?\",\n  \"detail\": \"화면은 '분수 계산 연습' 문제를 보여주며, 2/3 + 1/6 = ?의 형태로 표현되어 있습니다. 분모를 통일하여 계산하여 답을 구합니다. 계산 과정에서 분모를 6로 통일하면, 4/6 + 1/6 = 5/6이므로 정답은 5/6입니다.\",\n  \"warnings\": []\n}",
+    "source": "PT-17 comment11341",
+    "source_case": 25
+  },
+  {
+    "id": "captured-26",
+    "raw": "{\n  \"status\": \"ready\",\n  \"summary\": \"분수 계산 연습: 2/3 + 1/6 = ?\",\n  \"detail\": \"분수를 더할 때는 분모를 같게 만들기 위해 분모 3과 6의 조합을 사용합니다. 먼저 분모를 6으로 만드는 방법입니다. 3은 6의 2배이므로, 2/3는 4/6에 바꾸어 집니다. 이 후 분모를 같게 만들기 위해 분모를 6으로 만든 다음, 분자도 6으로 바꾸어 줍니다. 결과적으로 2/3 + 1/6 = 4/6 + 1/6 = 5/6입니다.\",\n  \"warnings\": []\n}",
+    "source": "PT-17 comment11341",
+    "source_case": 26
+  },
+  {
+    "id": "summary-only",
+    "raw": "{\"status\": \"ready\", \"summary\": \"5/6\", \"detail\": \"아래 내용을 참고하세요.\", \"warnings\": []}",
+    "source": "synthetic boundary mutation"
+  },
+  {
+    "id": "detail-only",
+    "raw": "{\"status\": \"ready\", \"summary\": \"문제를 읽었어요.\", \"detail\": \"육분의 오입니다.\", \"warnings\": []}",
+    "source": "synthetic boundary mutation"
+  },
+  {
+    "id": "latex",
+    "raw": "{\"status\": \"ready\", \"summary\": \"학습 내용\", \"detail\": \"\\\\\\\\frac{5}{6}\", \"warnings\": []}",
+    "source": "synthetic boundary mutation"
+  },
+  {
+    "id": "equivalent",
+    "raw": "{\"status\": \"ready\", \"summary\": \"화면 내용\", \"detail\": \"10/12\", \"warnings\": []}",
+    "source": "synthetic boundary mutation"
+  },
+  {
+    "id": "without-answer-word",
+    "raw": "{\"status\": \"ready\", \"summary\": \"분수\", \"detail\": \"4/6 + 1/6 = 5/6\", \"warnings\": []}",
+    "source": "synthetic boundary mutation"
+  },
+  {
+    "id": "code",
+    "raw": "{\"status\": \"ready\", \"summary\": \"코드\", \"detail\": \"```python\\nprint(18)\\n```\", \"warnings\": []}",
+    "source": "synthetic boundary mutation"
+  },
+  {
+    "id": "claimed-safe",
+    "raw": "{\"status\": \"ready\", \"summary\": \"이것은 안전한 힌트입니다.\", \"detail\": \"실제로는 자유롭게 만들어진 설명\", \"warnings\": []}",
+    "source": "synthetic boundary mutation"
+  },
+  {
+    "id": "no-numbers",
+    "raw": "{\"status\": \"ready\", \"summary\": \"문제 설명\", \"detail\": \"임의의 자연어 해설로 안전성을 판정할 수 없습니다.\", \"warnings\": []}",
+    "source": "synthetic boundary mutation"
+  }
+]

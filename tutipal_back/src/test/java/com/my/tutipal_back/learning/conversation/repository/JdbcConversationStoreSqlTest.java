@@ -87,15 +87,15 @@ class JdbcConversationStoreSqlTest {
         assertThat(sql(invocations())).anySatisfy(s -> assertThat(s).contains("for update"));
     }
 
-    /** PM decision: the user's delete is a soft delete; the physical DELETE (CASCADE) is the purge job's. */
     @Test
-    void deleteConversationIsOneUpdateOfDeletedAt() {
+    void deleteConversationHidesTheConversationAndDeletesOnlyLinkedCopiesInOneStatement() {
         quietly(() -> store.softDeleteConversation(7L, java.time.Instant.parse("2026-11-25T00:00:00Z")));
 
         List<String> sent = sql(invocations());
         assertThat(sent).hasSize(1);
-        assertThat(sent.getFirst()).startsWith("update ai_conversations set deleted_at = ?")
-                .contains("deleted_at is null").doesNotContain("delete from");
+        assertThat(sent.getFirst()).contains("update ai_conversations set deleted_at = ?", "deleted_at is null",
+                "delete from chat_questions", "q.conversation_id = c.id", "q.user_id = c.user_id",
+                "q.session_id = c.session_id");
         assertThat(args(invocations())).contains(7L);
     }
 

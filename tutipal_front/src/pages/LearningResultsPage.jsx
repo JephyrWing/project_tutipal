@@ -1,9 +1,21 @@
 import { useEffect, useState } from 'react'
 import { learningResults } from '../api/learningResults'
+import { tutorCapabilities } from '../api/tutor'
+import PracticePanel from './PracticePanel'
 import './LearningResultsPage.css'
 
 const VERDICTS = { PENDING: '채점 대기', CORRECT: '정답', INCORRECT: '오답' }
 const date = (value) => new Date(value).toLocaleString('ko-KR')
+const PRACTICE_REASONS = {
+  OPEN: '문항이 마감된 뒤 연습할 수 있어요.',
+  NOT_ANSWERED: '제출한 답안이 있어야 연습할 수 있어요.',
+  PENDING: '채점이 끝난 뒤 연습할 수 있어요.',
+  NOT_WRONG: '오답으로 판정된 문항만 연습할 수 있어요.',
+  SESSION_ENDED: '종료된 수업의 기록은 읽기 전용이에요.',
+  SESSION_LEFT: '나가거나 내보내진 수업의 기록은 읽기 전용이에요.',
+}
+const practiceReason = (reason) => Object.hasOwn(PRACTICE_REASONS, reason)
+  ? PRACTICE_REASONS[reason] : '이 문항의 연습 가능 여부를 확인하지 못했어요.'
 
 export default function LearningResultsPage() {
   const [page, setPage] = useState(0)
@@ -13,6 +25,24 @@ export default function LearningResultsPage() {
   const [result, setResult] = useState(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
+  const [capability, setCapability] = useState('loading')
+  const [selected, setSelected] = useState(null)
+  const [practiceNotice, setPracticeNotice] = useState('')
+
+  function refresh() {
+    setSelected(null)
+    setRevision((v) => v + 1)
+  }
+
+  useEffect(() => {
+    const controller = new AbortController()
+    setCapability('loading')
+    tutorCapabilities(controller.signal).then(
+      (value) => { if (!controller.signal.aborted) setCapability(value.agent && value.variant ? 'enabled' : 'disabled') },
+      () => { if (!controller.signal.aborted) setCapability('unknown') },
+    )
+    return () => controller.abort()
+  }, [revision])
 
   useEffect(() => {
     let active = true
@@ -32,7 +62,6 @@ export default function LearningResultsPage() {
   }, [page, sessionId, verdict, revision])
 
   useEffect(() => {
-    const refresh = () => setRevision((v) => v + 1)
     window.addEventListener('focus', refresh)
     return () => window.removeEventListener('focus', refresh)
   }, [])
@@ -41,13 +70,16 @@ export default function LearningResultsPage() {
     <div className="page learning-results">
       <header className="row-between">
         <h1>내 제출 기록</h1>
-        <button className="btn" onClick={() => setRevision((v) => v + 1)}>새로고침</button>
+        <button className="btn" onClick={() => { setPracticeNotice(''); refresh() }}>새로고침</button>
       </header>
-      <p className="muted">진행 중이며 학생으로 참여하고 있는 수업의 제출 기록이에요. 정답·모범답안·피드백과 종료·퇴장한 수업 기록은 제공하지 않아요.</p>
+      <p className="muted">진행 중이거나 종료·퇴장한 수업의 내 제출 기록이에요. 종료·퇴장한 수업의 기록은 읽기 전용이며, 정답·모범답안·해설·피드백은 표시하지 않아요.</p>
+      {practiceNotice && <p role="alert" className="error-text">{practiceNotice}</p>}
+      {capability === 'disabled' && <p className="muted">변형 연습 기능이 꺼져 있어요.</p>}
+      {capability === 'unknown' && <p className="muted">변형 연습을 사용할 수 있는지 확인하지 못했어요. 새로고침해 주세요.</p>}
       <div className="card results-filters">
         <label>수업
           <select className="input" aria-label="수업" value={sessionId}
-            onChange={(e) => { setSessionId(e.target.value); setPage(0) }}>
+            onChange={(e) => { setSelected(null); setSessionId(e.target.value); setPage(0) }}>
             <option value="">전체 수업</option>
             {sessionId && !result?.sessions.some((s) => String(s.id) === sessionId)
               && <option value={sessionId}>선택한 수업</option>}
@@ -56,7 +88,7 @@ export default function LearningResultsPage() {
         </label>
         <label>판정
           <select className="input" aria-label="판정" value={verdict}
-            onChange={(e) => { setVerdict(e.target.value); setPage(0) }}>
+            onChange={(e) => { setSelected(null); setVerdict(e.target.value); setPage(0) }}>
             <option value="ALL">전체 판정</option>
             {Object.entries(VERDICTS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
@@ -76,11 +108,21 @@ export default function LearningResultsPage() {
               <p className="result-answer"><strong>내 답안: </strong>{item.type === 'CHOICE'
                 ? item.choices[item.choiceIndex] ?? '선택한 보기를 확인할 수 없어요' : item.text}</p>
               <time className="muted small" dateTime={item.submittedAt}>제출 {date(item.submittedAt)}</time>
+              <div className="result-practice">
+                {item.practiceEligibility?.eligible === true && item.practiceEligibility.reason === null
+                  ? <button className="btn" disabled={capability !== 'enabled'}
+                      aria-expanded={selected === item.answerId}
+                      onClick={() => { setPracticeNotice(''); setSelected(item.answerId) }}>변형 연습</button>
+                  : <p className="muted small">{practiceReason(item.practiceEligibility?.reason)}</p>}
+                {selected === item.answerId && <PracticePanel item={item}
+                  onClose={() => setSelected(null)}
+                  onRefresh={(message) => { setPracticeNotice(message); refresh() }} />}
+              </div>
             </article>)}
             {result.totalPages > 0 && <nav className="results-pagination" aria-label="제출 기록 페이지">
-              <button className="btn" disabled={page === 0} onClick={() => setPage((v) => v - 1)}>이전</button>
+              <button className="btn" disabled={page === 0} onClick={() => { setSelected(null); setPage((v) => v - 1) }}>이전</button>
               <span>{page + 1} / {result.totalPages} 페이지</span>
-              <button className="btn" disabled={page + 1 >= result.totalPages} onClick={() => setPage((v) => v + 1)}>다음</button>
+              <button className="btn" disabled={page + 1 >= result.totalPages} onClick={() => { setSelected(null); setPage((v) => v + 1) }}>다음</button>
             </nav>}
           </>}
     </div>

@@ -99,7 +99,7 @@ export default function WidgetPage() {
       setAnalysisResult(result)
     },
     onInvalidate: () => { void desktop?.cancelScreenCapture?.(); invalidateChat(); setDetailOpen(false); setFailedQuestion(null); lastQuestion.current = ''; setText(''); setSuggestion(null); setAsking(false); setQuestion(''); setMood('happy') },
-    observe: (summary, seconds) => reviewApi.observe(summary, seconds),
+    observe: (summary, seconds, observationId) => reviewApi.observe(summary, seconds, observationId),
     onAnswer: (answer) => { if (!busy()) { setText(answer); setMood('happy') } },
     onSuggestion: setSuggestion,
     onGone: (closed) => {

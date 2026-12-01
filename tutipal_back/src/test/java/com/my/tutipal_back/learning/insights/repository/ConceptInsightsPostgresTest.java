@@ -2,8 +2,13 @@ package com.my.tutipal_back.learning.insights.repository;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import java.sql.Timestamp;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -14,22 +19,36 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.my.tutipal_back.ai.client.AiClient;
+import com.my.tutipal_back.ai.client.AiSlots;
+import com.my.tutipal_back.ai.client.ClusterClient;
+import com.my.tutipal_back.ai.quota.AiQuotaFixtures;
+import com.my.tutipal_back.common.exception.ApiException;
+import com.my.tutipal_back.learning.conversation.repository.JdbcConversationStore;
+import com.my.tutipal_back.learning.conversation.service.ConversationService;
 import com.my.tutipal_back.learning.insights.dto.ConceptView;
 import com.my.tutipal_back.learning.insights.dto.QuizConceptView;
+import com.my.tutipal_back.learning.insights.service.ChatQuestionSource;
+import com.my.tutipal_back.learning.insights.service.TopicAnalysisService;
+import com.my.tutipal_back.learning.insights.service.TopicResultCache;
 import com.my.tutipal_back.learning.quiz.entity.QuizType;
+import com.my.tutipal_back.sessions.service.StudySessionService;
 import com.my.tutipal_back.users.repository.AccountCleanup;
 
 /**
@@ -60,6 +79,7 @@ class ConceptInsightsPostgresTest {
     static final long UNTAGGED_QUIZ = 1003;
 
     ChatQuestionStore questions;
+    JdbcConversationStore conversations;
     ConceptStore concepts;
     MasteryStore mastery;
 
@@ -82,13 +102,23 @@ class ConceptInsightsPostgresTest {
         seedExistingRows();
         Map<String, Long> before = counts();
 
-        Flyway.configure().dataSource(dataSource).load().migrate();
+        Flyway.configure().dataSource(dataSource).target("37").load().migrate();
 
         // AC-1: existing rows are preserved and nothing is backfilled
         assertThat(counts()).isEqualTo(before);
         assertThat(count("SELECT count(*) FROM session_concepts")).isZero();
         assertThat(count("SELECT count(*) FROM quiz_concepts")).isZero();
         assertThat(count("SELECT count(*) FROM chat_questions")).isZero();
+
+        jdbc.update("""
+                INSERT INTO chat_questions(session_id, user_id, question_text, created_at)
+                VALUES (?, ?, '기존 질문 사본입니다', ?)
+                """, ACTIVE, KIM, at(NOW));
+        Flyway.configure().dataSource(dataSource).load().migrate();
+        assertThat(count("""
+                SELECT count(*) FROM chat_questions
+                WHERE session_id = ? AND user_id = ? AND created_at = ? AND conversation_id IS NULL
+                """, ACTIVE, KIM, at(NOW))).isEqualTo(1);
     }
 
     static long count(String sql, Object... args) {
@@ -179,6 +209,7 @@ class ConceptInsightsPostgresTest {
         jdbc.update("DELETE FROM session_participants WHERE session_id = ? AND user_id = 402", ACTIVE);
         participant(ACTIVE, PARK, "STUDENT");
         questions = new ChatQuestionStore(jdbc);
+        conversations = new JdbcConversationStore(jdbc);
         concepts = new ConceptStore(jdbc);
         mastery = new MasteryStore(jdbc);
     }
@@ -191,6 +222,10 @@ class ConceptInsightsPostgresTest {
 
     long questionCount(long session, long user) {
         return count("SELECT count(*) FROM chat_questions WHERE session_id = ? AND user_id = ?", session, user);
+    }
+
+    private long conversation(long session, long user) {
+        return conversations.insertConversation(user, session, "합성 대화", NOW).id();
     }
 
     // ------------------------------------------------------------------ AC-1 constraints from V22
@@ -234,10 +269,16 @@ class ConceptInsightsPostgresTest {
 
     @Test
     void questionIsStoredOnlyForStudentParticipantsOfOpenSessions() {
-        assertThat(questions.insertIfActiveStudent(ACTIVE, KIM, "변수가 뭐예요? 합성 질문")).isEqualTo(1);
-        assertThat(questions.insertIfActiveStudent(ACTIVE, TEACHER, "선생님 미리보기 질문")).isZero();
-        assertThat(questions.insertIfActiveStudent(ACTIVE, OUTSIDER, "참가하지 않은 사람 질문")).isZero();
-        assertThat(questions.insertIfActiveStudent(ENDED, KIM, "끝난 수업 질문입니다")).isZero();
+        long owned = conversation(ACTIVE, KIM);
+        assertThat(questions.insertIfActiveStudent(ACTIVE, KIM, owned, "변수가 뭐예요? 합성 질문")).isEqualTo(1);
+        assertThat(questions.insertIfActiveStudent(ACTIVE, TEACHER, conversation(ACTIVE, TEACHER),
+                "선생님 미리보기 질문")).isZero();
+        assertThat(questions.insertIfActiveStudent(ACTIVE, OUTSIDER, conversation(ACTIVE, OUTSIDER),
+                "참가하지 않은 사람 질문")).isZero();
+        assertThat(questions.insertIfActiveStudent(ENDED, KIM, conversation(ENDED, KIM),
+                "끝난 수업 질문입니다")).isZero();
+        assertThat(questions.insertIfActiveStudent(ACTIVE, LEE, owned, "다른 학생의 대화입니다")).isZero();
+        assertThat(questions.insertIfActiveStudent(OTHER_SESSION, KIM, owned, "다른 수업의 대화입니다")).isZero();
 
         assertThat(count("SELECT count(*) FROM chat_questions")).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT question_text FROM chat_questions WHERE session_id = ? AND user_id = ?",
@@ -518,6 +559,7 @@ class ConceptInsightsPostgresTest {
 
     @Test
     void insertDuringAnUncommittedRemovalWaitsAndStoresNothing() throws Exception {
+        long conversationId = conversation(ACTIVE, PARK);
         TransactionTemplate tx = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
         ExecutorService pool = Executors.newFixedThreadPool(2);
         try {
@@ -526,7 +568,8 @@ class ConceptInsightsPostgresTest {
             Future<?> removal = pool.submit(() -> removePark(tx, removed, commitRemoval));
             await(removed);
 
-            Future<Integer> insert = pool.submit(() -> questions.insertIfActiveStudent(ACTIVE, PARK, "경합 중 합성 질문"));
+            Future<Integer> insert = pool.submit(() -> questions.insertIfActiveStudent(ACTIVE, PARK, conversationId,
+                    "경합 중 합성 질문"));
             Thread.sleep(300);
             assertThat(insert.isDone()).as("insert waits for the participant row lock").isFalse();
 
@@ -541,13 +584,14 @@ class ConceptInsightsPostgresTest {
 
     @Test
     void removalAfterAnUncommittedInsertWaitsAndDeletesTheNewRow() throws Exception {
+        long conversationId = conversation(ACTIVE, PARK);
         TransactionTemplate tx = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
         ExecutorService pool = Executors.newFixedThreadPool(2);
         try {
             CountDownLatch inserted = new CountDownLatch(1);
             CountDownLatch commitInsert = new CountDownLatch(1);
             Future<Integer> insert = pool.submit(() -> tx.execute(status -> {
-                int rows = questions.insertIfActiveStudent(ACTIVE, PARK, "먼저 들어온 합성 질문");
+                int rows = questions.insertIfActiveStudent(ACTIVE, PARK, conversationId, "먼저 들어온 합성 질문");
                 inserted.countDown();
                 await(commitInsert);
                 return rows;
@@ -564,6 +608,174 @@ class ConceptInsightsPostgresTest {
             removal.get(10, TimeUnit.SECONDS);
             assertThat(questionCount(ACTIVE, PARK)).isZero();
         } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    private long copies(long conversationId) {
+        return count("SELECT count(*) FROM chat_questions WHERE conversation_id = ?", conversationId);
+    }
+
+    private TransactionTemplate transaction() {
+        return new TransactionTemplate(new DataSourceTransactionManager(dataSource));
+    }
+
+    private ConversationService conversationService() {
+        return new ConversationService(conversations, mock(StudySessionService.class));
+    }
+
+    @Test
+    void manualDeleteKeepsIdenticalQuestionsFromOtherConversationsAndRefreshesTheTeacherAggregate() {
+        long first = conversation(ACTIVE, KIM);
+        long second = conversation(ACTIVE, KIM);
+        long otherStudent = conversation(ACTIVE, LEE);
+        long otherSession = conversation(OTHER_SESSION, KIM);
+        String question = "같은 문장의 합성 질문입니다";
+        assertThat(questions.insertIfActiveStudent(ACTIVE, KIM, first, question)).isEqualTo(1);
+        assertThat(questions.insertIfActiveStudent(ACTIVE, KIM, second, question)).isEqualTo(1);
+        assertThat(questions.insertIfActiveStudent(ACTIVE, LEE, otherStudent, question)).isEqualTo(1);
+        assertThat(questions.insertIfActiveStudent(OTHER_SESSION, KIM, otherSession, question)).isEqualTo(1);
+        Instant now = Instant.now();
+        long legacy = insertQuestion(ACTIVE, KIM, question, now);
+        for (int i = 0; i < 7; i++) {
+            insertQuestion(ACTIVE, PARK, "집계 최소 건수를 위한 합성 질문 " + i, now);
+        }
+
+        ConversationService service = conversationService();
+        TransactionTemplate tx = transaction();
+        for (long otherUser : new long[] {LEE, TEACHER}) {
+            assertThatThrownBy(() -> tx.executeWithoutResult(status -> service.delete(otherUser, first)))
+                    .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.NOT_FOUND));
+        }
+        assertThat(copies(first)).isEqualTo(1);
+
+        TopicAnalysisService analysis = teacherAnalysis();
+        var before = analysis.analyze(TEACHER, ACTIVE);
+        assertThat(before.questionCount()).isEqualTo(11);
+        assertThat(before.topics()).singleElement().satisfies(topic -> assertThat(topic.questionCount()).isEqualTo(10));
+        assertThat(analysis.analyze(TEACHER, ACTIVE).cached()).isTrue();
+
+        tx.executeWithoutResult(status -> service.delete(KIM, first));
+        var after = analysis.analyze(TEACHER, ACTIVE);
+        assertThat(after.cached()).isFalse();
+        assertThat(after.questionCount()).isEqualTo(10);
+        assertThat(after.topics()).singleElement().satisfies(topic -> assertThat(topic.questionCount()).isEqualTo(9));
+        assertThat(analysis.analyze(TEACHER, ACTIVE).cached()).isTrue();
+        assertThat(copies(first)).isZero();
+        assertThat(copies(second)).isEqualTo(1);
+        assertThat(copies(otherStudent)).isEqualTo(1);
+        assertThat(copies(otherSession)).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM chat_questions WHERE id = ? AND conversation_id IS NULL", legacy))
+                .isEqualTo(1);
+        assertThatThrownBy(() -> tx.executeWithoutResult(status -> service.delete(KIM, first)))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.NOT_FOUND));
+        assertThat(conversations.findOwned(KIM, second)).isPresent();
+    }
+
+    @SuppressWarnings("unchecked")
+    private TopicAnalysisService teacherAnalysis() {
+        AiClient ai = mock(AiClient.class);
+        ClusterClient clustering = mock(ClusterClient.class);
+        AiSlots slots = mock(AiSlots.class);
+        when(slots.run(any(Supplier.class))).thenAnswer(inv -> ((Supplier<?>) inv.getArgument(0)).get());
+        when(ai.embedWithModel(anyList())).thenAnswer(inv -> {
+            List<String> batch = inv.getArgument(0);
+            return new AiClient.EmbedResponse("synthetic", batch.stream().map(text -> new float[] {1f}).toList());
+        });
+        when(clustering.cluster(anyList(), anyList())).thenAnswer(inv -> {
+            List<float[]> vectors = inv.getArgument(0);
+            int last = vectors.size() - 1;
+            return new ClusterClient.Result("OK", "synthetic", 2, 0.6, List.of(
+                    new ClusterClient.Cluster(IntStream.range(0, last).boxed().toList(), null),
+                    new ClusterClient.Cluster(List.of(last), null)));
+        });
+        return new TopicAnalysisService(mock(StudySessionService.class),
+                new ChatQuestionSource(questions, Duration.ofDays(30)), concepts, ai, clustering, slots,
+                AiQuotaFixtures.quota(5, Duration.ofHours(1), Clock.systemUTC()), new TopicResultCache());
+    }
+
+    @Test
+    void rollbackRestoresBothConversationAndQuestionCopy() {
+        long id = conversation(ACTIVE, KIM);
+        assertThat(questions.insertIfActiveStudent(ACTIVE, KIM, id, "롤백 확인용 합성 질문")).isEqualTo(1);
+        ConversationService service = conversationService();
+        transaction().executeWithoutResult(status -> {
+            service.delete(KIM, id);
+            assertThat(copies(id)).isZero();
+            status.setRollbackOnly();
+        });
+        assertThat(conversations.findOwned(KIM, id)).isPresent();
+        assertThat(copies(id)).isEqualTo(1);
+    }
+
+    @Test
+    void automaticConversationExpiryKeepsTheCopyUntilItsOwnRetentionCutoff() {
+        long id = conversation(ENDED, KIM);
+        long legacy = insertQuestion(ENDED, KIM, "자동 만료 확인용 합성 질문", NOW);
+        jdbc.update("UPDATE chat_questions SET conversation_id = ? WHERE id = ?", id, legacy);
+
+        assertThat(conversations.deleteExpiredClassConversations(NOW.plus(Duration.ofDays(91)), 200)).isPositive();
+        assertThat(conversations.find(id)).isEmpty();
+        assertThat(count("SELECT count(*) FROM chat_questions WHERE id = ? AND conversation_id IS NULL", legacy))
+                .isEqualTo(1);
+        assertThat(questions.deleteCreatedBefore(NOW, 100)).isZero();
+        assertThat(questions.deleteCreatedBefore(NOW.plusSeconds(1), 100)).isEqualTo(1);
+    }
+
+    @Test
+    void linkedInsertWaitsForConcurrentManualDeleteAndCannotResurrectTheCopy() throws Exception {
+        long id = conversation(ACTIVE, KIM);
+        TransactionTemplate tx = transaction();
+        ConversationService service = conversationService();
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        CountDownLatch deleted = new CountDownLatch(1);
+        CountDownLatch commit = new CountDownLatch(1);
+        try {
+            Future<?> deleting = pool.submit(() -> tx.executeWithoutResult(status -> {
+                service.delete(KIM, id);
+                deleted.countDown();
+                await(commit);
+            }));
+            await(deleted);
+            Future<Integer> inserting = pool.submit(() ->
+                    questions.insertIfActiveStudent(ACTIVE, KIM, id, "삭제 직후 도착한 합성 질문"));
+            Thread.sleep(300);
+            assertThat(inserting.isDone()).isFalse();
+            commit.countDown();
+            deleting.get(10, TimeUnit.SECONDS);
+            assertThat(inserting.get(10, TimeUnit.SECONDS)).isZero();
+            assertThat(copies(id)).isZero();
+        } finally {
+            commit.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void manualDeleteWaitsForConcurrentInsertAndRemovesTheCommittedCopy() throws Exception {
+        long id = conversation(ACTIVE, KIM);
+        TransactionTemplate tx = transaction();
+        ConversationService service = conversationService();
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        CountDownLatch inserted = new CountDownLatch(1);
+        CountDownLatch commit = new CountDownLatch(1);
+        try {
+            Future<Integer> inserting = pool.submit(() -> tx.execute(status -> {
+                int count = questions.insertIfActiveStudent(ACTIVE, KIM, id, "삭제 직전 들어온 합성 질문");
+                inserted.countDown();
+                await(commit);
+                return count;
+            }));
+            await(inserted);
+            Future<?> deleting = pool.submit(() -> tx.executeWithoutResult(status -> service.delete(KIM, id)));
+            Thread.sleep(300);
+            assertThat(deleting.isDone()).isFalse();
+            commit.countDown();
+            assertThat(inserting.get(10, TimeUnit.SECONDS)).isEqualTo(1);
+            deleting.get(10, TimeUnit.SECONDS);
+            assertThat(copies(id)).isZero();
+        } finally {
+            commit.countDown();
             pool.shutdownNow();
         }
     }

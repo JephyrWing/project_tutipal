@@ -1,7 +1,10 @@
 package com.my.tutipal_back.sessions.service;
 
 import java.time.Clock;
+import java.time.Instant;
+import java.util.Collection;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -88,10 +91,18 @@ public class StudySessionService {
         userService.lockActiveAccount(userId);   // before the class row lock (same order as withdrawal)
         StudySession session = sessions.findByInviteCode(InviteCodes.normalize(code))
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "코드에 맞는 방이 없어요"));
+        Optional<SessionParticipant> existing = participants.findBySessionIdAndUserId(session.getId(), userId);
+        if (session.isOrgSession() && existing.isEmpty()) {
+            // PT-134: 기관 수업은 명단으로만 참가자를 정한다. 없는 코드와 같은 답(실패 횟수에도 포함)으로 존재를 숨긴다
+            throw new ApiException(HttpStatus.NOT_FOUND, "코드에 맞는 방이 없어요");
+        }
         if (session.isEnded()) {
             throw new ApiException(HttpStatus.GONE, "이미 닫힌 방이에요");
         }
-        SessionParticipant me = participants.findBySessionIdAndUserId(session.getId(), userId)
+        if (!session.isOrgSession() && participants.isRejoinBlocked(session.getId(), userId)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "선생님이 내보낸 수업에는 다시 참여할 수 없어요");
+        }
+        SessionParticipant me = existing
                 .orElseGet(() -> {
                     events.toTeacher(session.getId(), "joined", userId);
                     return participants.save(new SessionParticipant(session.getId(), userId, SessionRole.STUDENT));
@@ -99,12 +110,12 @@ public class StudySessionService {
         return response(session, me.getRole());
     }
 
-    /** 내가 참가 중인(끝나지 않은) 세션: 즐겨찾기 먼저, 그다음 최근 것부터. */
+    /** 내가 참가 중인(끝나지 않은) 세션: 즐겨찾기 먼저, 그다음 최근 것부터. 아직 열리지 않은 기관 회차(SCHEDULED)는 뺀다. */
     public List<SessionResponse> mySessions(Long userId) {
         Map<Long, SessionParticipant> mine = participants.findByUserId(userId).stream()
                 .collect(Collectors.toMap(SessionParticipant::getSessionId, p -> p));
         return sessions.findAllById(mine.keySet()).stream()
-                .filter(s -> !s.isEnded())
+                .filter(s -> !s.isEnded() && !s.isScheduled())
                 .sorted(Comparator.comparing((StudySession s) -> !mine.get(s.getId()).isPinned())
                         .thenComparing(StudySession::getId, Comparator.reverseOrder()))
                 .map(s -> response(s, mine.get(s.getId()).getRole()).withPinned(mine.get(s.getId()).isPinned()))
@@ -169,12 +180,181 @@ public class StudySessionService {
         lockForHelp(sessionId);
         requireTeacher(sessionId, userId);
         StudySession session = findSession(sessionId);
+        close(session);
+        return response(session, SessionRole.TEACHER);
+    }
+
+    /** 선생님 종료 · 탈퇴 · 기관 회차 자동 종료가 함께 쓰는 종료 처리 (수업 행을 잠근 뒤 부른다). */
+    private void close(StudySession session) {
         if (!session.isEnded()) {
             session.end(clock.instant());
-            publisher.publishEvent(new SessionEnded(sessionId));
-            events.toSession(sessionId, "ended", sessionId);
+            publisher.publishEvent(new SessionEnded(session.getId()));
+            events.toSession(session.getId(), "ended", session.getId());
         }
-        return response(session, SessionRole.TEACHER);
+    }
+
+    /**
+     * PT-134 기관 강좌 회차를 미리 만든다: 방장 = 담당 선생님(TEACHER), 명단의 학생 = STUDENT. 초대 코드로는 아무도 새로
+     * 참가할 수 없다 (join 참고). 호출하는 쪽(org 도메인)이 기관 권한과 명단을 확인한다.
+     */
+    public record ScheduledRoom(Long orgId, Long courseId, String title, String topic, Long ownerId,
+                                int aiRetentionDays, Instant scheduledAt, Instant scheduledEndAt,
+                                Collection<Long> studentIds) {
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Long createScheduled(ScheduledRoom room) {
+        userService.lockActiveAccount(room.ownerId());
+        StudySession session = sessions.save(StudySession.scheduled(room.title().trim(),
+                TopicPrompt.subject(room.topic()), newCode(), room.ownerId(), room.aiRetentionDays(), room.orgId(),
+                room.courseId(), room.scheduledAt(), room.scheduledEndAt()));
+        participants.save(new SessionParticipant(session.getId(), room.ownerId(), SessionRole.TEACHER));
+        Set<Long> students = new LinkedHashSet<>(room.studentIds());
+        students.remove(room.ownerId());
+        for (Long studentId : students) {
+            participants.save(new SessionParticipant(session.getId(), studentId, SessionRole.STUDENT));
+        }
+        return session.getId();
+    }
+
+    /** PT-134 명단 등록·연결 뒤 학생을 추가한다. 강제퇴장된 회차는 건너뛰어 다른 회차의 추가를 계속한다. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean addOrgStudent(Long sessionId, Long userId) {
+        StudySession session = sessions.lockById(sessionId).orElse(null);
+        if (session == null || !session.isOrgSession() || session.isEnded()
+                || participants.isRejoinBlocked(sessionId, userId)
+                || participants.findBySessionIdAndUserId(sessionId, userId).isPresent()) {
+            return false;
+        }
+        participants.save(new SessionParticipant(sessionId, userId, SessionRole.STUDENT));
+        events.toTeacher(sessionId, "joined", userId);
+        return true;
+    }
+
+    /** PT-134 아직 열리지 않은(SCHEDULED) 기관 수업에서 학생을 뺀다 (명단에서 빠졌을 때). 열린 수업은 그대로 둔다. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean removeScheduledStudent(Long sessionId, Long userId) {
+        StudySession session = sessions.lockById(sessionId).orElse(null);
+        if (session == null || !session.isOrgSession() || !session.isScheduled()) {
+            return false;
+        }
+        Optional<SessionParticipant> student = participants.findBySessionIdAndUserId(sessionId, userId)
+                .filter(p -> !p.isTeacher());
+        student.ifPresent(this::remove);
+        return student.isPresent();
+    }
+
+    /**
+     * PT-146 담당 선생님이 없어진 강좌의 아직 열리지 않은(SCHEDULED) 회차: 이전 방장의 TEACHER 참가만 지운다 (그 사람은 더는
+     * 수업 준비 화면에 들어오지 못한다). owner_id 는 그대로 두고, 새 담당 선생님이 정해지면 {@link #transferOrgOwner} 가
+     * 넘긴다. 열린 수업 · 끝난 수업 · 개인 수업이면 아무것도 하지 않고 false.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean detachScheduledOwner(Long sessionId) {
+        StudySession session = sessions.lockById(sessionId).orElse(null);
+        if (session == null || !session.isOrgSession() || !session.isScheduled()) {
+            return false;
+        }
+        Long owner = session.getOwnerId();
+        Optional<SessionParticipant> teacher = participants.findBySessionIdAndUserId(sessionId, owner)
+                .filter(SessionParticipant::isTeacher);
+        teacher.ifPresent(p -> {
+            participants.delete(p);
+            publisher.publishEvent(new ParticipantRemoved(sessionId, owner));
+            events.toUser(owner, "removed", sessionId);
+        });
+        return teacher.isPresent();
+    }
+
+    /**
+     * PT-134 끝나지 않은 기관 수업의 방장을 넘긴다 (강좌 담당 선생님이 바뀔 때, 새 방장 = 새 담당 선생님). 이전 방장의 TEACHER 참가는
+     * 지우고 새 방장을 TEACHER 로 둔다. 끝난 수업 · 개인 수업이면 아무것도 하지 않고 false. 같은 사람이면 TEACHER 참가가
+     * 있는지만 본다: PT-146 유예에서 {@link #detachScheduledOwner} 로 빠졌던 같은 선생님이 다시 담당이 되면 복원하고 true,
+     * 이미 있으면 false.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean transferOrgOwner(Long sessionId, Long newOwnerId) {
+        StudySession session = sessions.lockById(sessionId).orElse(null);
+        if (session == null || !session.isOrgSession() || session.isEnded()) {
+            return false;
+        }
+        if (participants.isRejoinBlocked(sessionId, newOwnerId)) {
+            throw new ApiException(HttpStatus.CONFLICT,
+                    "강제퇴장된 계정은 이 회차의 담당 선생님이 될 수 없어요 (회차 ID: " + sessionId + ")");
+        }
+        if (session.getOwnerId().equals(newOwnerId)) {
+            Optional<SessionParticipant> current = participants.findBySessionIdAndUserId(sessionId, newOwnerId);
+            if (current.filter(SessionParticipant::isTeacher).isPresent()) {
+                return false;
+            }
+            current.ifPresentOrElse(SessionParticipant::makeTeacher,
+                    () -> participants.save(new SessionParticipant(sessionId, newOwnerId, SessionRole.TEACHER)));
+            events.toSession(sessionId, "settings", sessionId);
+            return true;
+        }
+        Long previous = session.getOwnerId();
+        participants.findBySessionIdAndUserId(sessionId, previous).filter(SessionParticipant::isTeacher)
+                .ifPresent(p -> {
+                    participants.delete(p);
+                    publisher.publishEvent(new ParticipantRemoved(sessionId, previous));
+                });
+        participants.findBySessionIdAndUserId(sessionId, newOwnerId).ifPresentOrElse(SessionParticipant::makeTeacher,
+                () -> participants.save(new SessionParticipant(sessionId, newOwnerId, SessionRole.TEACHER)));
+        session.transferOwner(newOwnerId);
+        events.toUser(previous, "removed", sessionId);
+        events.toSession(sessionId, "settings", sessionId);
+        return true;
+    }
+
+    /** PT-134 스케줄러: 시작 N분 전 SCHEDULED → OPEN. 바뀌었으면 true. */
+    @Transactional
+    public boolean openScheduled(Long sessionId) {
+        StudySession session = sessions.lockById(sessionId).orElse(null);
+        if (session == null || !session.open()) {
+            return false;
+        }
+        events.toSession(sessionId, "opened", sessionId);
+        return true;
+    }
+
+    /** PT-134 스케줄러: 종료 예정 시각이 지난 기관 수업을 선생님 "수업 종료"와 같은 처리로 닫는다. */
+    @Transactional
+    public boolean endScheduled(Long sessionId) {
+        lockForHelp(sessionId);
+        StudySession session = sessions.findById(sessionId).orElse(null);
+        if (session == null || !session.isOrgSession() || session.isEnded()) {
+            return false;
+        }
+        close(session);
+        return true;
+    }
+
+    /**
+     * PT-134 아직 열리지 않은 회차만 취소: 행을 잠근 뒤 SCHEDULED 인지 다시 본다 (그사이 스케줄러가 연 수업은 그대로 둔다).
+     * 취소했으면 true.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean cancelIfScheduled(Long sessionId) {
+        lockForHelp(sessionId);
+        StudySession session = sessions.findById(sessionId).orElse(null);
+        if (session == null || !session.isOrgSession() || !session.isScheduled()) {
+            return false;
+        }
+        return cancelScheduled(sessionId);
+    }
+
+    /** PT-134 회차 취소: 종료와 같은 정리(SessionEnded 이벤트 · ended 알림)를 하고 상태만 CANCELLED. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean cancelScheduled(Long sessionId) {
+        lockForHelp(sessionId);
+        StudySession session = sessions.findById(sessionId).orElse(null);
+        if (session == null || !session.isOrgSession() || session.isEnded()) {
+            return false;
+        }
+        session.cancel(clock.instant());
+        publisher.publishEvent(new SessionEnded(sessionId));
+        events.toSession(sessionId, "ended", sessionId);
+        return true;
     }
 
     /**
@@ -191,7 +371,7 @@ public class StudySessionService {
         remove(me);
     }
 
-    /** FR-SES-07 선생님이 학생 내보내기. 내보낸 학생 화면에는 removed 알림. 다시 코드로 참여하는 것은 막지 않는다. */
+    /** FR-SES-07 교사가 내보낸 학생은 같은 수업에 다시 참여할 수 없다. 차단 저장과 참가 삭제를 함께 커밋한다. */
     @Transactional
     public void kick(Long teacherId, Long sessionId, Long studentId) {
         lockForHelp(sessionId);
@@ -201,6 +381,7 @@ public class StudySessionService {
         if (target.isTeacher()) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "선생님은 내보낼 수 없어요");
         }
+        participants.blockRejoin(sessionId, studentId);
         remove(target);
         events.toUser(studentId, "removed", sessionId);
     }
@@ -213,15 +394,17 @@ public class StudySessionService {
 
     /** tutor 도메인용: 참가자이고 진행 중인 세션이면 선생님 챗봇 설정. */
     public ChatSettings chatSettings(Long userId, Long sessionId) {
-        requireParticipant(sessionId, userId);
+        SessionRole role = requireParticipant(sessionId, userId).getRole();
         StudySession s = requireActive(sessionId);
+        requireOpenFor(s, role);
         return new ChatSettings(s.getTopic(), s.getDifficulty(), s.isHideAnswers(), s.isPreferMaterials());
     }
 
-    /** STOMP 구독 검사용: 진행 중인 세션의 참가자면 역할, 아니면 empty. */
+    /** STOMP 구독 검사용: 진행 중인 세션의 참가자면 역할, 아니면 empty. 열리기 전 기관 회차는 선생님만. */
     public Optional<SessionRole> roleOf(Long userId, Long sessionId) {
         return participantRole(userId, sessionId)
-                .filter(role -> sessions.findById(sessionId).filter(s -> !s.isEnded()).isPresent());
+                .filter(role -> sessions.findById(sessionId)
+                        .filter(s -> !s.isEnded() && (!s.isScheduled() || role == SessionRole.TEACHER)).isPresent());
     }
 
     /** 알림 전달 시 참가자 권한을 확인한다. 남은 참가자는 방이 닫혔다는 알림을 받을 수 있다. */
@@ -233,8 +416,18 @@ public class StudySessionService {
     /** 다른 도메인(quiz)용: 진행 중인 세션의 참가자인지 확인하고 역할을 돌려준다 (아니면 404 · 410). */
     public SessionRole requireActiveRole(Long userId, Long sessionId) {
         SessionRole role = requireParticipant(sessionId, userId).getRole();
-        requireActive(sessionId);
+        requireOpenFor(requireActive(sessionId), role);
         return role;
+    }
+
+    /**
+     * PT-134 열리기 전(SCHEDULED) 기관 회차: 선생님은 준비(자료 · 문제 · 설정)를 할 수 있고, 학생의 수업 기능은 열릴 때까지
+     * 409 로 막는다. 개인 수업과 열린 회차에는 영향이 없다.
+     */
+    private static void requireOpenFor(StudySession session, SessionRole role) {
+        if (session.isScheduled() && role != SessionRole.TEACHER) {
+            throw new ApiException(HttpStatus.CONFLICT, "아직 시작 전인 수업이에요");
+        }
     }
 
     /** Serialize help/chat writes with close, leave and kick. Check access separately. */

@@ -298,16 +298,27 @@ public class AiClient {
     private record SummarizeResult(String summary) {
     }
 
+    private record RequestedSummarizeBody(AgentDtos.Scope scope, List<AgentDtos.ContextMessage> messages,
+                                          boolean requested) { }
+
+    public String summarizeRequested(AgentDtos.Scope scope, List<AgentDtos.ContextMessage> messages) {
+        return summarizeBody(new RequestedSummarizeBody(scope, messages, true));
+    }
+
     /**
      * PT-106: summarizes stored conversation messages outside the chat turn (POST /v1/agent/summarize, contract 6.5).
      * Non-2xx (422 / 502 empty_summary / 503 llm_unavailable ...), a broken or blank body and connection failures
      * are all AiUnavailableException. Request and response bodies are never logged.
      */
     public String summarize(AgentDtos.Scope scope, List<AgentDtos.ContextMessage> messages, String previousSummary) {
+        return summarizeBody(new SummarizeBody(scope, messages, previousSummary));
+    }
+
+    private String summarizeBody(Object body) {
         try {
             SummarizeResult result = rest.post().uri("/v1/agent/summarize")
                     .contentType(MediaType.APPLICATION_JSON)
-                    .body(new SummarizeBody(scope, messages, previousSummary))
+                    .body(body)
                     .retrieve()
                     .body(SummarizeResult.class);
             if (result == null || result.summary() == null || result.summary().isBlank()) {

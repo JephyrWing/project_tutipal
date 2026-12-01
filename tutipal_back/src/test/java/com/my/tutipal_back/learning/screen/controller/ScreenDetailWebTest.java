@@ -56,6 +56,7 @@ class ScreenDetailWebTest {
     private String body(String extra){return "{\"image\":\""+PNG+"\""+extra+"}";}
     @Test
     void readyHasOneJsonEnvelopeAndLegacyText() throws Exception {
+        when(sessions.chatSettings(2L,10L)).thenReturn(new ChatSettings("수학",2,false,true));
         when(ai.complete(anyString(),anyList(),eq(true))).thenReturn("{\"status\":\"ready\",\"summary\":\"요약\",\"detail\":\"상세\",\"warnings\":[]}");
         mvc.perform(post("/api/screen").contentType(MediaType.APPLICATION_JSON).content(body(",\"sessionId\":10")))
                 .andExpect(status().isOk()).andExpect(request().asyncNotStarted())
@@ -86,12 +87,25 @@ class ScreenDetailWebTest {
         verifyNoInteractions(ai,slots,sessions);
     }
     @Test
-    void oldQuestionKeepsTextOnlyAndUsesPolicy() throws Exception {
+    void hiddenQuestionReturnsFixedTextAndServerReason() throws Exception {
         when(ai.complete(anyString(),anyList(),eq(false))).thenReturn("힌트");
         mvc.perform(post("/api/screen").contentType(MediaType.APPLICATION_JSON).content(body(",\"question\":\"질문\",\"sessionId\":10")))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.text").value("힌트"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.text").value("정답 숨김 설정으로 화면 설명을 표시할 수 없어요."))
+                .andExpect(jsonPath("$.reason").value("ANSWER_HIDDEN"))
                 .andExpect(jsonPath("$.schemaVersion").doesNotExist());
         verify(ai).complete(contains("정답 숨김 정책"),anyList(),eq(false));
+    }
+
+    @Test
+    void hiddenAutomaticResponseNeverReturnsGeneratedBody() throws Exception {
+        when(ai.complete(anyString(),anyList(),eq(true))).thenReturn("{\"status\":\"ready\",\"summary\":\"5/6\",\"detail\":\"완성 풀이\",\"warnings\":[]}");
+        mvc.perform(post("/api/screen").contentType(MediaType.APPLICATION_JSON).content(body(",\"sessionId\":10")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("needs_confirmation"))
+                .andExpect(jsonPath("$.reason").value("ANSWER_HIDDEN"))
+                .andExpect(jsonPath("$.summary").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.text").value("정답 숨김 설정으로 화면 설명을 표시할 수 없어요."));
+        verify(ai,times(1)).complete(anyString(),anyList(),eq(true));
     }
 
     @Test

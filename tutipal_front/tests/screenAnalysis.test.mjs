@@ -134,7 +134,7 @@ test('429 on automatic summary pauses automatic describe until retryAt, then res
   assert.equal(seen.captures, 2) // Capture still runs so a closed window is noticed while paused.
   clock = 61_000; assert.equal(engine.autoPausedUntil(), 0)
   await engine.look(); assert.equal(calls, 2); assert.deepEqual(seen.answers, ['resumed'])
-  assert.deepEqual(seen.records[0], [null, 0]) // Paused time is not counted as observed learning time.
+  assert.deepEqual(seen.records[0], ['resumed', 0]) // Paused time is not counted as observed learning time.
 })
 test('closed window is still detected while automatic summaries are paused', async () => {
   let clock = 1000; let status = 'ok'
@@ -289,4 +289,26 @@ test('summary lookup cannot carry a late snapshot across reset or closure',async
  assert.equal(await lookup,undefined)
  await engine.look();status='gone';assert.equal(await engine.summaryForChat(),undefined)
  assert.deepEqual(seen.gone,[true])
+})
+
+
+test('one automatic observation per tick excludes failures and long gaps and carries distinct replay IDs', async () => {
+  let clock = 1000, failed = false
+  const records = []
+  const { engine } = setup({ now: () => clock,
+    capture: async () => ({status:'ok', changed:failed, image:'synthetic'}),
+    describe: async () => { if (failed) throw Error('offline'); return '요약' },
+    observe: async (...args) => { records.push(args); return {recorded:true} } })
+  await engine.look()
+  clock += 40_000; await engine.look()
+  assert.deepEqual(records.map(r => r.slice(0,2)), [['요약',0], [null,40]])
+  failed = true; clock += 40_000; await engine.look()
+  failed = false; clock += 40_000; await engine.look()
+  assert.equal(records.at(-1)[1], 0)
+  clock += 180_000; await engine.look()
+  assert.equal(records.at(-1)[1], 0)
+  engine.setRunning(false); clock += 5000; engine.setRunning(true); await engine.look()
+  assert.equal(records.at(-1)[1], 0)
+  assert.equal(new Set(records.map(r => r[2])).size, records.length)
+  assert.ok(records.every(r => /^[0-9a-f-]{36}$/.test(r[2])))
 })

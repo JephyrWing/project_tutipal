@@ -30,6 +30,7 @@ class ChatQuestionRecorderTest {
 
     private static final long USER = 21L;
     private static final long SESSION = 10L;
+    private static final long CONVERSATION_ID = 41L;
     private static final String MARKER = "SECRET-Q-5150";
 
     private final ChatQuestionStore store = mock(ChatQuestionStore.class);
@@ -42,24 +43,24 @@ class ChatQuestionRecorderTest {
 
     @Test
     void storesTheStrippedQuestion() {
-        recorder.record(USER, SESSION, "  \n변수가 뭐예요? " + MARKER + "\t ");
+        recorder.record(USER, SESSION, CONVERSATION_ID, "  \n변수가 뭐예요? " + MARKER + "\t ");
 
-        verify(store).insertIfActiveStudent(SESSION, USER, "변수가 뭐예요? " + MARKER);
+        verify(store).insertIfActiveStudent(SESSION, USER, CONVERSATION_ID, "변수가 뭐예요? " + MARKER);
     }
 
     @Test
     void blankQuestionIsNotStored() {
-        recorder.record(USER, SESSION, "   \n\t ");
-        recorder.record(USER, SESSION, "");
+        recorder.record(USER, SESSION, CONVERSATION_ID, "   \n\t ");
+        recorder.record(USER, SESSION, CONVERSATION_ID, "");
 
-        verify(store, never()).insertIfActiveStudent(anyLong(), anyLong(), anyString());
+        verify(store, never()).insertIfActiveStudent(anyLong(), anyLong(), anyLong(), anyString());
     }
 
     @Test
     void longQuestionIsCutToOneThousandCodePoints() {
-        recorder.record(USER, SESSION, "가".repeat(1000) + "나머지");
+        recorder.record(USER, SESSION, CONVERSATION_ID, "가".repeat(1000) + "나머지");
 
-        verify(store).insertIfActiveStudent(SESSION, USER, "가".repeat(1000));
+        verify(store).insertIfActiveStudent(SESSION, USER, CONVERSATION_ID, "가".repeat(1000));
     }
 
     @Test
@@ -67,26 +68,27 @@ class ChatQuestionRecorderTest {
         String emoji = "😀";   // one code point, two chars
         ArgumentCaptor<String> saved = ArgumentCaptor.forClass(String.class);
 
-        recorder.record(USER, SESSION, emoji.repeat(1001));
+        recorder.record(USER, SESSION, CONVERSATION_ID, emoji.repeat(1001));
 
-        verify(store).insertIfActiveStudent(eq(SESSION), eq(USER), saved.capture());
+        verify(store).insertIfActiveStudent(eq(SESSION), eq(USER), eq(CONVERSATION_ID), saved.capture());
         assertThat(saved.getValue().codePointCount(0, saved.getValue().length())).isEqualTo(1000);
         assertThat(saved.getValue()).isEqualTo(emoji.repeat(1000));
     }
 
     @Test
     void exactlyOneThousandCodePointsIsKept() {
-        recorder.record(USER, SESSION, "a".repeat(1000));
+        recorder.record(USER, SESSION, CONVERSATION_ID, "a".repeat(1000));
 
-        verify(store).insertIfActiveStudent(SESSION, USER, "a".repeat(1000));
+        verify(store).insertIfActiveStudent(SESSION, USER, CONVERSATION_ID, "a".repeat(1000));
     }
 
     @Test
     void storeFailureIsSwallowedAndLogHasNoQuestionTextOrDatabaseMessage(CapturedOutput output) {
-        when(store.insertIfActiveStudent(anyLong(), anyLong(), anyString()))
+        when(store.insertIfActiveStudent(anyLong(), anyLong(), anyLong(), anyString()))
                 .thenThrow(new DataAccessResourceFailureException("insert failed for value " + MARKER));
 
-        assertThatCode(() -> recorder.record(USER, SESSION, "반복문 질문 " + MARKER)).doesNotThrowAnyException();
+        assertThatCode(() -> recorder.record(USER, SESSION, CONVERSATION_ID, "반복문 질문 " + MARKER))
+                .doesNotThrowAnyException();
 
         assertThat(output.getAll()).doesNotContain(MARKER);
         assertThat(output.getAll()).contains("DataAccessResourceFailureException");
@@ -94,9 +96,10 @@ class ChatQuestionRecorderTest {
 
     @Test
     void zeroRowsInsertedIsNotAnError(CapturedOutput output) {
-        when(store.insertIfActiveStudent(anyLong(), anyLong(), anyString())).thenReturn(0);
+        when(store.insertIfActiveStudent(anyLong(), anyLong(), anyLong(), anyString())).thenReturn(0);
 
-        assertThatCode(() -> recorder.record(USER, SESSION, "끝난 수업 질문 " + MARKER)).doesNotThrowAnyException();
+        assertThatCode(() -> recorder.record(USER, SESSION, CONVERSATION_ID, "끝난 수업 질문 " + MARKER))
+                .doesNotThrowAnyException();
 
         assertThat(output.getAll()).doesNotContain(MARKER);
     }

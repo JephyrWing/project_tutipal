@@ -6,11 +6,15 @@ import AppLoginDonePage from './pages/AppLoginDonePage'
 import ChatPage from './pages/ChatPage'
 import ConversationsPage from './pages/ConversationsPage'
 import ContentModerationPage from './pages/ContentModerationPage'
+import AdminUsersPage from './pages/AdminUsersPage'
 import CreateSessionPage from './pages/CreateSessionPage'
 import JoinSessionPage from './pages/JoinSessionPage'
 import SessionPage from './pages/SessionPage'
 import HomePage from './pages/HomePage'
 import LoginPage from './pages/LoginPage'
+import MyOrgsPage from './pages/MyOrgsPage'
+import OrgAdminPage from './pages/OrgAdminPage'
+import OrgSystemAdminPage from './pages/OrgSystemAdminPage'
 import OverlayPage from './pages/OverlayPage'
 import ReviewPage from './pages/ReviewPage'
 import ScreenConsentPage from './pages/ScreenConsentPage'
@@ -39,7 +43,11 @@ export default function App() {
               <Route path="review" element={<ReviewPage />} />
               <Route path="settings" element={<SettingsPage />} />
               <Route path="admin/content" element={<ContentModerationPage />} />
+              <Route path="admin/users" element={<AdminUsersPage />} />
               <Route path="stats" element={<LearningResultsPage />} />
+              <Route path="admin/orgs" element={<OrgSystemAdminPage />} />
+              <Route path="orgs" element={<MyOrgsPage />} />
+              <Route path="orgs/:orgId/admin" element={<OrgAdminPage />} />
             </Route>
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />

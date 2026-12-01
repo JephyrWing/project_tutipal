@@ -1,6 +1,7 @@
 # TUTIPAL API 명세서
 
 > 기준 develop b50079d + 회원 탈퇴 전체 세션 종료(d5e3536), 2026-11-26 · WBS "API·업무 이벤트·검사 기준 계약 설계"
+> 부분 갱신: 2.16 기관 관리자 출석(PT-147, develop 3372700 기준), 2026-11-30. 2.17 기관 경고(PT-146), 2026-11-30.
 > 대상: Electron 앱(`tutipal_front`) ↔ Spring(`tutipal_back`) HTTP · SSE · STOMP, Spring → FastAPI(`tutipal_ai`) 내부 호출.
 > 근거: `tutipal_back/src/main/java/**` 의 controller · record DTO · `SecurityConfig` · `WebSocketConfig` · `SessionEvents` · `LiveKitProxy` · `GlobalExceptionHandler`. Spring에는 springdoc/OpenAPI가 없으므로 **이 문서와 DTO 코드가 계약**이다.
 > 기능별 상세(정책·동시성·보관)는 각 문서가 원본이고, 여기서는 표와 링크만 둔다.
@@ -38,7 +39,7 @@
 | 로그인 경로 | 앱: `GET /auth/app/start` → 소셜 로그인(`/oauth2/authorization/{google\|naver\|kakao}`) → `/auth/app/done?code=` → `tutipal://` 딥링크 → `POST /api/auth/app/exchange {code, verifier}` 로 세션 쿠키 발급(PKCE 방식, 코드 60초 1회용). **한 계정당 기기 1대**: 로그인(교환·dev 로그인)이 성공하면 같은 계정의 다른 세션은 무효화되고 그 기기의 STOMP·LiveKit 연결도 닫힌다 |
 | 공개 경로 | **GET만**: `/health`, `/actuator/health/**`, `/api/auth/csrf`, `/api/auth/providers`, `/api/auth/config`, `/auth/app/**`, `/oauth2/**`, `/login/oauth2/**`. HEAD: `/health`, `/actuator/health/**`. POST: `/api/auth/app/exchange` 하나. `/dev/login`은 dev-login 켜졌을 때만 |
 | 로그인 필요 | `/api/**`, `/ws`, `/ws/**`, `/livekit/**` → 비로그인 **401**(리다이렉트 없음, 본문 없음) |
-| 관리자 | `/api/admin/**` → `ROLE_ADMIN`만(일반 사용자 403). **현재 이 경로의 컨트롤러는 없다** (규칙만 존재) |
+| 관리자 | `/api/admin/**` → `ROLE_ADMIN`만(일반 사용자 403). 서비스가 DB 역할로 다시 확인한다. 콘텐츠 관리 `/api/admin/content`(PT-109), 사용자 관리 `/api/admin/users`(PT-104 · PT-121): `GET ?q=&before=`(이름 부분 검색, 30개씩 id 내림차순, `{items, nextBefore}`, 탈퇴 계정 제외, providerId 미노출), `GET /{id}/history`(최근 20건), `PUT /{id}/suspension {suspended, version, reason, until?}`, `PUT /{id}/role {role, version, reason}` → 204. 같은 상태 반복은 204(기록 없음), 이전 버전은 409, 마지막 관리자 회수·관리자 정지·정지 중 지정은 409, 본인 정지·지난 종료 시각은 400. 정지된 계정의 로그인은 403 `code: ACCOUNT_SUSPENDED` |
 | 그 밖 | 목록 밖 경로는 `denyAll` → 로그인 상태에서도 403 |
 | CSRF | 상태 변경(POST/PUT/PATCH/DELETE) 전부. 쿠키 **`XSRF-TOKEN`**(HttpOnly 아님, SameSite=Lax) 값을 헤더 **`X-XSRF-TOKEN`** 으로 보낸다. 토큰은 `GET /api/auth/csrf` 로도 받는다(`{token, headerName}`). 마스킹 없는 원본 토큰(`CsrfTokenRequestAttributeHandler`). 예외는 `POST /api/auth/app/exchange` 하나. 실패 403 |
 | Origin | 상태 변경 요청에 `Origin` 헤더가 있으면 `app.allowed-origins`(기본 `http://127.0.0.1:[*],http://localhost:[*]`)와 맞아야 함, 아니면 403(CSRF가 맞아도). `Origin` 없음은 통과 후 CSRF 검사. `Origin: null` 은 403. 같은 패턴을 `/ws`, `/livekit/**` 핸드셰이크에도 적용 |
@@ -96,6 +97,7 @@
 | 참가자 | 수업 참가자(아니면 404). `+활성` = 끝난 수업이면 410 (`requireActiveRole`) |
 | 교사 | 그 수업 TEACHER (`requireTeacherOf`: 비참가 404, 학생 403) |
 | 학생 | 그 수업 STUDENT (교사면 403) |
+| 기관 관리자 | 그 기관의 ACTIVE `ORG_ADMIN` (`OrgAccess.requireOrgRole`: 아니면 403, 없는 기관도 403). 시스템 ADMIN 도 예외 없음. 다른 기관의 강좌 · 다른 강좌의 회차 id 는 404 |
 
 ---
 
@@ -141,7 +143,7 @@
 | 메서드 | 경로 | 권한 | 요청 | 응답 | 주요 오류 |
 | --- | --- | --- | --- | --- | --- |
 | POST | `/api/sessions` | 로그인(만든 사람 = 교사) | `CreateSessionRequest{title ≤50, topic ≤30}` | 201 `SessionResponse` | 401 탈퇴한 계정(탈퇴와 겹친 요청), 503 초대 코드 생성 실패 |
-| POST | `/api/sessions/join` | 로그인 | `JoinSessionRequest{code ≤20}` | 200 `SessionResponse` | 401 탈퇴한 계정(탈퇴와 겹친 요청), 404 코드 없음, 410 닫힌 방, 429 실패 5회/5분(+`Retry-After`), 409 동시 중복 |
+| POST | `/api/sessions/join` | 로그인 | `JoinSessionRequest{code ≤20}` | 200 `SessionResponse` | 401 탈퇴한 계정(탈퇴와 겹친 요청), 403 열린 개인 수업에서 강제퇴장된 계정, 404 코드 없음 또는 기관 회차 비참가자, 410 닫힌 방, 429 실패 5회/5분(+`Retry-After`), 409 동시 중복 |
 | GET | `/api/sessions` | 로그인 | — | 200 `SessionResponse[]` (끝나지 않은 내 수업, 즐겨찾기 먼저) | — |
 | GET | `/api/sessions/{id}` | 참가자 | — | 200 `SessionResponse` | 404 |
 | GET | `/api/sessions/{id}/participants` | 교사 | — | 200 `ParticipantResponse[]{userId, name, role, joinedAt, online}` | 403·404 |
@@ -149,7 +151,11 @@
 | PUT | `/api/sessions/{id}/pin` | 참가자 | `PinRequest{pinned: boolean}` | 204 | 404 |
 | POST | `/api/sessions/{id}/end` | 교사 | — | 200 `SessionResponse` | 403·404 |
 | DELETE | `/api/sessions/{id}/participants/me` | 학생 참가자 | — | 204 (열린 도움 요청도 닫힘) | 403 교사는 나갈 수 없음 |
-| DELETE | `/api/sessions/{id}/participants/{userId}` | 교사 | — | 204 | 400 교사 대상, 404 참가자 없음 |
+| DELETE | `/api/sessions/{id}/participants/{userId}` | 교사 | — | 204 (같은 회차 재입장 차단) | 400 교사 대상, 404 참가자 없음 |
+
+PT-15 / FR-SES-07. 강제퇴장은 회차와 계정 단위로 재입장을 막습니다. 개인 수업 자진퇴장 뒤에는 기존 초대 코드로 돌아올 수 있습니다.
+강제퇴장에 따른 403은 초대 코드 실패 횟수에 포함하지 않습니다. 기관 학생 명단 등록·연결은 차단된 회차만 건너뜁니다.
+기관 담당 변경 또는 교사 클레임이 차단된 계정을 같은 회차에 배정하면 회차 ID와 함께 409를 돌려주며 요청 전체를 되돌립니다.
 
 ### 2.5 퀴즈 · 채점 (`QuizController`)
 
@@ -157,6 +163,7 @@
 - `QuizSummary{id, no, type, question, choices, answerIndex, modelAnswer, closesAt, open, answered, correct, pending, studentCount}` (교사용)
 - `StudentQuiz{id, sessionId, type, question, choices, closesAt, open, myAnswer}` (정답 없음), `MyAnswer{choiceIndex, text, correct, gradedBy, feedback}`
 - `AnswerRow{answerId, userId, name, choiceIndex, text, correct, gradedBy, feedback}`
+- `GradingRow{correct, gradedBy, feedback, actorId, actorName, gradedAt, migrated}` (PT-142 채점 이력: 자동·AI·선생님 판정마다 한 줄. 선생님 재채점만 actor가 있다. `migrated=true`는 도입 전 답안에서 옮긴 판정으로 `gradedAt`·actor가 null이고 순서도 실제와 다를 수 있다. 학생은 `MyAnswer`의 최종 판정만 본다)
 
 | 메서드 | 경로 | 권한 | 요청 | 응답 | 주요 오류 |
 | --- | --- | --- | --- | --- | --- |
@@ -169,6 +176,7 @@
 | POST | `/api/quizzes/{quizId}/close` | 교사 | — | 200 `QuizSummary` | — |
 | GET | `/api/quizzes/{quizId}/answers` | 교사 | — | 200 `AnswerRow[]` | — |
 | PUT | `/api/quiz-answers/{answerId}` | 교사 | `GradeRequest{correct: Boolean(필수)}` | 200 `AnswerRow` (`gradedBy=TEACHER`) | 404 응답 없음 |
+| GET | `/api/quiz-answers/{answerId}/gradings` | 교사 | — | 200 `GradingRow[]` (오래된 것부터, PT-142) | 403 학생, 404 응답 없음·수업 밖 |
 
 ### 2.6 개념 태그 · 인사이트 (PT-87, 원본 [PT-87_INSIGHTS_CONTRACT.md §3](PT-87_INSIGHTS_CONTRACT.md))
 
@@ -286,6 +294,36 @@ id는 모두 문자열. `Detail{id, topic, title, sessionId, messageCount, creat
 | GET | `/api/focus/consent` | 로그인 | — | 200 `ConsentResponse{consented, version, consentedAt, currentVersion, retentionDays, maxSampleAgeDays, staleAfterSeconds}` | — |
 | PUT | `/api/focus/consent` | 로그인 | `ConsentRequest{version ≤20}` | 200 `ConsentResponse` | 409 버전 불일치 |
 | DELETE | `/api/focus/consent` | 로그인 | — | 204 (기록 즉시 삭제) | — |
+
+### 2.15 출석 (PT-135, `AttendanceController`)
+
+접속 = `/topic/sessions/{id}/events` 구독(접속 중 표시와 같은 신호, §4.1). 탭 여러 개 · 재연결은 한 기록으로 합치고, 마지막 구독이 끊기면 구간을 닫는다. 수업 종료 · 나가기/내보내기 · 1분 정리 작업이 열린 구간을 닫는다. 학생만 기록한다.
+`AttendanceStatus`: `PRESENT`(시작 + `tutipal.attendance.late-after`(10분) 이내 첫 접속) `| LATE | ABSENT`(참가자인데 접속 기록 없음). 수업 시작 = `SessionStartTimeResolver`: 기관 수업은 예정 시작 `scheduled_at`(PT-134, 방은 몇 분 먼저 열림), 개인 수업은 방을 연 시각 `created_at`.
+
+| 메서드 | 경로 | 권한 | 요청 | 응답 | 주요 오류 |
+| --- | --- | --- | --- | --- | --- |
+| GET | `/api/sessions/{id}/attendance` | 교사(끝난 수업 포함) | — | 200 `SessionAttendanceResponse{sessionId, startedAt, endedAt, lateAfterMinutes, students[]{userId, name, status, firstJoinedAt, lastLeftAt, dwellMinutes, inClass, participant}}` (결석 학생 포함, 나간 학생은 `participant=false`, 탈퇴 계정은 `탈퇴한 사용자`) | 403 학생, 404 참가자 아님, 410 보관 기간 지남 |
+| GET | `/api/users/me/attendance` | 로그인 | — | 200 `MyAttendanceResponse[]{sessionId, title, startedAt, endedAt, status, firstJoinedAt, dwellMinutes}` (내 학생 수업, 최근 시작 순 최대 100, 보관 기간 지난 수업 제외) | — |
+
+### 2.16 기관 관리자 출석 (PT-147, `OrgAttendanceController`)
+
+기관 관리자 API(`/api/orgs/{orgId}/admin/...`)의 읽기 전용 출석 조회. 출석은 운영 데이터라 기관 관리자에게 보이지만, 수업 안 학습 데이터(퀴즈 · 채팅 · 집중도 · 인사이트)와 실시간 접속 표시(`inClass`)는 주지 않는다. 기관 관리자는 방장이 아니므로 수업 교사 권한(`requireTeacherOf`)을 거치지 않는다. 명단 · 지각 · 머문 시간 규칙은 2.15 와 같다(`AttendanceStore.rosters` · `AttendancePolicy`). 조회는 감사 기록을 남기지 않는다.
+회차가 **열리지 않음**(`held=false`): `SCHEDULED`, 또는 학생이 한 명도 접속하지 않은 `ENDED` · `CANCELLED` → `counts` 모두 0, `students` 빈 배열. "연 시각" 기록이 없고 스케줄러가 서버 중단 뒤 `SCHEDULED` 회차를 바로 `ENDED` 로 닫을 수 있어, "아무도 안 옴"과 "열리지 않음"을 구별할 수 없으므로 결석을 매기지 않는다. 접속 기록이 있는 `ENDED` · `CANCELLED`(열린 뒤 취소)는 명단대로 센다. `OPEN` 은 지금까지의 출석(아직 안 온 학생은 `ABSENT`).
+
+| 메서드 | 경로 | 권한 | 요청 | 응답 | 주요 오류 |
+| --- | --- | --- | --- | --- | --- |
+| GET | `/api/orgs/{orgId}/admin/courses/{courseId}/occurrences/{sessionId}/attendance` | 기관 관리자 | — | 200 `OccurrenceAttendance{sessionId, courseId, status, scheduledAt, scheduledEndAt, startedAt, endedAt, held, lateAfterMinutes, counts{present, late, absent, total}, students[]{userId, memberId?, displayName, status, firstJoinedAt, dwellMinutes, participant}}`. `startedAt` = 지각 기준 시각(기관 회차는 `scheduledAt`). `displayName`/`memberId` = 그 기관의 ORG_STUDENT 명단 행(ACTIVE 우선), 명단 행이 없으면 계정 이름 · `memberId=null`, 탈퇴 계정은 `탈퇴한 사용자` · `memberId=null`. 나간 · 내보낸 학생은 `participant=false` | 403 기관 관리자 아님, 404 강좌 · 회차 없음(다른 기관 · 다른 강좌), 410 보관 기간(`tutipal.attendance.retention-days`) 지남 |
+| GET | `/api/orgs/{orgId}/admin/courses/{courseId}/attendance?from=&to=` | 기관 관리자 | `from`, `to` = `YYYY-MM-DD`(기관 시간대, 둘 다 포함). 기본 `to`=오늘, `from`=`to`-29일(`from` 만 주면 `to`=`from`+29일). 최대 366일 | 200 `CourseAttendance{courseId, from, to, timeZone, lateAfterMinutes, occurrences[]{sessionId, status, scheduledAt, scheduledEndAt, startedAt, endedAt, held, expired, counts?, rate?}, truncated}`. 시작 시각 이른 순 최대 100개, 더 있으면 `truncated=true`(기간을 줄여 다시 조회). `rate` = (present+late)/total (0~1), 열리지 않음 · total 0 · 보관 기간 지남이면 `null`. `expired=true` 이면 `counts=null` | 400 `from`>`to` · 366일 초과 · 날짜 형식, 403, 404 강좌 없음 |
+
+### 2.17 기관 경고 (PT-134 · PT-146)
+
+기관 관리자 API(`/api/orgs/{orgId}/admin/**`)는 로그인만 필터가 보고, 기관 권한은 서비스의 `OrgAccess`가 확인한다(그 기관의 ACTIVE `ORG_ADMIN`이 아니면 남의 기관 · 없는 기관 모두 403).
+PT-146 담당 선생님 유예(PM 2026-11-30): 강좌의 담당 선생님이 없어지면(명단에서 빠짐 · 담당 비움 · 연결하지 않은 선생님으로 바꿈 · 선생님 계정 탈퇴) 아직 열리지 않은(SCHEDULED) 회차를 바로 취소하지 않고 `app.org.teacher-grace`(3일) 동안 남긴다. 그동안 회차는 열리지 않고(학생 입장 불가) 이전 선생님의 준비 권한도 빠진다. 기간 안에 계정을 연결한 선생님이 담당이 되면 끝나지 않은 회차가 그 선생님에게 넘어가고, 아니면 스케줄러가 남은 SCHEDULED 회차를 CANCELLED로 닫는다(감사 `OCCURRENCE_CANCELLED`, 같은 시각에 다시 만들 수 있음). 열린 수업은 방장 그대로다.
+
+| 메서드 | 경로 | 권한 | 요청 | 응답 | 주요 오류 |
+| --- | --- | --- | --- | --- | --- |
+| GET | `/api/orgs/{orgId}/admin/alerts` | 그 기관 `ORG_ADMIN` | — | 200 `OrgAlert[]{type, courseId, courseTitle, missingSince, deleteAt, affectedOccurrences, nextOccurrenceAt}` (`type` = `COURSE_TEACHER_MISSING`, `deleteAt` = `missingSince` + 유예 기간, `affectedOccurrences` = 남은 SCHEDULED 회차 수(1 이상), `nextOccurrenceAt` = 그중 가장 이른 시작, 시각은 ISO-8601 UTC. 보관한 강좌 · 남은 회차가 없는 강좌는 빠짐, 유예 시작이 오래된 순. 경고가 없으면 `[]`) | 401, 403 남의 기관 |
+| GET | `/api/orgs/me` | 로그인 | — | 200 `MyOrgs{orgs[]{orgId, name, roles[], alertCount}, upcoming[]}` — `alertCount`(PT-146, 추가 필드) = 내가 `ORG_ADMIN`인 기관의 위 경고 수, 관리자가 아닌 기관은 0 | 401 |
 
 ---
 
@@ -411,6 +449,8 @@ FastAPI 오류는 Spring에서 `AiUnavailableException` → 503 또는 기능별
 | 2.12 · 3.2 저장 대화 SSE | `ConversationControllerWebTest`, `ConversationTurnWebTest`, `ConversationTurnIdempotencyWebTest`, `ConversationTurnEmptyAnswerTest`, `ConversationTurnAgentIntegrationTest`, `conversation/service/**`, `JdbcConversationStore*SqlTest` | `tests/conversations*.test.mjs`, `e2e/ai-conversations.spec.js` |
 | 2.13 복습·학습 결과 | `ReviewHistoryWebTest`, `ReviewPrivacyWebTest`, `ReviewService*Test`, `ReviewStorePostgresTest`, `LearningResultsWebTest` | `e2e/review-history.spec.js`, `review-explain.spec.js`, `learning-results.spec.js`, [PT-73_REVIEW_EXPLAIN_CHECKS.md](PT-73_REVIEW_EXPLAIN_CHECKS.md) |
 | 2.14 집중도 | `FocusControllerWebTest`, `FocusConsentWebTest`, `FocusService*Test`, `FocusSubmit*Test`, `FocusIsolationTest`, `FocusStorePostgresTest`(`./gradlew focusDbTest`) | `tests/focus*.test.mjs` |
+| 2.15 출석 · 2.16 기관 관리자 출석 | `attendance/AttendanceServiceTest`, `AttendanceWebTest`, `OrgAttendanceServiceTest`, `OrgAttendanceWebSecurityTest`, `AttendancePostgresTest`(`./gradlew attendanceDbTest`) | — |
+| 2.17 기관 경고 | `org/OrgWebSecurityTest`(응답 모양 · 403 · 401 · alertCount), `OrgRosterServiceTest`, `OrgTeacherGraceTest`, `OrgScheduleJobTest`, `OrgWithdrawalTest`, `OrgClaimTest`, `OrgStorePostgresTest`(`./gradlew orgDbTest`) | (화면은 PT-137) |
 | 4.1~4.3 STOMP | `common/realtime/StompAuthInterceptorTest`, `SessionEventAccessInterceptorTest`, `SessionWebSocketGuardTest` | (구독 경로를 직접 확인하는 프론트 검사 없음. e2e 흐름이 간접 확인) |
 | 5 FastAPI 내부 | `ai/client/AiClient*Test`, `ClusterClientTest`, `RerankClient*Test`, `FocusClientTest`, `AiSlotsTest` | `tutipal_ai` pytest, [PT-84_HANDOFF.md](PT-84_HANDOFF.md) |
 

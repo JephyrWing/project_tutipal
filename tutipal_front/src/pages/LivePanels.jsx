@@ -228,6 +228,7 @@ export function TeacherShareTab({ sessionId, active = true, onShow }) {
 /** 목업 13 학생 "라이브" 탭: 선생님 공유 화면 보기 */
 export function StudentLiveTab({ sessionId }) {
   const [track, setTrack] = useState(null)
+  const [screenScale, setScreenScale] = useState(100)
   const getInfo = useCallback(() => screenshare.classToken(sessionId), [sessionId])
   const connection = useRoom(getInfo, setTrack)
   const { room, error } = connection
@@ -238,7 +239,21 @@ export function StudentLiveTab({ sessionId }) {
         {!room && !error && <span className="muted small">연결 중…</span>}
       </div>
       <ConnectionNotice {...connection} />
-      {track ? <RemoteScreen track={track} /> : (
+      {track ? (
+        <>
+          <label className="live-screen-scale">
+            <span>화면 크기</span>
+            <input type="range" min={50} max={150} step={5} value={screenScale}
+              aria-valuetext={`${screenScale}%`} onChange={(event) => setScreenScale(event.target.valueAsNumber)} />
+            <span aria-hidden="true">{screenScale}%</span>
+          </label>
+          <div className="live-screen-viewport" role="region" aria-label="공유 화면" tabIndex={0}>
+            <div className="live-screen-size" style={{ width: `${screenScale}%` }}>
+              <RemoteScreen track={track} />
+            </div>
+          </div>
+        </>
+      ) : (
         <div className="session-empty">
           <Mascot mood="sleep" size={110} />
           <p className="muted">선생님이 화면을 공유하면 여기에 바로 보여요</p>
@@ -396,21 +411,23 @@ export function StudentHelp({ sessionId, reloadKey, draft }) {
       {endState?.id === mine?.id && endState?.error && <span role="alert" className="error-text small">{endState.error}</span>}
       {open && (
         <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="선생님에게 도움 요청">
-          <form className="card modal" onSubmit={(e) => void onSubmit(e)}>
+          <form className="card modal modal-resize" onSubmit={(e) => void onSubmit(e)}>
             <header className="quiz-modal-head">
               <Mascot mood="happy" size={80} />
               <h2>선생님에게 도움 요청</h2>
             </header>
-            {fromDraft && (
-              <p className="muted small">AI 조교가 만든 요약이에요. 질문 원문은 들어 있지 않아요. 고치거나 지운 뒤 보내 주세요.</p>
-            )}
-            <textarea className="input" rows={4} maxLength={HELP_MESSAGE_MAX} value={message} onChange={(e) => setMessage(e.target.value)}
-              placeholder="어디서 막혔는지 적어 주세요" autoFocus required />
-            <label className="check-row">
-              <input type="checkbox" checked={share} onChange={(e) => setShare(e.target.checked)} />
-              화면 공유로 도움받기 <span className="muted small">(수락 후 공유할 창을 고르고 동의해요)</span>
-            </label>
-            {error && <p className="error-text">{error}</p>}
+            <div className="modal-scroll modal-fields">
+              {fromDraft && (
+                <p className="muted small">AI 조교가 만든 요약이에요. 질문 원문은 들어 있지 않아요. 고치거나 지운 뒤 보내 주세요.</p>
+              )}
+              <textarea className="input" rows={4} maxLength={HELP_MESSAGE_MAX} value={message} onChange={(e) => setMessage(e.target.value)}
+                placeholder="어디서 막혔는지 적어 주세요" autoFocus required />
+              <label className="check-row">
+                <input type="checkbox" checked={share} onChange={(e) => setShare(e.target.checked)} />
+                화면 공유로 도움받기 <span className="muted small">(수락 후 공유할 창을 고르고 동의해요)</span>
+              </label>
+              {error && <p className="error-text">{error}</p>}
+            </div>
             <div className="consent-actions">
               <button type="button" className="btn" onClick={() => setOpen(false)}>닫기</button>
               <button className="btn btn-primary" disabled={!message.trim()}>요청 보내기</button>

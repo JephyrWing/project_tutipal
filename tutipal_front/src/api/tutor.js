@@ -1,5 +1,14 @@
-import { csrfHeader, toApiError } from './client.js'
+import { csrfHeader, request, toApiError } from './client.js'
 import { boundedScreenSummary } from '../utils/screenSummary.js'
+
+/** @returns {Promise<import('./types.js').TutorCapabilities>} */
+export async function tutorCapabilities(signal) {
+  const value = await request('/api/tutor/capabilities', { cache: 'no-store', signal })
+  if (typeof value?.agent !== 'boolean' || typeof value?.variant !== 'boolean') {
+    throw new Error('변형 연습 기능을 확인하지 못했어요')
+  }
+  return value
+}
 
 /**
  * 도우미 챗봇에 묻고 답변을 조각 단위로 받는다 (TutorController 의 SSE).
@@ -21,10 +30,15 @@ export async function streamChat(
   const headers = await csrfHeader(signal)
   signal?.throwIfAborted()
   const screenSummary = boundedScreenSummary(options.screenSummary)
+  const { variantQuizId } = options
   const res = await fetch('/api/tutor/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', ...headers },
-    body: JSON.stringify({ topic, messages, sessionId, ...(screenSummary ? { screenSummary } : {}) }),
+    body: JSON.stringify({
+      topic, messages, sessionId,
+      ...(screenSummary ? { screenSummary } : {}),
+      ...(variantQuizId != null ? { variantQuizId } : {}),
+    }),
     signal,
   })
   if (!res.ok || !res.body) throw await toApiError(res)

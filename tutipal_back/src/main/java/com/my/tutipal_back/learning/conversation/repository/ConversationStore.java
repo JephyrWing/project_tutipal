@@ -83,6 +83,7 @@ public interface ConversationStore {
      * 사용자 삭제: deleted_at = now (이미 지운 대화는 그대로). 그 순간부터 메시지 · 요약 · 기억도 모든 조회에서 빠진다.
      * 물리 삭제는 {@link #purgeDeletedConversationsBefore} 가 유예 기간 뒤 한다 (ON DELETE CASCADE).
      */
+    /** After locking the owner's live row, hide the conversation and delete its linked analysis question copies. */
     void softDeleteConversation(long conversationId, Instant now);
 
     /** beforeId 보다 앞의 메시지, 최신부터. beforeId 가 null 이면 마지막 메시지부터. */

@@ -14,8 +14,8 @@
 -- 삭제 순서는 Flyway 마이그레이션의 FK 기준입니다(ON DELETE CASCADE 가 없는 자식부터).
 --   quiz_draft_approvals(session_id, sent_quiz_id) → quiz_answers → quizzes(→ quiz_concepts CASCADE)
 --   → help_requests(→ help_chat_messages CASCADE) → notices → posts(→ comments CASCADE) → session_participants
---   → study_sessions(→ session_concepts · chat_questions · focus_samples · focus_states · ai_conversations ·
---     ai_memories CASCADE). content_moderation_actions 는 FK 가 없어 session_id 로 함께 지웁니다.
+--   → chat_questions(V38: 연결 질문 사본) → study_sessions(→ session_concepts · focus_samples · focus_states · ai_conversations ·
+--     ai_memories CASCADE). content_moderation_actions 는 V31 부터 session_id FK(CASCADE 없음)가 있어 맨 먼저 지웁니다.
 -- 새 마이그레이션이 CASCADE 없는 FK 를 study_sessions 쪽에 추가하면 DemoSeedPostgresTest 가 실패합니다.
 
 SET client_encoding = 'UTF8';
@@ -66,6 +66,7 @@ DELETE FROM help_requests WHERE session_id IN (SELECT id FROM demo_seed_rooms);
 DELETE FROM notices WHERE session_id IN (SELECT id FROM demo_seed_rooms);
 DELETE FROM posts WHERE session_id IN (SELECT id FROM demo_seed_rooms);
 DELETE FROM session_participants WHERE session_id IN (SELECT id FROM demo_seed_rooms);
+DELETE FROM chat_questions WHERE session_id IN (SELECT id FROM demo_seed_rooms);
 DELETE FROM study_sessions WHERE id IN (SELECT id FROM demo_seed_rooms);
 DROP TABLE demo_seed_rooms;
 

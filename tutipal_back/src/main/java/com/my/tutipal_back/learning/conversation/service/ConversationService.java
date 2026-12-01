@@ -266,6 +266,19 @@ public class ConversationService {
     @Transactional
     public ConversationStore.SavedPair savePair(long userId, long conversationId, String question, String answer,
                                                 UUID clientMessageId) {
+        return savePair(userId, conversationId, question, answer, clientMessageId, () -> { });
+    }
+
+    /**
+     * PT-150: same, with the turn's connection check run once more after the row lock and right before the INSERT.
+     * The commit is the decision point: a stop or disconnect noticed while waiting for the lock throws here and the
+     * transaction rolls back (nothing saved); one after the commit keeps the pair, and the screen confirms it by
+     * resending the same clientMessageId (replay). A pair another request already saved under the key is returned
+     * without the check, since nothing new is written.
+     */
+    @Transactional
+    public ConversationStore.SavedPair savePair(long userId, long conversationId, String question, String answer,
+                                                UUID clientMessageId, Runnable stillConnected) {
         ConversationStore.Conversation c = store.lockOwned(userId, conversationId)
                 .orElseThrow(() -> new ApiException(HttpStatus.GONE, DELETED_WHILE_STREAMING));
         if (clientMessageId != null) {
@@ -274,6 +287,7 @@ public class ConversationService {
                 return sameQuestion(existing.get(), question);
             }
         }
+        stillConnected.run();
         return store.insertPair(c.id(), question, cut(answer, MAX_ANSWER_LENGTH), cut(question.strip(), TITLE_LENGTH),
                 clock.instant(), clientMessageId);
     }
