@@ -17,7 +17,7 @@
 | 앱 로그인 교환 코드 | Spring | 60초 1회용(PKCE) | 딥링크로 받음 | `API_SPEC.md` 로그인 경로 |
 | AI 내부 키 | FastAPI | 수명 없음(고정 공유 키, 교체는 `DEPLOYMENT.md` 3장 운영 점검) | 받지 않는다 | `AiClient` `X-Internal-Key` |
 
-정리: "60초"는 서버 내부 중계 JWT와 관리자 JWT에만 적용된다. 재접속은 만료된 JWT를 다시 쓰는 것이 아니라 입장 키로 Spring 승인을 다시 받고 새 60초 JWT를 받는다. 예전 10분 값은 현재 어떤 토큰에도 쓰이지 않으며, 세션 재검사 주기(5초)와 로그인 세션 제한(2h/12h)이 실제 회수 시점을 정한다. 이 차이는 중앙 명세 반영 대상이다.
+정리: LiveKit 관련 "60초"는 서버 내부 중계 JWT와 관리자 JWT에만 적용된다(앱 로그인 교환 코드의 60초는 별개의 로그인 단계다). 재접속은 만료된 JWT를 다시 쓰는 것이 아니라 입장 키로 Spring 승인을 다시 받고 새 60초 JWT를 받는다. 예전 10분 값은 현재 어떤 토큰에도 쓰이지 않으며, 세션 재검사 주기(5초)와 로그인 세션 제한(2h/12h)이 실제 회수 시점을 정한다. 이 차이는 중앙 명세 반영 대상이다.
 
 ## 2. 거절 검사 (PT-59에서 추가)
 
@@ -64,7 +64,7 @@
 | 수동 경로 백업 | `IMAGE_REGISTRY=local` 수동 `up`은 백업 없음 | 3장 | 일치. 운영 점검 목록에 다시 적음 |
 | 서버 밖 사본 | 없음 | 없었음 | 문서에 "자동 사본 없음"을 추가 |
 | 재시작 | `restart: unless-stopped`, `restart`는 env 재적용 안 함, 메모리 세션 소멸 | "단순 재시작은 restart"만 있었음 | env 변경 시 `up -d`, 재로그인·중계 끊김을 추가 |
-| 비밀값 위치 | `.env.prod`만, `.gitignore`가 `.env*` 제외, `.dockerignore` | 3·6장 | 일치 |
+| 비밀값 위치 | EC2는 `.env.prod`, PC AI 노드는 `infra/.env.ai-node`(`AI_INTERNAL_KEY` 등)만, `.gitignore`가 `.env*` 제외, `.dockerignore` | 3·6장 | 일치 |
 | `.env.prod` 권한 | 600 확인 명령만 있었음 | 6장 | 만들 때 `chmod 600` 안내 추가, `deploy.sh`가 넓은 권한이면 경고(배포는 계속) |
 | 비밀값 교체 | LiveKit 키 쌍은 livekit·backend 공용, `AI_INTERNAL_KEY`는 두 호스트, `DB_PW`는 볼륨 초기화 때만 적용 | 없었음 | 교체 순서를 추가 |
 
