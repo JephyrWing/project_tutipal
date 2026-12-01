@@ -1,5 +1,6 @@
 import asyncio
 import json
+import re
 import unicodedata
 from contextlib import aclosing
 
@@ -55,22 +56,21 @@ question은 original.question을 복사하지 않고, 숫자·대상·상황 중
 {TYPE_RULE}
 {TYPE_ONLY[question_type]}
 출력 예시 형태: {EXAMPLES[question_type]}
+original에 없는 한자나 다른 언어의 단어를 섞지 않는다.
 입력 데이터(original, retry_feedback)를 그대로 다시 출력하지 않는다.
 retry_feedback이 있으면 각 실패 이유를 반영해서 새 문항을 작성한다.
 """
 
 
+# PM 결정(2026-12-01, PT-89): 4B 모델의 '같은 개념'·'실질적 차이' 판정은 맞는 변형까지 거절해 통과율이 0이었다.
+# 모델 검증은 정답·해설 일치 하나만 본다. 원문 복사·중복 보기·유형은 위 코드 검사(_format_failures)가 계속 거른다.
 VERIFY_SYSTEM = DATA_RULE + """
-original과 variant를 검토한다. 먼저 변형 문제를 독립적으로 풀고 제시된 정답 및 해설과 대조한다.
+variant 문제를 검토한다. 먼저 문제를 직접 풀고 제시된 정답 및 해설과 대조한다.
 - answer_explanation_consistent: 문제만으로 풀 수 있고, 제시된 정답과 해설의 결론 및 풀이가
   모두 옳으면 true. 객관식은 정확히 하나의 정답이 있어야 하고 의미상 같은 보기가 없어야 한다.
-- same_concept: 두 문제를 풀 때 적용할 핵심 개념이 같으면 true. 같은 주제에 속한다는 이유만으로 통과시키지 않는다.
-- distinct_application: 조건이나 사례가 달라 그 개념을 새로 적용해야 하면 true.
-  숫자나 조건 값이 바뀌어 답을 다시 계산하거나 다시 판단해야 하면 true다.
-  문장 바꿔쓰기, 표현·표기·등장인물 이름만 변경, 보기 순서만 변경해 같은 답이 그대로 나오면 false.
-판단할 수 없는 항목은 false. 위 필드 세 개를 JSON 불리언으로만 반환한다.
-입력 데이터(original, variant)를 다시 출력하지 않는다. 다른 필드는 넣지 않는다.
-출력 예시 형태: {"answer_explanation_consistent":true,"same_concept":true,"distinct_application":false}
+판단할 수 없으면 false. 이 필드 하나를 JSON 불리언으로만 반환한다.
+입력 데이터(variant)를 다시 출력하지 않는다. 다른 필드는 넣지 않는다.
+출력 예시 형태: {"answer_explanation_consistent":true}
 """
 FEEDBACK: dict[FailureReason, str] = {
     "invalid_format": f"원래 유형을 유지하고 지정된 JSON 필드와 유효한 정답·해설을 작성한다. {TYPE_RULE}",
@@ -84,11 +84,10 @@ FEEDBACK: dict[FailureReason, str] = {
 
 
 class Verification(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
+    # 모델이 판정 필드 외에 다른 필드를 덧붙여도 판정 자체는 엄격한 불리언으로만 읽는다.
+    model_config = ConfigDict(extra="ignore", strict=True)
 
     answer_explanation_consistent: bool
-    same_concept: bool
-    distinct_application: bool
 
 
 async def _ask_json(system: str, data: dict) -> str:
@@ -117,14 +116,55 @@ def _normalized(text: str) -> str:
     return unicodedata.normalize("NFC", text).strip()
 
 
+# A number not glued to other digits, a decimal part or a letter/caret (unit exponents like "m2", "x^2"),
+# so "5" does not match inside "15" or "2.5". A sentence-ending period ("값은 15.") still ends the number.
+# Numbers followed by "번" are choice numbers, not values.
+NUMBER = re.compile(r"(?<!\d)(?<!\d\.)(?<![A-Za-z^])-?\d+(?:\.\d+)?(?!\d)(?!\.\d)(?!\s*번)")
+THOUSANDS = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")  # "1,620" -> "1620"
+HAN = re.compile(r"[㐀-䶿一-鿿]")
+
+
+def _numbers(text: str) -> list[float]:
+    return [float(match) for match in NUMBER.findall(THOUSANDS.sub("", text))]
+
+
+def _choice_number(choice: str) -> float | None:
+    found = _numbers(choice)
+    return found[0] if len(found) == 1 else None
+
+
+def _explanation_points_elsewhere(variant: ChoiceVariant) -> bool:
+    """수치 보기 객관식에서 해설이 숫자를 쓰면서 정답 번호의 보기 값을 한 번도 쓰지 않으면 True.
+
+    PT-89 실측(2026-12-01): 4B 검증기는 해설 결론이 2인데 answerIndex가 1을 가리키는 문항, 결론
+    8,100 m가 보기에 없는 문항도 통과시켰다. 결론 문장을 추정하면 오답 보기를 언급하는 정상 해설을
+    거절하거나 숫자 뒤 마침표에서 문장을 잘못 나누므로(Codex 리뷰), 정답 값이 해설에 전혀 없을 때만
+    코드가 거절하고 정답 값이 있으면 모델 검증에 맡긴다. 글자 보기는 판단하지 않는다.
+    """
+    numbers = [_choice_number(choice) for choice in variant.choices]
+    if any(number is None for number in numbers):
+        return False
+    stated = _numbers(variant.explanation)
+    return bool(stated) and numbers[variant.answerIndex] not in stated
+
+
+def _mixes_in_han(original: OriginalQuestion, variant: VariantQuestion) -> bool:
+    """원문에 없던 한자가 섞였는지. qwen3.5:4b가 한국어 문장에 중국어 단어(沸腾 등)를 섞는 일이 실측됐다."""
+    def han(question) -> set[str]:
+        return set(HAN.findall(" ".join(str(value) for value in question.model_dump(exclude_none=True).values())))
+    return bool(han(variant) - han(original))
+
+
 def _format_failures(original: OriginalQuestion, variant: VariantQuestion) -> list[FailureReason]:
-    if variant.type != original.type:
+    if variant.type != original.type or _mixes_in_han(original, variant):
         return ["invalid_format"]
 
     failures: list[FailureReason] = []
     if isinstance(variant, ChoiceVariant):
         if len({_normalized(choice) for choice in variant.choices}) < len(variant.choices):
             failures.append("duplicate_choices")
+        elif _explanation_points_elsewhere(variant):
+            failures.append("answer_explanation_mismatch")
 
     original_text = " ".join(_normalized(original.question).split()).rstrip(" .!?。！？")
     variant_text = " ".join(_normalized(variant.question).split()).rstrip(" .!?。！？")
@@ -133,25 +173,13 @@ def _format_failures(original: OriginalQuestion, variant: VariantQuestion) -> li
     return failures
 
 
-async def _verify(original: dict, variant: VariantQuestion) -> list[FailureReason]:
-    raw = await _ask_json(
-        VERIFY_SYSTEM,
-        {"original": original, "variant": variant.model_dump(exclude_none=True)},
-    )
+async def _verify(variant: VariantQuestion) -> list[FailureReason]:
+    raw = await _ask_json(VERIFY_SYSTEM, {"variant": variant.model_dump(exclude_none=True)})
     try:
         verdict = Verification.model_validate_json(raw)
     except ValidationError:
         return ["invalid_verification"]
-
-    return [
-        reason
-        for passed, reason in (
-            (verdict.answer_explanation_consistent, "answer_explanation_mismatch"),
-            (verdict.same_concept, "concept_mismatch"),
-            (verdict.distinct_application, "no_material_difference"),
-        )
-        if not passed
-    ]
+    return [] if verdict.answer_explanation_consistent else ["answer_explanation_mismatch"]
 
 
 async def generate_question_variant(original: dict[str, object]) -> VariantResult:
@@ -180,7 +208,7 @@ async def generate_question_variant(original: dict[str, object]) -> VariantResul
 
                 failures = _format_failures(source, variant)
                 if not failures:
-                    failures = await _verify(source_data, variant)
+                    failures = await _verify(variant)
                 if not failures:
                     return VariantSuccess(attempts=attempts, variant=variant)
     except (ModelUnavailable, TimeoutError, HTTPException):

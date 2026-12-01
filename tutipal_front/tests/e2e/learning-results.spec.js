@@ -266,6 +266,7 @@ test('변형 성공은 전용 요청과 완료 이벤트가 필요하고 정답 
   expect(bodies).toEqual([])
   await panel.getByRole('button', { name: '문제 만들기' }).click()
   await expect(panel.getByText('변형 서술형', { exact: true })).toBeVisible()
+  await expect(panel.getByRole('note')).toContainText('AI가 만든 연습 문제라 정답이나 해설이 틀릴 수 있어요')
   await panel.getByRole('textbox', { name: '연습 답안' }).fill('로컬 연습 답안')
   await panel.getByText('정답과 해설 보기').click()
   await expect(panel.getByText('예시 답안', { exact: false })).toBeVisible()

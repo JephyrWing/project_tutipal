@@ -77,7 +77,7 @@ payload = result.model_dump(exclude_none=True)
 {
   "status": "failed",
   "attempts": 3,
-  "failure_reasons": ["concept_mismatch", "no_material_difference"]
+  "failure_reasons": ["answer_explanation_mismatch"]
 }
 ```
 
@@ -89,11 +89,13 @@ payload = result.model_dump(exclude_none=True)
 | `invalid_format` | 생성 문항의 JSON, 유형, 필드, 길이 또는 정답 번호가 유효하지 않음 |
 | `duplicate_choices` | 객관식의 보기 텍스트가 정규화 후 중복 |
 | `same_question` | 정규화한 문제 문장이 원래 문항과 동일 |
-| `answer_explanation_mismatch` | 모델이 변형 문항의 풀이 가능성, 정답의 유일성 또는 해설과 정답의 일치를 확인하지 못함 |
-| `concept_mismatch` | 모델이 원래 문항과 같은 핵심 개념이 적용된다고 확인하지 못함 |
-| `no_material_difference` | 모델이 조건·사례에 실질적인 차이를 확인하지 못함 |
+| `answer_explanation_mismatch` | 모델이 변형 문항의 풀이 가능성, 정답의 유일성 또는 해설과 정답의 일치를 확인하지 못함. 보기가 모두 숫자인 객관식은 해설에 정답 보기 값이 전혀 없으면 모델 호출 전에 코드가 이 코드로 거절 |
+| `concept_mismatch` | (2026-12-01부터 내지 않음) 모델이 원래 문항과 같은 핵심 개념이 적용된다고 확인하지 못함 |
+| `no_material_difference` | (2026-12-01부터 내지 않음) 모델이 조건·사례에 실질적인 차이를 확인하지 못함 |
 | `invalid_verification` | 모델 검증 응답이 지정된 불리언 JSON 형식에 맞지 않음 |
 | `model_unavailable` | 모델 호출을 완료하지 못했거나 전체 시간 한도에 도달 |
+
+**검증 기준 완화 (PM 결정, 2026-12-01, PT-89).** 4B 로컬 모델의 '같은 개념'·'실질적 차이' 판정이 맞는 변형까지 거절해 운영 모델에서 통과율이 0이었다. 모델 검증은 이제 변형 문항만 받아 `{"answer_explanation_consistent": bool}` 하나를 판정한다. 원문 복사(`same_question`)·중복 보기·유형·원문에 없던 한자 섞임(`invalid_format`)은 코드가 계속 거른다. 보기가 모두 숫자인 객관식은 해설이 숫자를 쓰면서 정답 보기 값을 한 번도 쓰지 않으면 코드가 `answer_explanation_mismatch`로 거르고, 정답 값이 해설에 있으면 모델 검증에 맡긴다. 두 코드(`concept_mismatch`, `no_material_difference`)는 응답 계약 호환을 위해 목록에 남긴다. 완화로 내용이 틀린 문항이 나갈 수 있으므로 학생 화면(`PracticePanel`)에 "AI가 만든 연습 문제라 정답이나 해설이 틀릴 수 있어요" 안내를 표시한다.
 
 ## 구현과 검증
 
