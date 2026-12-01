@@ -7,7 +7,7 @@ import sheet from '../assets/sage-sprites.webp'
 const CELL_W = 192
 const CELL_H = 208
 const ROWS = {
-  idle: { row: 0, frames: 6, ms: 220 },
+  idle: { row: 0, frames: 1, ms: 0 }, // 눈을 뜬 첫 프레임을 대기 자세로 쓴다.
   waving: { row: 3, frames: 4, ms: 180 },
   jumping: { row: 4, frames: 5, ms: 140 },
   failed: { row: 5, frames: 8, ms: 260 },
@@ -34,9 +34,10 @@ const VIEW_W = 160
 
 export default function Mascot({ mood = 'idle', size = 120, float = false }) {
   const a = ROWS[MOOD[mood] ?? 'idle']
+  const animated = a.frames > 1
   const k = size / VIEW_W
   return (
-    <span className={float ? 'sage-box float' : 'sage-box'} style={{ width: size, height: (CELL_H - VIEW_Y) * k }}>
+    <span className={float && animated ? 'sage-box float' : 'sage-box'} style={{ width: size, height: (CELL_H - VIEW_Y) * k }}>
       <span
         className="sage"
         role="img"
@@ -51,6 +52,7 @@ export default function Mascot({ mood = 'idle', size = 120, float = false }) {
           top: -VIEW_Y * k,
           backgroundImage: `url(${sheet})`,
           backgroundPositionY: -a.row * CELL_H * k,
+          animationName: animated ? undefined : 'none',
           animationDuration: `${a.frames * a.ms}ms`,
         }}
       />
