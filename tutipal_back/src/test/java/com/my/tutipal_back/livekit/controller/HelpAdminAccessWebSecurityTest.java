@@ -332,6 +332,9 @@ class HelpAdminAccessWebSecurityTest {
         var principal = SocialOAuth2UserService.principalOf(user);
         var auth = UsernamePasswordAuthenticationToken.authenticated(principal, null, principal.getAuthorities());
         var session = new MockHttpSession();
+        // MockHttpSession defaults to a 0 s idle limit, so LiveKitAccess.sessionValid treated the session as expired
+        // whenever 1 ms passed between two requests (401 instead of the expected 404). Use the 2 h idle timeout.
+        session.setMaxInactiveInterval((int) Duration.ofHours(2).toSeconds());
         session.setAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY,
                 new SecurityContextImpl(auth));
         return session;
