@@ -25,11 +25,12 @@ class InferenceBodyLimit:
             message = await receive()
             if message["type"] == "http.disconnect":
                 return
-            data.extend(message.get("body", b""))
-            if len(data) > limit:
+            chunk = message.get("body", b"")
+            if len(data) + len(chunk) > limit:
                 response = JSONResponse(status_code=413, content={"detail": "inference request too large"})
                 await response(scope, receive, send)
                 return
+            data.extend(chunk)
             if not message.get("more_body", False):
                 break
         body = bytes(data)
