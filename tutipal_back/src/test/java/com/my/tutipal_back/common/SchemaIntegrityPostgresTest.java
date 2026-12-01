@@ -186,6 +186,33 @@ class SchemaIntegrityPostgresTest {
     }
 
     @Test
+    void v40RenamesTheOldGeneralSubjectLabelOnly() {
+        // PT-81: V10 mapped GENERAL to '자유', the app uses '자유 주제'; other subjects stay as they are
+        Flyway flyway = Flyway.configure().dataSource(dataSource).cleanDisabled(false).load();
+        try {
+            flyway.clean();
+            Flyway.configure().dataSource(dataSource).target("39").load().migrate();
+            seed();
+            jdbc.update("UPDATE study_sessions SET topic = '자유' WHERE id = ?", SESSION);
+            jdbc.update("UPDATE study_sessions SET topic = '자유 학습' WHERE id = ?", OTHER_SESSION);
+
+            flyway.migrate();
+
+            assertThat(topic(SESSION)).isEqualTo("자유 주제");
+            assertThat(topic(OTHER_SESSION)).isEqualTo("자유 학습");
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM flyway_schema_history WHERE version = '40'"
+                    + " AND success", Long.class)).isEqualTo(1L);
+        } finally {
+            flyway.clean();
+            flyway.migrate();
+        }
+    }
+
+    private static String topic(long session) {
+        return jdbc.queryForObject("SELECT topic FROM study_sessions WHERE id = ?", String.class, session);
+    }
+
+    @Test
     void existingMismatchStopsV31WithCounts() {
         Flyway flyway = Flyway.configure().dataSource(dataSource).cleanDisabled(false).load();
         try {

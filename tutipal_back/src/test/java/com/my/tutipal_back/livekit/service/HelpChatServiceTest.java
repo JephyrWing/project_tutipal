@@ -46,6 +46,14 @@ class HelpChatServiceTest {
         assertStatus(HttpStatus.NOT_FOUND,()->service.send(3,7,new Send(clientId,"질문")));
         verify(store,never()).previous(anyLong(),anyLong(),any());verifyNoInteractions(events);
     }
+    // PT-67: a global ADMIN has no session_participants row (role query is empty), so it cannot read, send or notify.
+    @Test void nonParticipantAdminCannotReadSendOrNotify() {
+        long admin=99;when(store.role(9,admin)).thenReturn(Optional.empty());
+        assertStatus(HttpStatus.NOT_FOUND,()->service.list(admin,7,0,100));
+        assertStatus(HttpStatus.NOT_FOUND,()->service.send(admin,7,new Send(clientId,"관리자 질문")));
+        verify(store,never()).after(anyLong(),anyLong(),anyInt());verify(store,never()).previous(anyLong(),anyLong(),any());
+        verify(store,never()).insert(anyLong(),anyLong(),any(),any());verifyNoInteractions(events);
+    }
     @Test void expiredMembershipCannotRead() {
         when(store.role(9,1)).thenReturn(Optional.empty());
         assertStatus(HttpStatus.NOT_FOUND,()->service.list(1,7,0,100));verify(store,never()).after(anyLong(),anyLong(),anyInt());

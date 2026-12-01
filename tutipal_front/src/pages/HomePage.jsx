@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { reviewApi } from '../api/review'
 import { sessions } from '../api/sessions'
@@ -23,13 +23,19 @@ export default function HomePage() {
   const owned = mine?.filter((r) => r.myRole === 'TEACHER')
   /** 즐겨찾기 먼저, 그다음 최근(id 큰) 것부터 — 서버 mySessions 정렬과 같게 */
   const sorted = (list) => [...list].sort((a, b) => (b.pinned - a.pinned) || (b.id - a.id))
+  /** 즐겨찾기 요청 중인 방: 보내는 동안 같은 방 별을 다시 누르면 무시 (빠른 두 번 클릭으로 화면 · 서버 어긋남) */
+  const pinning = useRef(new Set())
   async function togglePin(room) {
+    if (pinning.current.has(room.id)) return
+    pinning.current.add(room.id)
     const next = !room.pinned
     setMine((list) => sorted(list.map((r) => (r.id === room.id ? { ...r, pinned: next } : r))))
     try {
       await sessions.pin(room.id, next)
     } catch {
       setMine((list) => sorted(list.map((r) => (r.id === room.id ? { ...r, pinned: !next } : r))))
+    } finally {
+      pinning.current.delete(room.id)
     }
   }
   useEffect(() => {
