@@ -49,6 +49,7 @@ class QuestionVariantTest(unittest.IsolatedAsyncioTestCase):
         settings.start()
         self.addCleanup(settings.stop)
         self.calls = []
+        self.systems = []
 
     async def run_with_provider(self, original, *responses):
         pending = iter(responses)
@@ -56,6 +57,7 @@ class QuestionVariantTest(unittest.IsolatedAsyncioTestCase):
         async def chat_stream(settings, messages, json_mode):
             self.assertTrue(json_mode)
             self.assertEqual(messages[0]["role"], "system")
+            self.systems.append(messages[0]["content"])
             self.assertTrue(all(message["role"] == "user" for message in messages[1:]))
             payload = json.loads("".join(message["content"] for message in messages[1:]))
             self.calls.append(payload)
@@ -180,6 +182,33 @@ class QuestionVariantTest(unittest.IsolatedAsyncioTestCase):
                 self.calls.clear()
                 result = await self.run_with_provider(CHOICE, candidate, candidate, candidate)
                 self.assert_failed(result, 3, "invalid_format")
+
+    async def test_generation_prompt_shows_only_the_original_type(self):
+        # A TEXT original must not see the CHOICE example, or small models rewrite it as multiple choice.
+        await self.run_with_provider(TEXT, TEXT_VARIANT, VERIFIED)
+        generate, verify = self.systems
+        self.assertIn(question_variant_service.EXAMPLES["TEXT"], generate)
+        self.assertNotIn(question_variant_service.EXAMPLES["CHOICE"], generate)
+        self.assertIn("객관식으로 바꾸지 않는다", generate)
+
+        self.systems.clear()
+        self.calls.clear()
+        await self.run_with_provider(CHOICE, CHOICE_VARIANT, VERIFIED)
+        self.assertIn(question_variant_service.EXAMPLES["CHOICE"], self.systems[0])
+        self.assertNotIn(question_variant_service.EXAMPLES["TEXT"], self.systems[0])
+
+    async def test_verification_prompt_shows_the_verdict_shape(self):
+        # Without an output example the verifier echoed {"original":…,"variant":…} back (PT-89, 2026-12-01).
+        await self.run_with_provider(CHOICE, CHOICE_VARIANT, VERIFIED)
+        verify = self.systems[1]
+        example = verify.split("출력 예시 형태:", 1)[1].strip()
+        self.assertEqual(set(json.loads(example)), set(VERIFIED))
+        self.assertIn("다시 출력하지 않는다", verify)
+
+    async def test_echoed_input_as_verdict_is_rejected(self):
+        echoed = {"original": CHOICE, "variant": CHOICE_VARIANT}
+        result = await self.run_with_provider(CHOICE, CHOICE_VARIANT, echoed, CHOICE_VARIANT, echoed, CHOICE_VARIANT, echoed)
+        self.assert_failed(result, 3, "invalid_verification")
 
     async def test_malformed_verdict_cannot_pass(self):
         bad_verdict = {**VERIFIED, "same_concept": "true"}
