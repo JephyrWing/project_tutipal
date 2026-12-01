@@ -5,6 +5,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import java.util.List;
 import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
@@ -14,6 +15,8 @@ import org.springframework.messaging.MessageHandler;
 import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
 import org.springframework.messaging.simp.SimpMessageType;
 import org.springframework.messaging.support.MessageBuilder;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 
 import com.my.tutipal_back.sessions.entity.SessionRole;
 import com.my.tutipal_back.sessions.service.StudySessionService;
@@ -48,6 +51,19 @@ class SessionEventAccessInterceptorTest {
 
         when(sessions.participantRole(2L, 10L)).thenReturn(Optional.of(SessionRole.STUDENT));
         assertThat(interceptor.beforeHandle(event, channel, handler)).isNull();
+    }
+
+    // PT-67: an already-connected global ADMIN who is not a participant receives no lesson or teacher-topic (help) event.
+    @Test
+    void dropsClassAndHelpEventsForANonParticipantAdmin() {
+        Message<?> classEvent = event("/topic/sessions/10/events", "connected-admin");
+        Message<?> helpEvent = event("/topic/sessions/10/teacher", "connected-admin");
+        when(guard.subscriber("connected-admin")).thenReturn(UsernamePasswordAuthenticationToken.authenticated("99", null,
+                List.of(new SimpleGrantedAuthority("ROLE_ADMIN"))));
+        when(sessions.participantRole(99L, 10L)).thenReturn(Optional.empty());
+
+        assertThat(interceptor.beforeHandle(classEvent, channel, handler)).isNull();
+        assertThat(interceptor.beforeHandle(helpEvent, channel, handler)).isNull();
     }
 
     @Test

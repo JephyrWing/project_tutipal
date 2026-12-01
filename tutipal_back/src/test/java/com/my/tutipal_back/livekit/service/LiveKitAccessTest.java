@@ -149,6 +149,32 @@ class LiveKitAccessTest {
         assertThat(access.resolve(key, session).userId()).isEqualTo(USER);
     }
 
+    /**
+     * PT-67: a global ADMIN who is not a participant gets no help ticket (the permission error of ScreenShareService
+     * passes through and nothing is stored), cannot use a participant's ticket from its own login session, and a
+     * help ticket upstream re-check runs the same participant check for the admin's id.
+     */
+    @Test
+    void nonParticipantAdminGetsNoHelpTicketAndCannotReuseOne() {
+        Long helpId = 7L;
+        Long adminId = 99L;
+        when(shares.helpToken(USER, helpId)).thenReturn(new JoinInfo("/livekit", "upstream-token", "help-7", "u2"));
+        when(shares.helpToken(adminId, helpId)).thenThrow(new ApiException(HttpStatus.NOT_FOUND, "방을 찾을 수 없어요"));
+        MockHttpSession participant = loggedIn(USER);
+        MockHttpSession adminSession = loggedIn(adminId, "ROLE_ADMIN");
+        clock.set(participant.getCreationTime());
+
+        assertThatThrownBy(() -> access.issue(adminId, true, helpId, adminSession))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.NOT_FOUND));
+
+        String key = access.issue(USER, true, helpId, participant).url().substring("/livekit/".length());
+        assertUnauthorized(() -> access.resolve(key, adminSession));
+        var forged = new LiveKitAccess.Access(adminId, true, helpId, adminSession.getId(), adminSession,
+                clock.millis() + ABSOLUTE.toMillis());
+        assertThatThrownBy(() -> access.upstream(forged))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.NOT_FOUND));
+    }
+
     private String issue(MockHttpSession session) {
         JoinInfo info = access.issue(USER, false, SESSION_ID, session);
         return info.url().substring("/livekit/".length());
@@ -161,10 +187,14 @@ class LiveKitAccessTest {
     }
 
     private static MockHttpSession loggedIn(Long userId) {
+        return loggedIn(userId, "ROLE_USER");
+    }
+
+    private static MockHttpSession loggedIn(Long userId, String authority) {
         MockHttpSession session = new MockHttpSession();
         session.setMaxInactiveInterval(IDLE_SECONDS);
         var auth = UsernamePasswordAuthenticationToken.authenticated(String.valueOf(userId), null,
-                List.of(new SimpleGrantedAuthority("ROLE_USER")));
+                List.of(new SimpleGrantedAuthority(authority)));
         session.setAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY, new SecurityContextImpl(auth));
         return session;
     }

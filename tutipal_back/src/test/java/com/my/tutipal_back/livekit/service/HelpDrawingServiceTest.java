@@ -2,8 +2,11 @@ package com.my.tutipal_back.livekit.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -18,13 +21,23 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.InOrder;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 
 import com.my.tutipal_back.common.exception.ApiException;
+import com.my.tutipal_back.common.realtime.Presence;
+import com.my.tutipal_back.common.realtime.SessionEvents;
+import com.my.tutipal_back.livekit.entity.HelpRequest;
 import com.my.tutipal_back.livekit.repository.HelpRequestRepository;
 import com.my.tutipal_back.livekit.service.HelpDrawingService.DrawEvent;
+import com.my.tutipal_back.sessions.entity.SessionParticipant;
+import com.my.tutipal_back.sessions.entity.SessionRole;
+import com.my.tutipal_back.sessions.entity.StudySession;
+import com.my.tutipal_back.sessions.repository.SessionParticipantRepository;
+import com.my.tutipal_back.sessions.repository.StudySessionRepository;
 import com.my.tutipal_back.sessions.service.StudySessionService;
+import com.my.tutipal_back.users.service.UserService;
 
 class HelpDrawingServiceTest {
 
@@ -65,6 +78,36 @@ class HelpDrawingServiceTest {
         assertThatThrownBy(() -> service.publish(1L, 2L, Map.of("k", "clear")))
                 .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.getStatus()).isEqualTo(status));
         verifyNoInteractions(broker);
+    }
+
+    /** PT-67: with the real permission chain, a global ADMIN who is not a participant of the lesson cannot draw. */
+    @Test
+    void nonParticipantAdminCannotDrawEvenOnAnAcceptedHelp() {
+        long admin = 99L;
+        StudySessionRepository lessons = mock(StudySessionRepository.class);
+        SessionParticipantRepository participants = mock(SessionParticipantRepository.class);
+        StudySession lesson = new StudySession("PT67 lesson", "수학", "PT67CODE", 1L, 30);
+        when(lessons.findById(3L)).thenReturn(Optional.of(lesson));
+        when(participants.findBySessionIdAndUserId(3L, 1L))
+                .thenReturn(Optional.of(new SessionParticipant(3L, 1L, SessionRole.TEACHER)));
+        when(participants.findBySessionIdAndUserId(3L, admin)).thenReturn(Optional.empty());
+        StudySessionService realSessions = new StudySessionService(lessons, participants, mock(UserService.class),
+                mock(SessionEvents.class), mock(Presence.class), mock(ApplicationEventPublisher.class));
+        HelpRequest help = new HelpRequest(3L, 4L, "PT67 synthetic help", true);
+        help.acceptBy(1L);
+        when(helps.findById(2L)).thenReturn(Optional.of(help));
+        LiveKitTokens tokens = mock(LiveKitTokens.class);
+        ScreenShareService realShares = new ScreenShareService(helps, realSessions, mock(UserService.class),
+                tokens, mock(SessionEvents.class), "/livekit");
+        HelpDrawingService real = new HelpDrawingService(helps, realShares, realSessions, broker);
+
+        assertThatThrownBy(() -> real.publish(admin, 2L, Map.of("k", "clear")))
+                .isInstanceOfSatisfying(ApiException.class,
+                        error -> assertThat(error.getStatus()).isEqualTo(HttpStatus.NOT_FOUND));
+        verifyNoInteractions(broker, tokens);
+
+        real.publish(1L, 2L, Map.of("k", "clear"));   // the lesson's teacher still can, with the same fixture
+        verify(broker).convertAndSendToUser(eq("4"), eq("/queue/draw"), any(Object.class));
     }
 
     @ParameterizedTest
