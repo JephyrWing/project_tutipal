@@ -7,6 +7,11 @@ if [ ! -f infra/.env.prod ]; then
   echo 'Create infra/.env.prod on the host before enabling CD.' >&2
   exit 1
 fi
+# PT-59: the secrets file should be readable by the deploy user only (chmod 600). Warn, do not stop CD.
+case $(ls -l infra/.env.prod) in
+  -rw-------*|-r--------*) ;;
+  *) echo 'Warning: infra/.env.prod is readable by other users; run chmod 600 infra/.env.prod.' >&2 ;;
+esac
 
 profiles=''
 if [ "${ENABLE_CLOUDFLARE:-false}" = 'true' ]; then
