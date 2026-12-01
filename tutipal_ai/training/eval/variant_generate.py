@@ -3,7 +3,7 @@
     cd tutipal_ai/training
     ../.venv/Scripts/python.exe -m eval.variant_generate --out-dir <저장소 밖 폴더> --model qwen3.5:4b
 
-- 전(before): 서비스와 같은 생성 프롬프트(GENERATE_SYSTEM, retry_feedback 없음)로 1회 생성하고
+- 전(before): 서비스와 같은 생성 프롬프트(generate_system(원본 유형), retry_feedback 없음)로 1회 생성하고
   스키마(VariantQuestion) 파싱만 한다. 형식·중복 검사와 모델 검증은 하지 않는다.
 - 후(after): generate_question_variant 그대로. failed 는 생성 실패로 기록한다.
 - 제품 코드는 바꾸지 않는다. 재현을 위해 이 프로세스에서만 Ollama /api/chat 요청에 options
@@ -80,7 +80,8 @@ def current_fingerprint(model: str, base_url: str, options: dict, think_label: s
 
     return run_fingerprint(model=model, base_url=base_url, options=options, think=think_label,
                            think_effective=effective_think(think), originals_path=originals_path,
-                           code_paths=list(GENERATION_CODE), prompts=[svc.GENERATE_SYSTEM, svc.VERIFY_SYSTEM])
+                           code_paths=list(GENERATION_CODE),
+                           prompts=[svc.generate_system("CHOICE"), svc.generate_system("TEXT"), svc.VERIFY_SYSTEM])
 
 
 def install_ollama_options(options: dict, think: bool | None) -> None:
@@ -112,7 +113,7 @@ async def generate_before(original: dict) -> dict:
     try:
         svc.require_supported_provider()
         async with asyncio.timeout(svc.WORKFLOW_TIMEOUT_SECONDS):
-            raw = await svc._ask_json(svc.GENERATE_SYSTEM, {"original": data, "retry_feedback": []})
+            raw = await svc._ask_json(svc.generate_system(source.type), {"original": data, "retry_feedback": []})
     except (ModelUnavailable, TimeoutError, HTTPException):
         return {"status": "failed", "attempts": 1, "failure_reasons": ["model_unavailable"], "variant": None}
     try:

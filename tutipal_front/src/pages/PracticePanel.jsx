@@ -28,6 +28,8 @@ function VariantQuestion({ result }) {
   const choice = question.type === 'CHOICE'
   const answer = choice && Number.isInteger(question.answerIndex) ? question.choices[question.answerIndex] : question.modelAnswer
   return <>
+    {/* PM 결정(2026-12-01, PT-89): 변형 검증을 정답·해설 일치만 보도록 완화했으므로 학생에게 오류 가능성을 알린다. */}
+    <p className="muted" role="note">AI가 만든 연습 문제라 정답이나 해설이 틀릴 수 있어요. 이상하면 선생님께 확인해 주세요.</p>
     <p>{question.question}</p>
     {choice ? <fieldset>
       <legend>보기 선택</legend>
