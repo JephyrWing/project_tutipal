@@ -1,13 +1,13 @@
 import sheet from '../assets/sage-sprites.webp'
 
 /**
- * 학습 도우미 캐릭터 "Sage" (파란 부엉이, AI 안경 · 태블릿). 원본: 팀 디자인 sage-ai-glasses 스프라이트 시트.
+ * 학습 도우미 캐릭터 "루미" (파란 부엉이, AI 안경 · 태블릿). 원본: 팀 디자인 sage-ai-glasses 스프라이트 시트.
  * 시트는 칸 192×208, 가로 8칸 × 세로 11줄. 줄마다 동작 하나 (frames = 그 줄에 그려진 칸 수).
  */
 const CELL_W = 192
 const CELL_H = 208
 const ROWS = {
-  idle: { row: 0, frames: 6, ms: 220 },
+  idle: { row: 0, frames: 1, ms: 0 }, // 눈을 뜬 첫 프레임을 대기 자세로 쓴다.
   waving: { row: 3, frames: 4, ms: 180 },
   jumping: { row: 4, frames: 5, ms: 140 },
   failed: { row: 5, frames: 8, ms: 260 },
@@ -34,13 +34,14 @@ const VIEW_W = 160
 
 export default function Mascot({ mood = 'idle', size = 120, float = false }) {
   const a = ROWS[MOOD[mood] ?? 'idle']
+  const animated = a.frames > 1
   const k = size / VIEW_W
   return (
-    <span className={float ? 'sage-box float' : 'sage-box'} style={{ width: size, height: (CELL_H - VIEW_Y) * k }}>
+    <span className={float && animated ? 'sage-box float' : 'sage-box'} style={{ width: size, height: (CELL_H - VIEW_Y) * k }}>
       <span
         className="sage"
         role="img"
-        aria-label="학습 도우미 캐릭터 Sage"
+        aria-label="학습 도우미 캐릭터 루미"
         style={{
           '--k': k,
           '--n': a.frames,
@@ -51,6 +52,7 @@ export default function Mascot({ mood = 'idle', size = 120, float = false }) {
           top: -VIEW_Y * k,
           backgroundImage: `url(${sheet})`,
           backgroundPositionY: -a.row * CELL_H * k,
+          animationName: animated ? undefined : 'none',
           animationDuration: `${a.frames * a.ms}ms`,
         }}
       />

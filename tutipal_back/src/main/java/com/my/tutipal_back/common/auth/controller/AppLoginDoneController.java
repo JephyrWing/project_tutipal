@@ -13,7 +13,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * 시스템 브라우저 로그인의 마지막 페이지. 브라우저는 앱 화면을 내려받지 않고 1회용 코드만 설치된 앱으로 넘긴다.
- * 디자인은 앱의 AppLoginDonePage(Sage 캐릭터 · 테마 색)와 맞추고, 이미지는 /auth/app/sage-waving.webp 하나만 쓴다.
+ * 디자인은 앱의 AppLoginDonePage(루미 캐릭터 · 테마 색)와 맞추고, 이미지는 /auth/app/sage-waving.webp 하나만 쓴다.
  * CSP는 그대로 막아 두고 이 페이지의 style·script만 해시로 허용한다.
  */
 @RestController
@@ -62,7 +62,7 @@ public class AppLoginDoneController {
         return page(HttpStatus.OK, """
             <span class="badge">TUTIPAL</span>
             <h1>로그인 완료!</h1>
-            <p>Sage가 앱에서 기다리고 있어요.<br>버튼을 누르고 브라우저가 물어보면 <b>열기</b>를 눌러 주세요.</p>
+            <p>루미가 앱에서 기다리고 있어요.<br>버튼을 누르고 브라우저가 물어보면 <b>열기</b>를 눌러 주세요.</p>
             <a id="open" class="btn" href="%s">TUTIPAL 앱 열기</a>
             <p class="small">앱이 열리면 이 탭은 닫아도 돼요 · 로그인 코드는 60초 뒤 만료돼요</p>
             """.formatted(link), true);
@@ -71,7 +71,7 @@ public class AppLoginDoneController {
     private static ResponseEntity<String> page(HttpStatus status, String body, boolean withScript) {
         String html = "<!doctype html><html lang='ko'><head><meta charset='utf-8'>"
             + "<meta name='viewport' content='width=device-width,initial-scale=1'><title>TUTIPAL 로그인</title>"
-            + "<style>" + STYLE + "</style></head><body><main class='card'><div class='sage' role='img' aria-label='손을 흔드는 Sage'></div>"
+            + "<style>" + STYLE + "</style></head><body><main class='card'><div class='sage' role='img' aria-label='손을 흔드는 루미'></div>"
             + body + "</main>" + (withScript ? "<script>" + SCRIPT + "</script>" : "") + "</body></html>";
         return ResponseEntity.status(status).header("Cache-Control", "no-store")
             .header("Referrer-Policy", "no-referrer")
