@@ -24,7 +24,9 @@ import com.my.tutipal_back.ai.client.AiClient;
  * lecture-eval [--split dev] [--ollama-url http://127.0.0.1:11434]
  *     env RAG_LECTURE_QUERIES, RAG_PAGES_OUT, RAG_LECTURE_CACHE (embedding cache JSONL), RAG_LECTURE_OUT (result JSON)
  * </pre>
- * Conditions: ocr off/on x chunker char800-v1/section-v1 (exactly as MaterialIndexWorker chunks) x scope file/pool.
+ * Conditions: ocr off/on x chunker char800-v1/section-v1/slide-v1 (exactly as MaterialIndexWorker chunks) x scope
+ * file/pool, plus slide-v1@1500 (same rules, 1500-character limit). A slide-v1 chunk hits when a gold page is one of
+ * the slides it merged.
  * "file" searches only the query's own PDF (one class session holding that lecture); "pool" searches all 26 files.
  * Ranking is exact cosine (bge-m3 via Ollama /api/embed, the vectors FastAPI passes through). A query is hit at rank r
  * when the r-th chunk is from its file and a gold page and holds every key of that gold entry. operational@3 also
@@ -35,8 +37,14 @@ final class RagEvalLectureSweep {
 
     static final double MIN_SIMILARITY = RagEvalSweep.MIN_SIMILARITY;
     static final String CACHE_MODEL = "ollama:bge-m3:1024";
+    /** slide-v1 with a 1500-character limit instead of 1000: evaluation only, not a production chunker name. */
+    static final String SLIDE_1500 = Chunker.SLIDE_V1 + "@1500";
 
-    record Chunk(String file, int page, String content) {
+    /** pages: the pages whose text is in the chunk (one for char800/section, the contributing slides for slide-v1). */
+    record Chunk(String file, int page, List<Integer> pages, String content) {
+        Chunk(String file, int page, String content) {
+            this(file, page, List.of(page), content);
+        }
     }
 
     /** Rank (1-based, 0 = not in top 10) of the first hit, the best similarity, and the hit's similarity. */
@@ -57,6 +65,12 @@ final class RagEvalLectureSweep {
 
     /** MaterialIndexWorker.chunk for one file. */
     static List<Chunk> chunks(String file, List<AiClient.Page> pages, String chunker) {
+        if (chunker.startsWith(Chunker.SLIDE_V1)) {
+            int max = chunker.equals(Chunker.SLIDE_V1) ? SlideChunker.MAX_CHARS
+                    : Integer.parseInt(chunker.substring(Chunker.SLIDE_V1.length() + 1));
+            return SlideChunker.spans(pages, max).stream()
+                    .map(s -> new Chunk(file, s.firstPage(), s.pages(), s.content())).toList();
+        }
         List<Chunker.Chunk> made = Chunker.SECTION_V1.equals(chunker) ? Chunker.split(pages)
                 : pages.stream().flatMap(pg -> Chunker.split(pg.text(), 800, 100).stream()
                         .map(c -> new Chunker.Chunk(pg.page(), List.of(), c))).toList();
@@ -65,7 +79,7 @@ final class RagEvalLectureSweep {
 
     static boolean hit(Chunk c, RagEvalLecture.Query q) {
         return c.file().equals(q.file()) && q.gold().stream()
-                .anyMatch(g -> g.page() == c.page() && RagEvalLecture.containsAll(c.content(), g.keys()));
+                .anyMatch(g -> c.pages().contains(g.page()) && RagEvalLecture.containsAll(c.content(), g.keys()));
     }
 
     static double cosine(float[] a, float[] b) {
@@ -155,7 +169,7 @@ final class RagEvalLectureSweep {
 
         List<Map<String, Object>> rows = new ArrayList<>();
         Map<String, Object> perQuery = new LinkedHashMap<>();
-        for (String chunker : List.of(Chunker.CHAR_V1, Chunker.SECTION_V1)) {
+        for (String chunker : List.of(Chunker.CHAR_V1, Chunker.SECTION_V1, Chunker.SLIDE_V1, SLIDE_1500)) {
             for (boolean ocr : new boolean[] {false, true}) {
                 Map<String, List<Chunk>> byFile = new LinkedHashMap<>();
                 for (var e : pages.entrySet()) {
@@ -186,7 +200,7 @@ final class RagEvalLectureSweep {
                     perQuery.put(chunker + "/" + (ocr ? "on" : "off") + "/" + scope, outcomes.stream()
                             .map(o -> Map.of("id", o.id(), "rank", o.rank(), "top1", RagEvalMain.round(o.top1(), 3)))
                             .toList());
-                    System.out.printf("%-11s ocr=%-3s %-4s chunks=%4d | R@1 %.3f R@3 %.3f R@5 %.3f MRR %.3f op@3 %.3f "
+                    System.out.printf("%-14s ocr=%-3s %-4s chunks=%4d | R@1 %.3f R@3 %.3f R@5 %.3f MRR %.3f op@3 %.3f "
                                     + "| ocr-only R@3 %.3f text R@3 %.3f | unans rejected %s/%s%n",
                             chunker, ocr ? "on" : "off", scope, pool.size(), row.get("recall@1"), row.get("recall@3"),
                             row.get("recall@5"), row.get("mrr@10"), row.get("operational@3"),

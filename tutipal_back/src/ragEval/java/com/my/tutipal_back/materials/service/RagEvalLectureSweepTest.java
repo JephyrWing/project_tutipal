@@ -43,6 +43,21 @@ class RagEvalLectureSweepTest {
         assertThat(RagEvalLectureSweep.hit(new RagEvalLectureSweep.Chunk("a.pdf", 7, "1.4 구조 (1/2)"), Q)).isFalse();
         assertThat(RagEvalLectureSweep.hit(new RagEvalLectureSweep.Chunk("a.pdf", 8, "다층신경망 MLP"), Q)).isFalse();
         assertThat(RagEvalLectureSweep.hit(new RagEvalLectureSweep.Chunk("b.pdf", 7, "다층신경망 MLP"), Q)).isFalse();
+        // slide-v1 chunks hold the slides they merged; a dropped page in between is not one of them
+        assertThat(RagEvalLectureSweep.hit(new RagEvalLectureSweep.Chunk("a.pdf", 6, List.of(6, 7), "다층신경망 MLP"), Q))
+                .isTrue();
+        assertThat(RagEvalLectureSweep.hit(new RagEvalLectureSweep.Chunk("a.pdf", 6, List.of(6, 8), "다층신경망 MLP"), Q))
+                .isFalse();
+    }
+
+    @Test
+    void slideChunksCarryTheirPageRangeAndTheEvalVariantLimit() {
+        List<AiClient.Page> pages = List.of(new AiClient.Page(7, "1. 구조 (1/2)\n" + "가".repeat(600)),
+                new AiClient.Page(8, "1. 구조 (2/2)\n" + "나".repeat(600)));
+        assertThat(RagEvalLectureSweep.chunks("a.pdf", pages, Chunker.SLIDE_V1))
+                .extracting(RagEvalLectureSweep.Chunk::pages).containsExactly(List.of(7), List.of(8));
+        assertThat(RagEvalLectureSweep.chunks("a.pdf", pages, RagEvalLectureSweep.SLIDE_1500))
+                .extracting(RagEvalLectureSweep.Chunk::pages).containsExactly(List.of(7, 8));
     }
 
     @Test

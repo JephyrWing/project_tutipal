@@ -79,6 +79,13 @@ class MaterialIndexWorkerChunkerTest {
         });
     }
 
+    @Test
+    void slideChunkerRecordsProvenance() {
+        List<Object[]> rows = index("slide-v1");
+
+        assertThat(rows).isNotEmpty().allSatisfy(row -> assertThat(row[6]).isEqualTo("slide-v1"));
+    }
+
     @SuppressWarnings("unchecked")
     private List<Object[]> index(String chunker) {
         Material material = mock(Material.class);

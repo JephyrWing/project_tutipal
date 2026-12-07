@@ -76,7 +76,8 @@ tutipal:
       # 0.5 필터 뒤 후보가 이보다 적으면 재순위화하지 않음
       min-candidates: 2
   materials:
-    # char800-v1 (기존 문단·800자) | section-v1 (제목 경로·문장 단위). 바꾸면 docs/RAG_REINDEX.md
+    # char800-v1 (기존 문단·800자) | section-v1 (제목 경로·문장 단위) | slide-v1 (강의 슬라이드: 같은 제목 슬라이드 묶기,
+    # 제목만 있는 쪽 버림, docs/RAG_LECTURE_EVAL.md 8절). 바꾸면 docs/RAG_REINDEX.md
     chunker: char800-v1
     # 그림 속 글 OCR (FastAPI /v1/ocr, AI 노드 비전 모델). 계약 3.2, 근거 docs/RAG_PDF_PREPROCESS_FINDINGS.md
     # 켜면 새로 인덱싱하는 PDF부터 적용된다. OCR은 GPU를 채팅과 같이 쓰므로 수업 시간에 대량 재인덱싱은 피한다.

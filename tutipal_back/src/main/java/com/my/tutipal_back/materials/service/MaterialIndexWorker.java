@@ -47,9 +47,9 @@ class MaterialIndexWorker {
                         MaterialPageOcr ocr, AiClient ai, AiSlots slots, JdbcTemplate jdbc, PlatformTransactionManager transactionManager,
                         SessionEvents events, ApplicationEventPublisher publisher,
                         @Value("${tutipal.materials.chunker:" + Chunker.CHAR_V1 + "}") String chunker) {
-        if (!Chunker.CHAR_V1.equals(chunker) && !Chunker.SECTION_V1.equals(chunker)) {
-            throw new IllegalArgumentException("tutipal.materials.chunker 는 " + Chunker.CHAR_V1 + " 또는 "
-                    + Chunker.SECTION_V1 + " 이어야 해요");
+        if (!Chunker.CHAR_V1.equals(chunker) && !Chunker.SECTION_V1.equals(chunker) && !Chunker.SLIDE_V1.equals(chunker)) {
+            throw new IllegalArgumentException("tutipal.materials.chunker 는 " + Chunker.CHAR_V1 + ", "
+                    + Chunker.SECTION_V1 + " 또는 " + Chunker.SLIDE_V1 + " 이어야 해요");
         }
         this.chunker = chunker;
         this.materials = materials;
@@ -170,6 +170,9 @@ class MaterialIndexWorker {
     private List<Chunker.Chunk> chunk(List<AiClient.Page> pages) {
         if (Chunker.SECTION_V1.equals(chunker)) {
             return Chunker.split(pages);
+        }
+        if (Chunker.SLIDE_V1.equals(chunker)) {
+            return SlideChunker.split(pages);
         }
         return pages.stream()
                 .flatMap(page -> Chunker.split(page.text(), CHUNK, OVERLAP).stream()
