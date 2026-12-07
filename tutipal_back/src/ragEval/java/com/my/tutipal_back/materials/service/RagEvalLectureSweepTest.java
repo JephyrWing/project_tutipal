@@ -54,9 +54,9 @@ class RagEvalLectureSweepTest {
     void slideChunksCarryTheirPageRangeAndTheEvalVariantLimit() {
         List<AiClient.Page> pages = List.of(new AiClient.Page(7, "1. 구조 (1/2)\n" + "가".repeat(600)),
                 new AiClient.Page(8, "1. 구조 (2/2)\n" + "나".repeat(600)));
-        assertThat(RagEvalLectureSweep.chunks("a.pdf", pages, Chunker.SLIDE_V1))
+        assertThat(RagEvalLectureSweep.chunks("a.pdf", pages, RagEvalLectureSweep.SLIDE_1000))
                 .extracting(RagEvalLectureSweep.Chunk::pages).containsExactly(List.of(7), List.of(8));
-        assertThat(RagEvalLectureSweep.chunks("a.pdf", pages, RagEvalLectureSweep.SLIDE_1500))
+        assertThat(RagEvalLectureSweep.chunks("a.pdf", pages, Chunker.SLIDE_V1))
                 .extracting(RagEvalLectureSweep.Chunk::pages).containsExactly(List.of(7, 8));
     }
 

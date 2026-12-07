@@ -85,8 +85,8 @@ class SlideChunkerTest {
 
     @Test
     void mergingStopsAtTheLimitAndEveryChunkKeepsItsHeader() {
-        String long1 = "가".repeat(600);
-        String long2 = "나".repeat(600);
+        String long1 = "가".repeat(800);
+        String long2 = "나".repeat(800);
         List<SlideChunker.Span> spans = SlideChunker.spans(List.of(
                 page(10, "10\n3. 예제 (1/2)\n" + long1),
                 page(11, "11\n3. 예제 (2/2)\n" + long2)));
@@ -96,14 +96,14 @@ class SlideChunkerTest {
         assertThat(spans).extracting(SlideChunker.Span::firstPage).containsExactly(10, 11);
 
         assertThat(SlideChunker.spans(List.of(page(10, "3. 예제 (1/2)\n" + long1), page(11, "3. 예제 (2/2)\n" + long2)),
-                1500)).singleElement().satisfies(s -> assertThat(s.pages()).containsExactly(10, 11));
+                2000)).singleElement().satisfies(s -> assertThat(s.pages()).containsExactly(10, 11));
     }
 
     @Test
     void aLongSlideIsCutWithinTheLimitAndEveryPieceKeepsItsHeader() {
         // one long paragraph, and many short ones: the overlap Chunker.split carries must still fit the limit
         String paragraph = "가".repeat(2500);
-        String lines = String.join("\n\n", Collections.nCopies(40, "신경망 학습은 손실을 줄이는 방향으로 가중치를 고친다."));
+        String lines = String.join("\n\n", Collections.nCopies(70, "신경망 학습은 손실을 줄이는 방향으로 가중치를 고친다."));
         for (String text : List.of(paragraph, lines)) {
             List<SlideChunker.Span> spans = SlideChunker.spans(List.of(page(12, "12\n4. 학습\n" + text)));
 

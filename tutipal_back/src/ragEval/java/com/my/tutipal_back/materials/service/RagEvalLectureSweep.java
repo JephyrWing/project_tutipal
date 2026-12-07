@@ -21,11 +21,11 @@ import com.my.tutipal_back.ai.client.AiClient;
 /**
  * Lecture-PDF retrieval with and without OCR text (docs/RAG_LECTURE_EVAL.md). Same pages, only the OCR column differs.
  * <pre>
- * lecture-eval [--split dev] [--chunkers char800-v1,slide-v1@1500,...] [--ollama-url http://127.0.0.1:11434]
+ * lecture-eval [--split dev] [--chunkers char800-v1,slide-v1,...] [--ollama-url http://127.0.0.1:11434]
  *     env RAG_LECTURE_QUERIES, RAG_PAGES_OUT, RAG_LECTURE_CACHE (embedding cache JSONL), RAG_LECTURE_OUT (result JSON)
  * </pre>
  * Conditions: ocr off/on x chunker char800-v1/section-v1/slide-v1 (exactly as MaterialIndexWorker chunks) x scope
- * file/pool, plus slide-v1@500/700/1500/2000/3000/max (same rules, other character limits; max = whole runs of the
+ * file/pool, plus slide-v1@500/700/1000/2000/3000/max (same rules, other limits than the production 1500; max = whole runs of the
  * same heading). A slide-v1 chunk hits when a gold page is one of
  * the slides it merged.
  * "file" searches only the query's own PDF (one class session holding that lecture); "pool" searches all 26 files.
@@ -38,10 +38,10 @@ final class RagEvalLectureSweep {
 
     static final double MIN_SIMILARITY = RagEvalSweep.MIN_SIMILARITY;
     static final String CACHE_MODEL = "ollama:bge-m3:1024";
-    /** slide-v1 with another limit than 1000 ("@max" = no limit): evaluation only, not production chunker names. */
-    static final String SLIDE_1500 = Chunker.SLIDE_V1 + "@1500";
+    /** slide-v1 with another limit than SlideChunker.MAX_CHARS ("@max" = no limit): evaluation only, not chunker names. */
+    static final String SLIDE_1000 = Chunker.SLIDE_V1 + "@1000";
     static final List<String> CHUNKERS = List.of(Chunker.CHAR_V1, Chunker.SECTION_V1, Chunker.SLIDE_V1 + "@500",
-            Chunker.SLIDE_V1 + "@700", Chunker.SLIDE_V1, SLIDE_1500, Chunker.SLIDE_V1 + "@2000",
+            Chunker.SLIDE_V1 + "@700", SLIDE_1000, Chunker.SLIDE_V1, Chunker.SLIDE_V1 + "@2000",
             Chunker.SLIDE_V1 + "@3000", Chunker.SLIDE_V1 + "@max");
 
     /** The character limit of a slide-v1 variant name. */

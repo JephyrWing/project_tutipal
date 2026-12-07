@@ -21,7 +21,8 @@ import com.my.tutipal_back.ai.client.AiClient;
  */
 final class SlideChunker {
 
-    static final int MAX_CHARS = 1000;
+    /** dev 측정에서 1500자에서 포화되고 더 작으면 1위 순위가 나빠졌다 (docs/RAG_LECTURE_EVAL.md 8.1절). */
+    static final int MAX_CHARS = 1500;
     /** 본문(제목 경로 제외)이 이보다 짧으면 조각을 만들지 않는다. Chunker 의 최소 길이와 같다. */
     static final int MIN_BODY_CHARS = 20;
     private static final int OVERLAP = 100;
