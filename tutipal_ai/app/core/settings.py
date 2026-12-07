@@ -164,3 +164,28 @@ def require_tracing_disabled() -> None:
             raise RuntimeError(f"{name} must be false: tracing would export request bodies")
     if _langsmith_tracing_enabled():
         raise RuntimeError("langsmith reports tracing enabled: tracing would export request bodies")
+
+
+@dataclass(frozen=True)
+class OcrSettings:
+    """/v1/ocr (docs/AI_WORKFLOW_CONTRACT.md 3.2). Empty model = MODEL_NAME, so OCR shares the loaded chat model."""
+
+    model: str = ""
+    num_predict: int = 1200
+    timeout_seconds: int = 120
+    # A page waits at most this long behind another page before 503 "ocr busy" (Spring then retries the material).
+    queue_timeout_seconds: int = 60
+
+
+def load_ocr_settings() -> OcrSettings:
+    """Never raises: an invalid number falls back to its default (with a warning naming the setting, not the value)."""
+    defaults = OcrSettings()
+    values = {}
+    for attr, name, low, high in (("num_predict", "OCR_NUM_PREDICT", 64, 4096),
+                                  ("timeout_seconds", "OCR_TIMEOUT_SECONDS", 10, 600),
+                                  ("queue_timeout_seconds", "OCR_QUEUE_TIMEOUT_SECONDS", 1, 600)):
+        try:
+            values[attr] = _bounded_int(name, getattr(defaults, attr), low, high)
+        except ValueError:
+            _log.warning("ocr setting %s invalid; using default", name)
+    return OcrSettings(model=_setting("OCR_MODEL"), **values)

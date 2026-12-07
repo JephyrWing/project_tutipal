@@ -60,3 +60,5 @@
 결론: **AI 노드의 `qwen3.5:4b` 비전 OCR을 쓴다.** 조건: num_ctx 8192 이상(또는 이미지 축소), `num_predict` 상한·`repeat_penalty`, think 끔, 같은 줄 반복 정리. PDFBox가 뽑은 글(제목 등)은 그대로 두고 OCR 글을 그 쪽에 덧붙인다. 대상은 글자가 적은 쪽(거의 빈 쪽·글자 0쪽) 우선, 큰 그림이 있는 쪽은 비용을 보고 넓힌다.
 
 비용 추정: 이번 표본 595쪽 중 거의 빈 쪽 278쪽 × 약 6초 ≈ 28분(GPU). 수업 하나 50쪽이면 수 분이라 업로드 뒤 비동기 인덱싱(`MaterialIndexWorker`)으로 감당할 수 있다. 실제 처리량은 구현 뒤 다시 잰다. 6쪽 표본이라 오독률 수치는 내지 않았다 — 평가 질의를 만든 뒤 검색 Recall로 비교한다.
+
+**구현 (2026-12-07)**: num_ctx를 늘리는 대신 쪽을 가로 1400px로 그려 이미지를 약 1.1~1.5k 토큰으로 줄였다(기본 문맥 그대로 → 채팅 모델 재적재 없음, 같은 6쪽에서 쪽당 2.8~5.8초, 잘림 없음). FastAPI `/v1/ocr`와 Spring `MaterialPageOcr`로 넣었고 기본은 꺼짐(`tutipal.materials.ocr.enabled=false`). 계약은 `docs/AI_WORKFLOW_CONTRACT.md` 3.2. 켜기 전에 4번 검증(평가 질의 → OCR 전후 Recall 비교)을 먼저 한다.

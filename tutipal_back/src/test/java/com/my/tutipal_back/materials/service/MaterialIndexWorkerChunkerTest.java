@@ -45,8 +45,13 @@ class MaterialIndexWorkerChunkerTest {
     private final PlatformTransactionManager tx = mock(PlatformTransactionManager.class);
     private final SessionEvents events = mock(SessionEvents.class);
 
+    private MaterialPageOcr disabledOcr() {
+        return new MaterialPageOcr(ai, slots, false, 40, 200, 1400);
+    }
+
     private MaterialIndexWorker worker(String chunker) {
-        return new MaterialIndexWorker(materials, objects, extractor, ai, slots, jdbc, tx, events, event -> { }, chunker);
+        return new MaterialIndexWorker(materials, objects, extractor, disabledOcr(), ai, slots, jdbc, tx, events, event -> { },
+                chunker);
     }
 
     @ParameterizedTest

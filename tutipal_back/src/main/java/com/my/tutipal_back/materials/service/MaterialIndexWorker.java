@@ -33,6 +33,7 @@ class MaterialIndexWorker {
     private final MaterialRepository materials;
     private final MaterialObjectStore objects;
     private final MaterialTextExtractor extractor;
+    private final MaterialPageOcr ocr;
     private final AiClient ai;
     private final AiSlots slots;
     private final JdbcTemplate jdbc;
@@ -43,7 +44,7 @@ class MaterialIndexWorker {
     private final String chunker;
 
     MaterialIndexWorker(MaterialRepository materials, MaterialObjectStore objects, MaterialTextExtractor extractor,
-                        AiClient ai, AiSlots slots, JdbcTemplate jdbc, PlatformTransactionManager transactionManager,
+                        MaterialPageOcr ocr, AiClient ai, AiSlots slots, JdbcTemplate jdbc, PlatformTransactionManager transactionManager,
                         SessionEvents events, ApplicationEventPublisher publisher,
                         @Value("${tutipal.materials.chunker:" + Chunker.CHAR_V1 + "}") String chunker) {
         if (!Chunker.CHAR_V1.equals(chunker) && !Chunker.SECTION_V1.equals(chunker)) {
@@ -54,6 +55,7 @@ class MaterialIndexWorker {
         this.materials = materials;
         this.objects = objects;
         this.extractor = extractor;
+        this.ocr = ocr;
         this.ai = ai;
         this.slots = slots;
         this.jdbc = jdbc;
@@ -108,12 +110,20 @@ class MaterialIndexWorker {
             };
         }
 
-        List<Chunker.Chunk> chunks;
+        List<AiClient.Page> pages;
         try {
-            chunks = chunk(extractor.extract(material.getFilename(), data));
+            pages = extractor.extract(material.getFilename(), data);
         } catch (MaterialTextExtractor.InvalidPdf e) {
             return fail(material, e.getMessage(), false);
         }
+        try {
+            // 그림 속 글 (tutipal.materials.ocr.enabled). AI 노드가 바쁘거나 꺼져 있으면 임베딩 장애처럼 다시 시도한다.
+            pages = ocr.apply(material.getFilename(), data, pages);
+        } catch (AiUnavailableException e) {
+            log.warn("material ocr failed: id={} {}", id, e.getClass().getSimpleName());
+            return retryOrFail(material, "그림 속 글자를 읽지 못했어요. 잠시 후 다시 시도해 주세요");
+        }
+        List<Chunker.Chunk> chunks = chunk(pages);
         if (chunks.isEmpty()) {
             return fail(material, "글자를 찾지 못했어요. 텍스트가 있는 파일을 올려 주세요", false);
         }
