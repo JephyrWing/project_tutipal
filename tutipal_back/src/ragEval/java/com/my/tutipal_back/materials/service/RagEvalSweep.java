@@ -341,7 +341,7 @@ final class RagEvalSweep {
 
     // ---- embeddings straight from Ollama ----
 
-    private static List<float[]> ollamaEmbed(HttpClient http, String url, String ollamaModel, List<String> texts)
+    static List<float[]> ollamaEmbed(HttpClient http, String url, String ollamaModel, List<String> texts)
             throws IOException, InterruptedException {
         String body = RagEvalMain.JSON.writeValueAsString(Map.of("model", ollamaModel, "input", texts));
         HttpRequest req = HttpRequest.newBuilder(URI.create(url + "/api/embed")).timeout(Duration.ofMinutes(5))

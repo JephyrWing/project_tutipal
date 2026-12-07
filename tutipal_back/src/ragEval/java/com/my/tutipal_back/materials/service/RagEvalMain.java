@@ -42,6 +42,7 @@ import tools.jackson.databind.json.JsonMapper;
  * profile --dir DIR [--out DIR]                 extraction/chunking profile of real material files (local only)
  * pages  --dir DIR --out DIR [--ocr-url URL --key K]  page text (+ production OCR) of real material files (local only)
  * lecture-check --queries FILE --pages DIR     lecture-PDF query set checks + need-OCR counts (no network)
+ * lecture-eval [--split dev]                    lecture-PDF retrieval, OCR off/on x chunker x scope (local Ollama)
  * graph-extract --chunker C [--model qwen3.5:4b --base-url URL]  entity/relation extraction cache (local Ollama)
  * </pre>
  * Embeddings are cached in build/rag-eval/cache keyed by (chunker, model, sha256(text)); search never calls the
@@ -79,6 +80,7 @@ public final class RagEvalMain {
             case "profile" -> RagEvalProfile.run(args);
             case "pages" -> RagEvalPages.run(args);
             case "lecture-check" -> RagEvalLecture.check(args);
+            case "lecture-eval" -> RagEvalLectureSweep.run(args);
             case "check-gold" -> RagEvalGoldCheck.run(args);
             case "extract" -> RagEvalGoldCheck.extract(args);
             default -> throw new IllegalArgumentException("unknown command " + argv[0]);
