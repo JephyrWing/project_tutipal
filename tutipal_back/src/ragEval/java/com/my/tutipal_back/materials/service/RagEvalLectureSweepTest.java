@@ -61,6 +61,20 @@ class RagEvalLectureSweepTest {
     }
 
     @Test
+    void slideLimitsByVariantName() {
+        assertThat(RagEvalLectureSweep.slideLimit(Chunker.SLIDE_V1)).isEqualTo(SlideChunker.MAX_CHARS);
+        assertThat(RagEvalLectureSweep.slideLimit("slide-v1@700")).isEqualTo(700);
+        assertThat(RagEvalLectureSweep.slideLimit("slide-v1@max")).isGreaterThan(1_000_000);
+        // no limit: a whole run of the same heading is one chunk, however long
+        List<AiClient.Page> run = List.of(new AiClient.Page(1, "1. 구조 (1/3)\n" + "가".repeat(2000)),
+                new AiClient.Page(2, "1. 구조 (2/3)\n" + "나".repeat(2000)),
+                new AiClient.Page(3, "1. 구조 (3/3)\n" + "다".repeat(2000)));
+        assertThat(RagEvalLectureSweep.chunks("a.pdf", run, "slide-v1@max"))
+                .extracting(RagEvalLectureSweep.Chunk::pages).containsExactly(List.of(1, 2, 3));
+        assertThat(RagEvalLectureSweep.CHUNKERS).contains("slide-v1@500", "slide-v1", "slide-v1@max");
+    }
+
+    @Test
     void rankAndSimilarityOfTheFirstHit() {
         List<RagEvalLectureSweep.Chunk> pool = List.of(
                 new RagEvalLectureSweep.Chunk("a.pdf", 7, "1.4 구조"),           // closest, but only the title

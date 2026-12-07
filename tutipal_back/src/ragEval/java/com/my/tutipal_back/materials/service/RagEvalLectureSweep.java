@@ -21,11 +21,12 @@ import com.my.tutipal_back.ai.client.AiClient;
 /**
  * Lecture-PDF retrieval with and without OCR text (docs/RAG_LECTURE_EVAL.md). Same pages, only the OCR column differs.
  * <pre>
- * lecture-eval [--split dev] [--ollama-url http://127.0.0.1:11434]
+ * lecture-eval [--split dev] [--chunkers char800-v1,slide-v1@1500,...] [--ollama-url http://127.0.0.1:11434]
  *     env RAG_LECTURE_QUERIES, RAG_PAGES_OUT, RAG_LECTURE_CACHE (embedding cache JSONL), RAG_LECTURE_OUT (result JSON)
  * </pre>
  * Conditions: ocr off/on x chunker char800-v1/section-v1/slide-v1 (exactly as MaterialIndexWorker chunks) x scope
- * file/pool, plus slide-v1@1500 (same rules, 1500-character limit). A slide-v1 chunk hits when a gold page is one of
+ * file/pool, plus slide-v1@500/700/1500/2000/3000/max (same rules, other character limits; max = whole runs of the
+ * same heading). A slide-v1 chunk hits when a gold page is one of
  * the slides it merged.
  * "file" searches only the query's own PDF (one class session holding that lecture); "pool" searches all 26 files.
  * Ranking is exact cosine (bge-m3 via Ollama /api/embed, the vectors FastAPI passes through). A query is hit at rank r
@@ -37,8 +38,20 @@ final class RagEvalLectureSweep {
 
     static final double MIN_SIMILARITY = RagEvalSweep.MIN_SIMILARITY;
     static final String CACHE_MODEL = "ollama:bge-m3:1024";
-    /** slide-v1 with a 1500-character limit instead of 1000: evaluation only, not a production chunker name. */
+    /** slide-v1 with another limit than 1000 ("@max" = no limit): evaluation only, not production chunker names. */
     static final String SLIDE_1500 = Chunker.SLIDE_V1 + "@1500";
+    static final List<String> CHUNKERS = List.of(Chunker.CHAR_V1, Chunker.SECTION_V1, Chunker.SLIDE_V1 + "@500",
+            Chunker.SLIDE_V1 + "@700", Chunker.SLIDE_V1, SLIDE_1500, Chunker.SLIDE_V1 + "@2000",
+            Chunker.SLIDE_V1 + "@3000", Chunker.SLIDE_V1 + "@max");
+
+    /** The character limit of a slide-v1 variant name. */
+    static int slideLimit(String chunker) {
+        if (chunker.equals(Chunker.SLIDE_V1)) {
+            return SlideChunker.MAX_CHARS;
+        }
+        String limit = chunker.substring(Chunker.SLIDE_V1.length() + 1);
+        return limit.equals("max") ? Integer.MAX_VALUE / 4 : Integer.parseInt(limit);
+    }
 
     /** pages: the pages whose text is in the chunk (one for char800/section, the contributing slides for slide-v1). */
     record Chunk(String file, int page, List<Integer> pages, String content) {
@@ -66,9 +79,7 @@ final class RagEvalLectureSweep {
     /** MaterialIndexWorker.chunk for one file. */
     static List<Chunk> chunks(String file, List<AiClient.Page> pages, String chunker) {
         if (chunker.startsWith(Chunker.SLIDE_V1)) {
-            int max = chunker.equals(Chunker.SLIDE_V1) ? SlideChunker.MAX_CHARS
-                    : Integer.parseInt(chunker.substring(Chunker.SLIDE_V1.length() + 1));
-            return SlideChunker.spans(pages, max).stream()
+            return SlideChunker.spans(pages, slideLimit(chunker)).stream()
                     .map(s -> new Chunk(file, s.firstPage(), s.pages(), s.content())).toList();
         }
         List<Chunker.Chunk> made = Chunker.SECTION_V1.equals(chunker) ? Chunker.split(pages)
@@ -152,8 +163,18 @@ final class RagEvalLectureSweep {
         Path pagesDir = Path.of(RagEvalProfile.option(args, "pages", "RAG_PAGES_OUT", null));
         Path cacheFile = Path.of(RagEvalProfile.option(args, "cache", "RAG_LECTURE_CACHE", null));
         Path outFile = Path.of(RagEvalProfile.option(args, "out", "RAG_LECTURE_OUT", null));
+        List<String> chunkers = args.containsKey("chunkers") ? List.of(args.get("chunkers").split(",")) : CHUNKERS;
+        for (String chunker : chunkers) {
+            if (!CHUNKERS.contains(chunker)) {
+                throw new IllegalArgumentException("--chunkers: one of " + CHUNKERS);
+            }
+        }
         if (!RagEvalLecture.SPLITS.contains(split)) {
             throw new IllegalArgumentException("--split must be dev or sealed");
+        }
+        if ("sealed".equals(split) && !args.containsKey("chunkers")) {
+            // sealed is measured once with the settings chosen on dev, never swept
+            throw new IllegalArgumentException("--split sealed needs --chunkers (the settings chosen on dev)");
         }
         List<RagEvalLecture.Query> all = RagEvalLecture.queries(queriesFile);
         Map<String, Map<Integer, RagEvalLecture.Page>> pages = RagEvalLecture.pages(pagesDir);
@@ -169,7 +190,7 @@ final class RagEvalLectureSweep {
 
         List<Map<String, Object>> rows = new ArrayList<>();
         Map<String, Object> perQuery = new LinkedHashMap<>();
-        for (String chunker : List.of(Chunker.CHAR_V1, Chunker.SECTION_V1, Chunker.SLIDE_V1, SLIDE_1500)) {
+        for (String chunker : chunkers) {
             for (boolean ocr : new boolean[] {false, true}) {
                 Map<String, List<Chunk>> byFile = new LinkedHashMap<>();
                 for (var e : pages.entrySet()) {
@@ -200,7 +221,7 @@ final class RagEvalLectureSweep {
                     perQuery.put(chunker + "/" + (ocr ? "on" : "off") + "/" + scope, outcomes.stream()
                             .map(o -> Map.of("id", o.id(), "rank", o.rank(), "top1", RagEvalMain.round(o.top1(), 3)))
                             .toList());
-                    System.out.printf("%-14s ocr=%-3s %-4s chunks=%4d | R@1 %.3f R@3 %.3f R@5 %.3f MRR %.3f op@3 %.3f "
+                    System.out.printf("%-15s ocr=%-3s %-4s chunks=%4d | R@1 %.3f R@3 %.3f R@5 %.3f MRR %.3f op@3 %.3f "
                                     + "| ocr-only R@3 %.3f text R@3 %.3f | unans rejected %s/%s%n",
                             chunker, ocr ? "on" : "off", scope, pool.size(), row.get("recall@1"), row.get("recall@3"),
                             row.get("recall@5"), row.get("mrr@10"), row.get("operational@3"),
