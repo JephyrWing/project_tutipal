@@ -35,4 +35,14 @@ class AiNodeEnvBindingTest {
         assertThat(binder.bind("tutipal.rag.rerank.timeout", Duration.class).get()).isEqualTo(Duration.ofSeconds(5));
         assertThat(binder.bind("app.focus.predict-timeout", Duration.class).get()).isEqualTo(Duration.ofSeconds(7));
     }
+
+    @Test
+    void composePassesTheOcrSwitchUnderTheNameSpringBinds() throws Exception {
+        Binder binder = binder(Map.of("TUTIPAL_MATERIALS_OCR_ENABLED", "true"));
+        assertThat(binder.bind("tutipal.materials.ocr.enabled", Boolean.class).get()).isTrue();
+
+        // the backend container only sees the variables compose lists, so .env.prod alone would not turn OCR on
+        String compose = java.nio.file.Files.readString(java.nio.file.Path.of("../infra/docker-compose.prod.yml"));
+        assertThat(compose).contains("TUTIPAL_MATERIALS_OCR_ENABLED: ${TUTIPAL_MATERIALS_OCR_ENABLED:-false}");
+    }
 }

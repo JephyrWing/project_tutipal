@@ -77,9 +77,14 @@ public class MaterialPageOcr {
         return (int) LETTER.matcher(text).results().count();
     }
 
+    /** 이 자료를 인덱싱할 때 OCR 을 쓰는지 (켜져 있고 PDF). 작업자는 이런 자료의 일시 장애를 길게 다시 시도한다. */
+    public boolean appliesTo(String filename) {
+        return enabled && filename.toLowerCase(Locale.ROOT).endsWith(".pdf");
+    }
+
     /** 꺼져 있거나 PDF 가 아니면 pages 를 그대로 돌려준다. 순서와 쪽 번호는 바뀌지 않는다. */
     public List<AiClient.Page> apply(String filename, byte[] data, List<AiClient.Page> pages) {
-        if (!enabled || !filename.toLowerCase(Locale.ROOT).endsWith(".pdf")) {
+        if (!appliesTo(filename)) {
             return pages;
         }
         List<Integer> targets = new ArrayList<>();

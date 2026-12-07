@@ -29,6 +29,12 @@ class MaterialIndexWorker {
     private static final int OVERLAP = 100;
     private static final int BATCH = 32;
     private static final List<Integer> RETRY_DELAYS_SECONDS = List.of(10, 30);
+    /**
+     * OCR 은 AI 노드 GPU 를 채점 모델(평가·학습, 한 번에 20~30분)과 같이 쓴다. 비전 모델이 못 올라오면 시간 초과가 나므로
+     * OCR 을 쓰는 자료(켜져 있고 PDF)는 일시 장애(OCR·임베딩·저장소)를 모두 몇 분 단위로 약 50분 동안 다시 시도한다
+     * (docs/RAG_LECTURE_EVAL.md 6절). 다시 시도 횟수는 하나로 세므로 일정도 자료마다 하나다. 그래도 안 되면 다시 시도 가능한 실패.
+     */
+    static final List<Integer> OCR_RETRY_DELAYS_SECONDS = List.of(60, 300, 900, 1800);
 
     private final MaterialRepository materials;
     private final MaterialObjectStore objects;
@@ -117,7 +123,7 @@ class MaterialIndexWorker {
             return fail(material, e.getMessage(), false);
         }
         try {
-            // 그림 속 글 (tutipal.materials.ocr.enabled). AI 노드가 바쁘거나 꺼져 있으면 임베딩 장애처럼 다시 시도한다.
+            // 그림 속 글 (tutipal.materials.ocr.enabled). AI 노드가 바쁘거나 꺼져 있으면 몇 분 단위로 다시 시도한다.
             pages = ocr.apply(material.getFilename(), data, pages);
         } catch (AiUnavailableException e) {
             log.warn("material ocr failed: id={} {}", id, e.getClass().getSimpleName());
@@ -197,12 +203,14 @@ class MaterialIndexWorker {
         return new AiClient.EmbedResponse(model, vectors);
     }
 
+    /** 다시 시도 횟수는 실패 종류와 관계없이 하나로 센다. 이미 일정만큼 다시 시도했으면 다시 시도 가능한 실패로 끝낸다. */
     private Long retryOrFail(Material material, String error) {
         if (Thread.currentThread().isInterrupted()) {
             return null;
         }
+        List<Integer> delays = ocr.appliesTo(material.getFilename()) ? OCR_RETRY_DELAYS_SECONDS : RETRY_DELAYS_SECONDS;
         int retries = material.getIndexRetryCount();
-        if (retries == RETRY_DELAYS_SECONDS.size()) {
+        if (retries >= delays.size()) {
             return fail(material, error, true);
         }
         jdbc.update("""
@@ -211,7 +219,7 @@ class MaterialIndexWorker {
                     index_retry_at = statement_timestamp() + make_interval(secs => ?),
                     updated_at = statement_timestamp()
                 WHERE id = ? AND status = 'PROCESSING' AND hidden_at IS NULL
-                """, RETRY_DELAYS_SECONDS.get(retries), material.getId());
+                """, delays.get(retries), material.getId());
         return null;
     }
 
