@@ -12,7 +12,7 @@
 | 출처 격리 | 검색은 계속 같은 수업(`session_id`) + 같은 `embedding_model` + `materials.indexed_at IS NOT NULL` 조건으로만 한다 |
 | 다시 인덱싱 표시 | `materials.status`를 `PROCESSING`으로 바꾼다. `indexed_at`은 지우지 않으므로 교체 전까지 기존 조각이 그대로 검색된다 |
 | 교체 | `MaterialIndexWorker`가 한 트랜잭션에서 자료를 `DONE`으로 바꾸고 `DELETE` → 새 조각 `INSERT`를 한다. 실패하면 롤백되어 기존 조각이 남는다 |
-| 실패 | 일시 장애는 10초·30초 뒤 다시 시도한다. OCR을 쓰는 자료(5절, 켜져 있고 PDF)는 1분·5분·15분·30분 뒤 다시 시도한다. 그래도 실패하면 그래도 실패하면 `FAILED`(`index_retryable=true`). 이때도 기존 조각과 `indexed_at`은 남아 검색된다 |
+| 실패 | 일시 장애는 10초·30초 뒤 다시 시도한다. OCR을 쓰는 자료(5절, 켜져 있고 PDF)는 1분·5분·15분·30분 뒤 다시 시도한다. 그래도 실패하면 `FAILED`(`index_retryable=true`). 이때도 기존 조각과 `indexed_at`은 남아 검색된다 |
 | 부하 | 작업자는 1초마다 최대 32개 자료를 순서대로 처리하고 임베딩은 AI 슬롯(`app.ai.max-concurrent`)을 같이 쓴다. 수업 시간에는 피한다 |
 
 ## 2. 절차
@@ -99,7 +99,6 @@
    ```
 
    - 실패한 PDF의 `error`가 "그림 속 글자를 읽지 못했어요"로 시작하면 OCR 문제다(뒤에 안내 문구가 붙는다).
-
    - `PROCESSING`이 남아 있으면 기다린다(OCR 재시도는 최대 약 50분).
    - 실패한 자료는 GPU가 한가할 때 자료별로 다시 시도한다(`POST /api/materials/{id}/index`).
    - 실패해도 기존 조각은 남아 검색된다.
