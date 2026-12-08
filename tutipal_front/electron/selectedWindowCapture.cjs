@@ -1,5 +1,12 @@
-const { BrowserWindow, desktopCapturer, session, webContents } = require('electron')
+const { BrowserWindow, desktopCapturer, protocol, session, webContents } = require('electron')
+const { readFileSync } = require('node:fs')
 const path = require('node:path')
+
+// Packaged apps keep file:// privileges disabled. Register before app.ready;
+// only the isolated capture session serves these two bundled, trusted files.
+const CAPTURE_SCHEME = 'tutipal-capture'
+const CAPTURE_ORIGIN = `${CAPTURE_SCHEME}://local/`
+protocol.registerSchemesAsPrivileged([{ scheme: CAPTURE_SCHEME, privileges: { standard: true, secure: true } }])
 
 // Separate in-memory session: never replace the help-sharing display-media handler.
 let captureSession
@@ -11,7 +18,17 @@ function cancelCapture(kind) {
 async function captureWindow(sourceId, kind = 'analysis') {
   if (active) throw new Error('화면을 확인하고 있어요. 잠시 후 다시 시도해 주세요.')
   if (typeof sourceId !== 'string' || !sourceId.startsWith('window:')) throw new Error('창을 다시 선택해 주세요.')
-  captureSession ??= session.fromPartition('screen-analysis-capture', { cache: false })
+  if (!captureSession) {
+    captureSession = session.fromPartition('screen-analysis-capture', { cache: false })
+    captureSession.protocol.handle(CAPTURE_SCHEME, request => {
+      const resource = request.url === `${CAPTURE_ORIGIN}screenCapture.html` ? ['screenCapture.html', 'text/html; charset=utf-8']
+        : request.url === `${CAPTURE_ORIGIN}screenCapture.js` ? ['screenCapture.js', 'text/javascript; charset=utf-8'] : null
+      if (request.method !== 'GET' || !resource) return new Response(null, { status: 404 })
+      return new Response(readFileSync(path.join(__dirname, resource[0])), {
+        headers: { 'Content-Type': resource[1], 'X-Content-Type-Options': 'nosniff' },
+      })
+    })
+  }
   const win = new BrowserWindow({ show: false, width: 160, height: 120,
     webPreferences: { session: captureSession, sandbox: true, contextIsolation: true,
       nodeIntegration: false, webSecurity: true, backgroundThrottling: false } })
@@ -38,7 +55,7 @@ async function captureWindow(sourceId, kind = 'analysis') {
   try {
     timer = setTimeout(task.cancel, 10000)
     return await Promise.race([cancelled, (async () => {
-      await win.loadFile(path.join(__dirname, 'screenCapture.html'))
+      await win.loadURL(`${CAPTURE_ORIGIN}screenCapture.html`)
       return await win.webContents.executeJavaScript('captureOneFrame()', true)
     })()])
   } finally {
