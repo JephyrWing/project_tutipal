@@ -50,11 +50,22 @@ EC2 보안 그룹의 22/tcp는 `ENABLE_CD` 전까지 관리자 IP `/32`만 허�
 
 서버에는 Docker Engine, Compose plugin, SSH 및 `tar`가 필요하다. SSH 사용자는 `sudo` 없이 Docker를 실행할 수 있어야 한다(`docker` 그룹). 이 작업이 서버 권한을 자동 변경하지는 않는다.
 
-서버의 `~/app/infra/.env.prod`를 직접 만들고 실제 값을 넣는다. workflow는 이 비밀 파일을 전송하거나 덮어쓰지 않는다. `CLOUDFLARED_IMAGE`는 아직 `latest`이며 고정은 별도 작업으로 미뤘다(6장 확인 명령 참고). S3 버킷 생성·권한 부여, Cloudflare hostname/Tunnel, WebRTC 방화벽·NAT·TURN 준비는 별도다.
+서버의 `~/app/infra/.env.prod`를 직접 만들고 실제 값을 넣은 뒤 `chmod 600 ~/app/infra/.env.prod`로 배포 사용자만 읽게 한다(`deploy.sh`는 권한이 더 넓으면 경고만 하고 계속한다). workflow는 이 비밀 파일을 전송하거나 덮어쓰지 않는다. `CLOUDFLARED_IMAGE`는 아직 `latest`이며 고정은 별도 작업으로 미뤘다(6장 확인 명령 참고). S3 버킷 생성·권한 부여, Cloudflare hostname/Tunnel, WebRTC 방화벽·NAT·TURN 준비는 별도다.
 
 `main`에 들어온 코드로 먼저 CI를 수행한 뒤 이미지에 `latest`와 커밋 SHA 태그를 붙인다. 배포에는 SHA를 사용하고 동일 커밋의 Compose/배포 스크립트를 업로드한다. 서버에서는 `pull` 후 `up --wait`로 컨테이너 준비 상태를 확인한다. 실패 시 workflow는 실패로 끝나며 자동 DB 롤백은 하지 않는다. 대신 `deploy.sh`는 앱 컨테이너를 바꾸기 전에 매번 DB를 `~/backups/tutipal-<시각>-pre-<태그 12자>.dump`(pg_dump custom 형식)로 백업하고 최근 10개만 남긴다. 태그는 환경변수 `IMAGE_TAG`, 없으면 `.env.prod`의 `IMAGE_TAG`이며 영문·숫자·`._-` 외 문자는 `_`로 바꾼다. DB 컨테이너가 멈춰 있으면 지금 이미지 그대로 먼저 켜고(`up --no-recreate --wait tutipal-db`), 컨테이너가 없으면 만든 뒤 백업한다. 그래서 데이터 볼륨이 있는데 백업 없이 새 Flyway 마이그레이션이 도는 일은 없다. DB가 뜨지 않거나 백업이 실패하면 배포를 멈춘다. 만든 지 7일 넘었고 컨테이너가 쓰지 않는 이미지는 디스크 확보를 위해 지운다(`docker image prune -af --filter until=168h`). 레지스트리 이미지는 다시 pull하면 되지만, 서버에서 직접 빌드한 `local/...` 이미지는 이때 지워져 그 SHA로 롤백할 수 없으므로 다시 빌드해야 한다.
 
 CD는 해당 실행의 `IMAGE_REGISTRY`·SHA를 환경변수로 전달하므로 `.env.prod`의 값보다 우선한다. 이후 호스트에서 수동 `up`을 할 때도 원하는 SHA를 지정하거나 `.env.prod`의 `IMAGE_TAG`를 갱신해야 한다. 단순 재시작은 `docker compose ... restart`를 사용한다. DB 스키마는 어느 방식으로도 되돌아가지 않으므로 필요하면 백업 dump를 `pg_restore`로 복원한다. 컨테이너 Tunnel을 쓰면 아래 명령에 `--profile cloudflare`(deploy.sh는 `ENABLE_CLOUDFLARE=true`)를 붙인다.
+
+**재시작·백업·비밀값 운영 점검 (PT-59)**
+
+- **재시작과 env 변경**: `restart`는 컨테이너를 그대로 다시 켜므로 `.env.prod`를 바꾼 값은 반영되지 않는다. 값을 바꿨으면 `docker compose --env-file infra/.env.prod -f infra/docker-compose.prod.yml up -d --wait <서비스>`로 다시 만든다. backend 재시작·재생성은 메모리 세션(Redis 없음)을 모두 지우므로 **모든 사용자가 다시 로그인**하고, 열려 있던 STOMP·LiveKit 중계도 끊긴다. 화면은 다시 로그인한 뒤 Spring 승인부터 다시 받는다. 수업·시연 시간에는 재시작·배포하지 않는다.
+- **백업 위치**: `deploy.sh` 백업은 같은 서버의 `~/backups`(700, 파일 600)에 최근 10개만 남는다. 서버 밖 사본은 자동으로 만들지 않으며, 서버 디스크가 사라지면 함께 사라진다. dump에는 운영 개인정보가 들어 있으므로 Git·Jira·Drive·채팅에 올리지 않는다. 격리 복원 리허설과 배포 실패 복구 절차는 PT-108에서 다룬다.
+- **수동 경로**: `IMAGE_REGISTRY=local` 수동 `up`과 `restart`는 백업을 만들지 않는다. 새 SHA(새 Flyway 마이그레이션 가능)를 수동으로 띄우기 전에는 위 `deploy.sh`와 같은 `pg_dump -Fc`를 먼저 남긴다.
+- **비밀값 교체**: 비밀값은 서버 `.env.prod`(600)에만 두고 Git·이미지·앱 패키지·`VITE_` 변수에 넣지 않는다(6장 확인 명령). 교체할 때는 함께 쓰는 쪽을 같이 바꾼다.
+  - `LIVEKIT_API_KEY`·`LIVEKIT_API_SECRET`: livekit과 backend가 같은 값을 써야 하므로 둘을 함께 `up -d`로 다시 만든다. 진행 중 수업의 LiveKit 연결은 끊긴다.
+  - `AI_INTERNAL_KEY`: EC2 `.env.prod`와 PC AI 노드 `infra/.env.ai-node`를 같은 값으로 바꾸고 양쪽을 다시 만든다.
+  - `DB_PW`: Postgres는 빈 볼륨을 처음 만들 때만 `POSTGRES_PASSWORD`를 읽는다. 먼저 DB 안에서 `ALTER ROLE ... PASSWORD`로 바꾼 뒤 `.env.prod`를 고치고 backend를 다시 만든다. 순서를 바꾸면 backend가 DB에 접속하지 못한다.
+  - 소셜 로그인·S3·Cloudflare·모델 제공자 값은 각 콘솔에서 새 값을 만든 뒤 `.env.prod`를 고치고 backend(또는 해당 서비스)를 다시 만든 다음 이전 값을 폐기한다.
 
 이전 버전으로 되돌리기 — GHCR 이미지(CD 사용 시):
 

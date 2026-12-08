@@ -35,6 +35,11 @@ services:
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
       OPENAI_MAX_COMPLETION_TOKENS: ${OPENAI_MAX_COMPLETION_TOKENS:-4096}
       EMBEDDING_DIMENSIONS: "1024"
+      # PDF page OCR /v1/ocr (docs/AI_WORKFLOW_CONTRACT.md 3.2). Empty model = MODEL_NAME (qwen3.5:4b reads images)
+      OCR_MODEL: ${OCR_MODEL:-}
+      OCR_TIMEOUT_SECONDS: ${OCR_TIMEOUT_SECONDS:-120}
+      OCR_QUEUE_TIMEOUT_SECONDS: ${OCR_QUEUE_TIMEOUT_SECONDS:-60}
+      OCR_NUM_PREDICT: ${OCR_NUM_PREDICT:-1200}
       # PT-86 /v1/rerank (model is baked into the image; off by default, Spring flag is separate)
       RERANK_ENABLED: ${RERANK_ENABLED:-false}
       RERANK_THREADS: ${RERANK_THREADS:-2}

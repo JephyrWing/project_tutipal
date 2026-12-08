@@ -555,8 +555,9 @@ class MaterialReconciliationPostgresTest {
     private MaterialIndexWorker worker() {
         var ai = mock(AiClient.class);
         doReturn(new AiClient.EmbedResponse(MODEL, List.of(VECTOR))).when(ai).embedWithModel(anyList());
-        return new MaterialIndexWorker(materials, objects, extractor, ai, new AiSlots(1, Duration.ofSeconds(1)),
-                jdbc, transactions, events, event -> { }, Chunker.CHAR_V1);
+        AiSlots slots = new AiSlots(1, Duration.ofSeconds(1));
+        return new MaterialIndexWorker(materials, objects, extractor, new MaterialPageOcr(ai, slots, false, 40, 200, 1400),
+                ai, slots, jdbc, transactions, events, event -> { }, Chunker.CHAR_V1);
     }
 
     private long upload(long session) {

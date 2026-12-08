@@ -175,3 +175,39 @@ async def available_models(settings: ModelSettings, *, report_embedding_outage: 
 
 def model_present(names: set[str], name: str) -> bool:
     return name in names or f"{name}:latest" in names
+
+
+# /v1/ocr: one non-streaming vision call. The answer is one page of text, so 2 MB is far beyond any real reply.
+VISION_RESPONSE_LIMIT = 2_000_000
+
+
+async def vision_once(settings: ModelSettings, model: str, prompt: str, image: str,
+                      options: dict) -> tuple[str, bool]:
+    """Returns (text, cut_off). cut_off is True when the model stopped at num_predict instead of finishing.
+
+    No num_ctx in options: a different context size would make Ollama reload the model chat is using.
+    think is always false (a hidden thinking pass would spend the output budget before any text).
+    """
+    payload = {"model": model, "stream": False, "think": False, "options": options,
+               "messages": [{"role": "user", "content": prompt, "images": [image]}]}
+    async with httpx.AsyncClient(timeout=TIMEOUT, trust_env=False) as client:
+        async with client.stream("POST", f"{_base_url(settings)}/api/chat", json=payload) as response:
+            if response.status_code != 200:
+                raise ModelUnavailable("model rejected request")
+            raw = bytearray()
+            async for part in response.aiter_bytes():
+                raw.extend(part)
+                if len(raw) > VISION_RESPONSE_LIMIT:
+                    raise ModelUnavailable("model response too large")
+    try:
+        body = json.loads(raw)
+        if not isinstance(body, dict) or body.get("done") is not True:
+            # A reply that never finished (no done, or done false) may hold only part of the page.
+            raise ValueError("unfinished response")
+        message = body.get("message")
+        text = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(text, str):
+            raise ValueError("missing content")
+    except (ValueError, TypeError) as error:
+        raise ModelUnavailable("invalid model response") from error
+    return text, body.get("done_reason") == "length"

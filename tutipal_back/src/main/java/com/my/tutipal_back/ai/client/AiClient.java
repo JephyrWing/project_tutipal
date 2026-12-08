@@ -6,6 +6,7 @@ import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -159,6 +160,37 @@ public class AiClient {
             throw new AiUnavailableException(e.getStatusCode().value() == 503 && headers != null
                     && "transient".equals(headers.getFirst("X-Embedding-Failure")));
         } catch (RestClientException e) {
+            throw new AiUnavailableException();
+        }
+    }
+
+    /** POST /v1/ocr 결과 (계약 3.2). model 은 "ollama:<모델>", truncated 면 그 쪽 글자가 더 있을 수 있다. */
+    public record OcrResult(String model, String text, boolean truncated) {
+    }
+
+    private record OcrBody(String image) {
+    }
+
+    /** FastAPI 가 한 쪽 결과를 이 길이(MAX_TEXT_CHARS 8000)로 자른다. 넘으면 계약 위반 응답으로 본다. */
+    private static final int OCR_MAX_TEXT = 8000;
+
+    /**
+     * 자료 쪽 그림(PNG·JPEG) 한 장의 글자를 AI 노드 비전 모델로 읽는다 (계약 3.2). 그림과 글자는 로그에 남기지 않는다.
+     * 연결 실패 · 오류 응답(503 ocr unavailable / ocr busy 포함) · 깨진 응답은 전부 AiUnavailableException.
+     */
+    public OcrResult ocr(byte[] image) {
+        try {
+            OcrResult res = rest.post().uri("/v1/ocr")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(new OcrBody(Base64.getEncoder().encodeToString(image)))
+                    .retrieve()
+                    .body(OcrResult.class);
+            if (res == null || res.model() == null || res.model().isBlank() || res.model().length() > 200
+                    || res.text() == null || res.text().length() > OCR_MAX_TEXT) {
+                throw new AiUnavailableException();
+            }
+            return res;
+        } catch (RestClientException | JacksonException e) {
             throw new AiUnavailableException();
         }
     }
