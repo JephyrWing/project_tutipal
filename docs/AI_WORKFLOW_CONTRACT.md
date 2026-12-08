@@ -36,7 +36,7 @@ true이면 Spring이 검증한 저장 대화만 전달하며 이전 요약은 �
 
 - FastAPI는 **무상태**다. 그래프 state를 저장하지 않고, 요청 하나 안에서 끝낸다.
 - FastAPI가 Spring을 거꾸로 부르지 않는다. 재검색이 필요하면 아래 3절처럼 응답으로 돌려준다.
-- LLM 호출은 기존 `app/clients`(Ollama·OpenAI, `MODEL_PROVIDER`·auto 대체 규칙)를 노드 안에서 재사용한다. LangChain 모델 클래스로 제공자 선택을 다시 만들지 않는다.
+- LLM 호출은 기존 `app/clients`(Ollama, 채팅 대체 Claude, `MODEL_PROVIDER`·auto 대체 규칙)를 노드 안에서 재사용한다. LangChain 모델 클래스로 제공자 선택을 다시 만들지 않는다.
 - 새 엔드포인트도 `internal_only`(내부 키), `InferenceBodyLimit`(4.5MB), Pydantic `extra="forbid"` 검증을 그대로 쓴다. 요청 본문(자료·질문·이미지·답안)은 로그에 남기지 않는다. 노드 이름·성공 여부·시도 횟수만 남긴다.
 - 자료 PDF의 문장과 화면에서 추출한 텍스트는 분석 데이터로 처리하며 그 안의 지시를 실행하지 않는다. 문항 결과에는 해당 흐름의 검증을 적용하며 교사용 출제 승인과 학생 Agent의 변형 검증은 2절에서 구분한다.
 
@@ -138,12 +138,12 @@ POST /v1/ocr             헤더 X-Internal-Key (internal_only)
 | 항목 | 규칙 |
 | --- | --- |
 | `image` | base64 문자열 1~3,000,000자, 디코딩 결과가 PNG·JPEG 시그니처가 아니면 422. 추가 필드는 422(오류 본문에 입력값을 다시 넣지 않음) |
-| 모델 | Ollama만 쓴다. `MODEL_PROVIDER=openai`이면 503(수업 자료 그림을 외부로 보내지 않음). `OCR_MODEL`이 비면 `MODEL_NAME`(채팅과 같은 모델 → VRAM 추가 없음) |
+| 모델 | Ollama만 쓴다. `MODEL_PROVIDER=cloud`(예전 이름 `openai`)이면 503(수업 자료 그림을 외부로 보내지 않음). `OCR_MODEL`이 비면 `MODEL_NAME`(채팅과 같은 모델 → VRAM 추가 없음) |
 | 호출 | `/api/chat` 한 번, `think:false`, `temperature 0`, `num_predict`(`OCR_NUM_PREDICT`, 기본 1200), `repeat_penalty 1.15`. `num_ctx`는 보내지 않는다(다르면 Ollama가 채팅 모델을 다시 올림) |
 | 후처리 | 같은 줄이 연달아 3번 이상이면 2번만 남김(4B 비전 모델 반복 폭주 대비), 8000자 상한 |
 | `truncated` | 모델이 출력 상한에서 멈췄거나 8000자로 잘렸으면 `true` |
 | 동시성 | 한 번에 한 쪽(Semaphore 1). 앞 쪽을 `OCR_QUEUE_TIMEOUT_SECONDS`(기본 60)보다 오래 기다리면 503 `"ocr busy"` |
-| 503 | `"ocr unavailable"`: Ollama 연결 실패·오류 응답·깨진 응답·`OCR_TIMEOUT_SECONDS`(기본 120) 초과·openai 제공자 |
+| 503 | `"ocr unavailable"`: Ollama 연결 실패·오류 응답·깨진 응답·`OCR_TIMEOUT_SECONDS`(기본 120) 초과·cloud(`openai`) 제공자 |
 | 로그 | 실패 종류만. 그림과 글자는 남기지 않는다 |
 
 **Spring 인덱싱** (`MaterialPageOcr`, `MaterialIndexWorker`에서 추출 뒤·청킹 전)
@@ -618,8 +618,8 @@ POST /v1/focus/predict      헤더 X-Internal-Key (internal_only만 적용, 모�
 | 보내는 쪽 | Spring `QuizAi.grade` → `AiClient.completeGrade` 만 `"purpose":"grade"`를 보낸다. 다른 호출은 이 필드를 보내지 않아 본문이 이전과 같다 |
 | FastAPI 설정 | `GRADE_MODEL_NAME`(기본 빈 값). 비어 있으면 `MODEL_NAME`으로 채점한다 |
 | 모델 호출 조건 | `purpose=grade`이면 Ollama에 `format=json`, `think=false`, `options={"temperature":0,"seed":0,"num_predict":512}`을 보낸다(학습·평가 조건과 같음, 512는 평가 `--grade-num-predict` 기본값, `json_mode`가 false로 와도 JSON). `num_ctx`는 보내지 않는다(채점 모델은 Modelfile에 `num_ctx 4096`·`temperature 0`이 있어 조건이 같고, `GRADE_MODEL_NAME`이 비어 채팅 모델로 채점할 때 `num_ctx`가 다르면 Ollama가 모델을 다시 올린다) |
-| 채점 모델이 없을 때 | 기존 제공자 규칙과 같다. `MODEL_PROVIDER=auto`: Ollama `/api/tags`에 없으면 `OPENAI_API_KEY`가 있을 때만 OpenAI(`OPENAI_MODEL`), 없으면 `llm_unavailable` 오류 줄. `ollama`: 다른 모델로 바꾸지 않고 Ollama 오류 → `llm_unavailable`. `MODEL_NAME`으로 몰래 대신 채점하지 않는다. Spring은 실패한 채점을 선생님 채점으로 돌린다(기존 동작) |
-| 드러내기 | OpenAI가 채점하면 `grade served by openai ...` 경고 로그(모델 이름만, 입력·답안 없음). `/health`에 `grade_model_dedicated`(GRADE_MODEL_NAME 설정 여부)와 `local_grade_ready`(채점에 쓸 모델이 Ollama에 있는지)를 더했다. `model_ready`의 뜻(채팅+임베딩)은 바꾸지 않았다 |
+| 채점 모델이 없을 때 | **채점은 외부 AI로 보내지 않는다**(2026-12-08 결정, 학생 답안을 외부로 보내지 않음). `MODEL_PROVIDER=auto`: Ollama `/api/tags`에 없으면 키가 있어도 외부로 넘기지 않고 `llm_unavailable` 오류 줄. `ollama`: 다른 모델로 바꾸지 않고 Ollama 오류 → `llm_unavailable`. `cloud`(`openai`): 채점은 항상 `llm_unavailable`. 로컬 호출이 첫 조각 전·후에 실패해도 외부로 넘기지 않는다. `MODEL_NAME`으로 몰래 대신 채점하지 않는다. 오류 줄은 HTTP 200 NDJSON이라(422 아님) Spring `completeGrade`가 재시도하지 않고 실패한 채점을 선생님 채점으로 돌린다(기존 동작) |
+| 드러내기 | 로컬 채점이 안 되면 `grade unavailable on local model=...; not sent to an external model` 경고 로그(모델 이름만, 입력·답안 없음). `/health`에 `grade_model_dedicated`(GRADE_MODEL_NAME 설정 여부)와 `local_grade_ready`(채점에 쓸 모델이 Ollama에 있는지)를 더했다. `model_ready`의 뜻(채팅+임베딩)은 바꾸지 않았다 |
 | 하위 호환 | PT-88 이전 FastAPI는 `extra="forbid"`라 `purpose`에 422를 낸다. Spring `completeGrade`는 422를 받으면 `purpose` 없이(기존 `complete`와 같은 본문) **한 번만** 다시 보내고 WARN `grade purpose rejected by AI server; retried without purpose`를 남긴다(입력·모델 없음). 그 채점은 이전처럼 `MODEL_NAME`이 한다. 422는 모델 실행 전 거절이라 두 번 채점되지 않으며, 채점 경로에는 사용자 한도 차감이 없다(GPU 자리 `AiSlots`도 재시도까지 한 번만 잡는다). 422 외의 실패(5xx·시간 초과·스트림 중단)는 재시도하지 않고, 재시도도 실패하면 기존과 같은 `AiUnavailableException` → 선생님 채점 |
 | 배포 순서 | 1) FastAPI를 먼저 배포하는 것을 권장한다(Spring이 먼저 가도 위 하위 호환으로 채점은 기본 모델로 계속된다). 2) AI 노드 Ollama에 채점 모델을 만들고 `GRADE_MODEL_NAME`을 넣어 다시 띄운 뒤 `/health`의 `local_grade_ready=true`를 확인한다. 3) Spring을 배포한다 |
 | 프롬프트 고정 | 채점 모델은 `QuizAi.GRADE_SYSTEM` 글자 그대로와 `<question>…</question>\n<model_answer>…</model_answer>\n<student_answer>…</student_answer>` 사용자 메시지로 학습했다. 둘 중 하나를 바꾸면 채점 모델을 다시 평가해야 한다(`tutipal_ai/training`의 `test_grade_prompt_matches_backend`가 글자 일치를 검사) |
@@ -635,5 +635,5 @@ Ollama는 요청에 `think`가 없으면 생각 기능이 있는 모델(`qwen3.5
 | 채점 | `purpose=grade`는 설정과 관계없이 `think=false`와 9절 조건 그대로다 |
 | 생각 미지원 모델 | Ollama 0.40.18은 생각 기능이 없는 모델에 `think=true`를 보내면 모델을 올리기 전에 400 `"<model>" does not support thinking`을 돌려준다(`gemma3:4b`로 확인). `think=true`를 보냈다가 오류 본문에 `think`가 있는 400을 받았을 때만 `think`를 빼고 **한 번만** 다시 보낸다. `think=false`(기본, 채점 포함)가 거절되면 다시 보내지 않고 `llm_unavailable`이다: `think`를 빼면 Ollama가 생각을 다시 켜기 때문이다(0.40.18이 미지원 모델의 `false`를 거절하지 않는다는 실측은 없다). 다른 400·재시도 실패도 `llm_unavailable` |
 | 생각 조각 | `think=true`일 때 Ollama는 생각을 `message.thinking`으로 따로 보낸다. 답변 조각은 `message.content`만이며 생각은 내보내지 않는다(수정 전에도 같았다). 생각만 하고 본문 없이 끝나면 기존 빈 답변 처리(Agent `llm_unavailable`, 요약 502 `empty_summary`, 변형 `invalid_format`)를 따른다 |
-| 바꾸지 않은 것 | `options`·`num_ctx`·온도는 채점 외 경로에 보내지 않는다(서버·Modelfile 값). OpenAI 경로 본문은 바뀌지 않는다 |
+| 바꾸지 않은 것 | `options`·`num_ctx`·온도는 채점 외 경로에 보내지 않는다(서버·Modelfile 값). Claude 대체 경로에는 `think`·`thinking`을 보내지 않는다(`claude-opus-5-5`는 생각이 항상 켜짐, 생각 블록은 답변으로 내보내지 않음) |
 | 운영 반영 | AI 노드 `.env.ai-node`에 값을 넣을 필요가 없다(기본 `false`). 생각을 켜 보려면 `MODEL_THINK=true` 후 컨테이너를 다시 만든다 |

@@ -36,20 +36,21 @@ Spring 상태는 `http://127.0.0.1:8080/actuator/health`로 확인한다. 서버
 
 개발용 로그인은 `.env.local`에 `DEV_LOGIN=true`를 설정한 개인 PC에서만 사용한다. 운영 Compose는 이를 false로 고정한다. Google/Naver/Kakao는 설정된 공급자만 표시하며 미설정 상태에서도 서버가 기동한다.
 
-Ollama는 호스트에서 실행한다. 기본 모델은 PC AI 노드와 같은 `qwen3.5:4b`(채팅·비전)와 `bge-m3`(임베딩)다. 모델 파일은 저장소나 이미지에 넣지 않는다. `MODEL_PROVIDER=auto`는 설치된 로컬 모델을 우선하고, 없거나 Ollama가 응답하지 않으면 설정된 OpenAI API를 사용한다. 키가 없으면 조용히 가짜 답을 만들지 않고 준비 실패를 반환한다.
+Ollama는 호스트에서 실행한다. 기본 모델은 PC AI 노드와 같은 `qwen3.5:4b`(채팅·비전)와 `bge-m3`(임베딩)다. 모델 파일은 저장소나 이미지에 넣지 않는다. `MODEL_PROVIDER=auto`는 설치된 로컬 모델을 우선하고, 없거나 Ollama가 응답하지 않으면 채팅은 Claude(Anthropic API), 임베딩은 OpenAI API를 사용한다. 주관식 채점은 외부로 보내지 않는다(로컬 채점 모델이 없으면 선생님 채점). 키가 없으면 조용히 가짜 답을 만들지 않고 준비 실패를 반환한다.
 
 | 환경변수 | 용도 |
 | --- | --- |
-| `MODEL_PROVIDER` | `auto`(로컬 우선·OpenAI 대체), `ollama`, `openai` |
+| `MODEL_PROVIDER` | `auto`(로컬 우선·외부 대체), `ollama`, `cloud`(외부만, 예전 이름 `openai`) |
 | `MODEL_NAME`, `MODEL_BASE_URL` | 팀원별 Ollama 채팅·비전 모델명과 서버 URL |
 | `EMBEDDING_MODEL` | Ollama 임베딩 모델, 기본 `bge-m3` |
-| `OPENAI_API_KEY` | 외부 API 키. FastAPI에만 주입하며 Git/앱에 포함하지 않음 |
-| `OPENAI_MODEL` | OpenAI 채팅·비전·JSON 응답 모델명, 예제 `gpt-5.4-mini` |
+| `ANTHROPIC_API_KEY` | 채팅 대체(Claude) 키. FastAPI에만 주입하며 Git/앱에 포함하지 않음 |
+| `ANTHROPIC_MODEL` | Claude 채팅·비전·JSON 응답 모델, 기본 `claude-opus-5-5` |
+| `ANTHROPIC_MAX_TOKENS` | Claude 최대 출력 토큰(생각 포함), 기본 16000 |
+| `OPENAI_API_KEY` | 임베딩 대체(OpenAI) 키. FastAPI에만 주입하며 Git/앱에 포함하지 않음 |
 | `OPENAI_EMBEDDING_MODEL` | OpenAI 임베딩 모델명, 예제 `text-embedding-3-small` |
-| `OPENAI_MAX_COMPLETION_TOKENS` | OpenAI 최대 출력 토큰, 기본 4096 |
 | `EMBEDDING_DIMENSIONS` | 현재 DB 기준 1024. 다른 차원은 스키마 변경 필요 |
 
-자동 대체는 이미지·질문·자료 조각을 OpenAI로 보낼 수 있고 API 비용이 발생한다. 로컬 처리만 원하면 `MODEL_PROVIDER=ollama`를 선택한다. health는 유료 호출을 하지 않으며 `fallback_configured`는 키의 유효성 확인 결과가 아니다. 임베딩 제공자/모델이 바뀌면 기존 자료를 다시 인덱싱해야 같은 모델 공간에서 검색된다.
+자동 대체는 이미지·질문·자료 조각을 Anthropic(채팅)·OpenAI(임베딩)로 보낼 수 있고 API 비용이 발생한다. 로컬 처리만 원하면 `MODEL_PROVIDER=ollama`를 선택한다. health는 유료 호출을 하지 않으며 `fallback_configured`는 키의 유효성 확인 결과가 아니다. 임베딩 제공자/모델이 바뀌면 기존 자료를 다시 인덱싱해야 같은 모델 공간에서 검색된다.
 
 ```powershell
 # 로그 확인
@@ -200,7 +201,7 @@ docker compose --env-file infra/.env.local -f infra/docker-compose.local.yml exe
 
 Windows 설치 파일은 미서명이며 설치 마법사를 PC에 적용하지 않았다. 소셜 실계정 로그인·실제 S3·외부 장비 간 WebRTC/TURN·다른 OS 앱 패키징·실제 운영 배포는 미검증이다. Playwright/JUnit/pytest 코드와 원본 테스트 파일은 추가하지 않았다. API 점검은 제외된 임시 진단 파일로 수행했다.
 
-현재 PC의 infra/.env.local에는 사용자 지정 모델명과 auto 제공자를 저장했다. OpenAI를 쓰는 팀원은 자신의 파일에 OPENAI_API_KEY와 OPENAI_MODEL을 설정한다. 비밀값은 채팅이나 공개 저장소에 넣지 않는다. 모델을 바꿨다면 Compose를 다시 적용해야 한다.
+현재 PC의 infra/.env.local에는 사용자 지정 모델명과 auto 제공자를 저장했다. 외부 대체를 쓰는 팀원은 자신의 파일에 ANTHROPIC_API_KEY(채팅)와 OPENAI_API_KEY(임베딩)를 설정한다. 비밀값은 채팅이나 공개 저장소에 넣지 않는다. 모델을 바꿨다면 Compose를 다시 적용해야 한다.
 
 점검 후 개발용 로그인은 다시 false로 적용했다. 로컬 서버와 사용자가 요청한 Ollama 모델은 사용할 수 있는 상태로 두며, 임시 Electron/CDP/Vite/Uvicorn 진단 프로세스는 종료했다. 소스는 사용자의 요청으로 JephyrWing/project_tutipal 공개 저장소에 올리고 외부 서버 배포·이미지 push는 하지 않는다.
 

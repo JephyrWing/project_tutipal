@@ -103,9 +103,11 @@ async def test_model_failure_is_503_without_details(vision, error):
     assert response.json() == {"detail": "ocr unavailable"}
 
 
-async def test_openai_provider_never_receives_slides(vision, monkeypatch):
-    monkeypatch.setenv("MODEL_PROVIDER", "openai")
+@pytest.mark.parametrize("provider", ["cloud", "openai"])
+async def test_cloud_provider_never_receives_slides(vision, monkeypatch, provider):
+    monkeypatch.setenv("MODEL_PROVIDER", provider)
     monkeypatch.setenv("OPENAI_API_KEY", "test-only")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-only")
     calls = vision()
     assert (await post({"image": PNG})).status_code == 503
     assert calls == []

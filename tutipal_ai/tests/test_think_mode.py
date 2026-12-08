@@ -9,6 +9,7 @@ import json
 import httpx
 import pytest
 from agent_support import CHOICE_SOURCE, CHOICE_VARIANT, personal_body
+import claude_support
 
 from app.clients import ollama_client
 from app.core.settings import load_model_settings, parse_think
@@ -103,7 +104,7 @@ async def test_app_refuses_to_start_with_invalid_model_think(monkeypatch):
             pass
 
 
-@pytest.mark.parametrize(("name", "value"), [("OPENAI_MAX_COMPLETION_TOKENS", "abc"), ("EMBEDDING_DIMENSIONS", "768")])
+@pytest.mark.parametrize(("name", "value"), [("ANTHROPIC_MAX_TOKENS", "abc"), ("EMBEDDING_DIMENSIONS", "768")])
 async def test_other_invalid_model_settings_do_not_block_startup(monkeypatch, name, value):
     """Only MODEL_THINK is checked at startup; rerank/focus/insights must keep starting (other settings: per request)."""
     monkeypatch.setenv(name, value)
@@ -259,22 +260,15 @@ async def test_oversized_400_body_is_not_treated_as_think_rejection(monkeypatch,
     assert len(wire["sent"]) == 1
 
 
-# --- OpenAI fallback is untouched ---------------------------------------------------------------------------------
+# --- Claude fallback ignores MODEL_THINK ----------------------------------------------------------------------------
 
-async def test_openai_payload_has_no_think_field(monkeypatch):
-    monkeypatch.setenv("MODEL_PROVIDER", "openai")
-    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+async def test_claude_payload_has_no_think_field(monkeypatch):
+    # MODEL_THINK is an Ollama setting; claude-opus-5-5 thinks adaptively and rejects thinking.disabled.
+    monkeypatch.setenv("MODEL_PROVIDER", "cloud")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
     monkeypatch.setenv("MODEL_THINK", "true")
-    sent = []
-    original = httpx.AsyncClient
-
-    def handler(request):
-        sent.append(json.loads(request.content))
-        chunk = {"choices": [{"delta": {"content": "답변"}, "finish_reason": "stop"}]}
-        return httpx.Response(200, content=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n".encode())
-
-    mock = httpx.MockTransport(handler)
-    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: original(**{"transport": mock, **kwargs}))
+    sent = claude_support.install(monkeypatch, lambda request: claude_support.reply("답변", thinking=True))
     assert await _chat() == [{"delta": "답변"}]
-    assert "think" not in sent[0]
-    assert set(sent[0]) == {"model", "messages", "stream", "max_completion_tokens", "store"}
+    body = json.loads(sent[0].content)
+    assert "think" not in body and "thinking" not in body
+    assert set(body) == {"model", "max_tokens", "messages", "stream", "system", "fallbacks"}

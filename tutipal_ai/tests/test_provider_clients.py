@@ -69,47 +69,34 @@ async def test_openai_duplicate_vector_indices_rejected(transport):
         await openai_client.embed_texts(ModelSettings(openai_api_key="test-only"), ["a", "b"])
 
 
-@pytest.mark.parametrize("provider", [ollama_client, openai_client], ids=["ollama", "openai"])
-async def test_stream_normalization_and_json_image_payload(transport, provider):
-    if provider is ollama_client:
-        wire = json.dumps({"message": {"content": "안녕"}, "done": True}) + "\n"
-    else:
-        wire = 'data: ' + json.dumps({"choices": [{"delta": {"content": "안녕"}, "finish_reason": "stop"}]}) + '\n\ndata: [DONE]\n\n'
+# Claude chat (the cloud fallback) is covered in test_anthropic_client.py; OpenAI is embeddings only.
+async def test_stream_normalization_and_json_image_payload(transport):
+    wire = json.dumps({"message": {"content": "안녕"}, "done": True}) + "\n"
     requests = transport(httpx.Response(200, content=wire.encode()))
     image = base64.b64encode(b"\x89PNG\r\n\x1a\n").decode()
     messages = [{"role": "system", "content": "rules"}, {"role": "user", "content": "x", "images": [image]}]
-    result = [chunk async for chunk in provider.chat_stream(ModelSettings(openai_api_key="test-only"), messages, True)]
+    result = [chunk async for chunk in ollama_client.chat_stream(ModelSettings(), messages, True)]
     assert result == ["안녕"]
     payload = json.loads(requests[0].content)
-    if provider is openai_client:
-        assert payload["store"] is False
-        assert payload["response_format"] == {"type": "json_object"}
-        assert payload["messages"][0]["role"] == "developer"
-        assert payload["messages"][1]["content"][1]["image_url"]["url"].startswith("data:image/png;base64,")
-    else:
-        assert payload["format"] == "json"
-        assert payload["messages"][1]["images"] == [image]
+    assert payload["format"] == "json"
+    assert payload["messages"][1]["images"] == [image]
 
 
-@pytest.mark.parametrize("provider,wire", [
-    (ollama_client, 'not-json\n'), (ollama_client, '{"message":{"content":4}}\n'),
-    (ollama_client, '{"message":{"content":"partial"}}\n'),
-    (openai_client, 'data: [DONE]\n\n'),
-    (openai_client, 'data: {"choices":[{"delta":{},"finish_reason":"length"}]}\n\n'),
-    (openai_client, 'data: {"choices":[{"delta":{"refusal":"no"}}]}\n\n'),
-    (openai_client, 'data: broken\n\n'),
-])
-async def test_malformed_or_incomplete_stream_rejected(transport, provider, wire):
+@pytest.mark.parametrize("wire", ['not-json\n', '{"message":{"content":4}}\n', '{"message":{"content":"partial"}}\n'])
+async def test_malformed_or_incomplete_stream_rejected(transport, wire):
     transport(httpx.Response(200, content=wire.encode()))
     with pytest.raises(ModelUnavailable):
-        _ = [part async for part in provider.chat_stream(ModelSettings(openai_api_key="test-only"), [], False)]
+        _ = [part async for part in ollama_client.chat_stream(ModelSettings(), [], False)]
 
 
-@pytest.mark.parametrize("provider", [ollama_client, openai_client], ids=["ollama", "openai"])
-async def test_provider_http_error_rejected(transport, provider):
+async def test_provider_http_error_rejected(transport):
     transport(httpx.Response(503, text="PRIVATE-ERROR"))
     with pytest.raises(ModelUnavailable):
-        _ = [part async for part in provider.chat_stream(ModelSettings(openai_api_key="test-only"), [], False)]
+        _ = [part async for part in ollama_client.chat_stream(ModelSettings(), [], False)]
+
+
+async def test_openai_client_has_no_chat_path():
+    assert not hasattr(openai_client, "chat_stream")
 
 
 @pytest.mark.parametrize("url", ["http://external.invalid/v1", "https://user:pass@api.invalid/v1", "https://api.invalid/v1?key=private"])

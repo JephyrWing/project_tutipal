@@ -1,5 +1,6 @@
 """PT-26 tests never load .env or contact real model servers."""
 import httpx
+import httpx2
 import pytest
 
 from app.clients import ollama_client
@@ -26,8 +27,9 @@ def isolate_models(monkeypatch):
     for name in ("OPENAI_API_KEY", "MODEL_API_KEY", "AI_INTERNAL_KEY", "MODEL_PROVIDER",
                  "LLM_PROVIDER", "MODEL_NAME", "GRADE_MODEL_NAME", "OLLAMA_MODEL", "MODEL_BASE_URL",
                  "OLLAMA_BASE_URL", "EMBEDDING_MODEL", "EMBEDDING_DIMENSIONS",
-                 "OPENAI_MODEL", "OPENAI_EMBEDDING_MODEL", "OPENAI_BASE_URL",
-                 "OPENAI_MAX_COMPLETION_TOKENS", "MODEL_THINK", "AGENT_DEADLINE_SECONDS", "LANGSMITH_TRACING",
+                 "OPENAI_EMBEDDING_MODEL", "OPENAI_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
+                 "ANTHROPIC_BASE_URL", "ANTHROPIC_MODEL", "ANTHROPIC_MAX_TOKENS",
+                 "MODEL_THINK", "AGENT_DEADLINE_SECONDS", "LANGSMITH_TRACING",
                  "LANGCHAIN_TRACING_V2", "LANGSMITH_TRACING_V2", "LANGCHAIN_TRACING",
                  "LANGSMITH_API_KEY", "LANGCHAIN_API_KEY", "OCR_MODEL", "OCR_NUM_PREDICT", "OCR_TIMEOUT_SECONDS",
                  "OCR_QUEUE_TIMEOUT_SECONDS"):
@@ -42,6 +44,8 @@ def isolate_models(monkeypatch):
     # Block model HTTP transport rather than OS sockets: asyncio itself needs
     # a local socketpair to create its Windows event loop.
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", forbidden)
+    # The anthropic SDK (Claude chat fallback) runs on httpx2.
+    monkeypatch.setattr(httpx2.AsyncHTTPTransport, "handle_async_request", forbidden)
 
 
 @pytest.fixture

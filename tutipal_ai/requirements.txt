@@ -1,6 +1,8 @@
 fastapi==0.163.1
 uvicorn==0.54.0
 httpx==0.28.1
+# Chat fallback = Claude via the official SDK (anthropic 2.x is built on httpx2). Embeddings stay on OpenAI over httpx.
+anthropic==2.18.0
 # PT-86 /v1/rerank: ONNX cross-encoder on CPU (no torch)
 onnxruntime==1.32.0
 tokenizers==0.23.3

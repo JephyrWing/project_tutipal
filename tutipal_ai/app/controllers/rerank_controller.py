@@ -5,7 +5,7 @@ from app.models.rerank import RerankRequest
 from app.services.rerank_service import rerank
 from app.views.rerank_view import RerankView
 
-# PT-86: 모델 제공자(Ollama·OpenAI)와 무관한 로컬 ONNX 추론이라 require_supported_provider는 걸지 않는다.
+# PT-86: 모델 제공자(Ollama·Claude·OpenAI)와 무관한 로컬 ONNX 추론이라 require_supported_provider는 걸지 않는다.
 router = APIRouter(prefix="/v1", dependencies=[Depends(internal_only)])
 
 

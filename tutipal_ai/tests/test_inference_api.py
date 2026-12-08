@@ -71,7 +71,9 @@ async def test_body_limit_counts_received_bytes():
 
 async def test_unsupported_provider(monkeypatch):
     monkeypatch.setenv("MODEL_PROVIDER", "unknown")
-    assert (await post("/v1/embed", {"texts": ["x"]})).status_code == 501
+    response = await post("/v1/embed", {"texts": ["x"]})
+    assert response.status_code == 501
+    assert response.json()["detail"] == "supported providers: auto, ollama, cloud (openai = cloud)"
 
 
 async def test_chat_returns_ndjson_and_passes_untrusted_text_as_user_data(monkeypatch, chat_body):
@@ -120,16 +122,32 @@ async def test_embedding_gateway_error_header_requires_confirmed_outage(monkeypa
 
 
 @pytest.mark.parametrize("path", ["/health", "/internal/ai/health"])
-async def test_health_does_not_call_paid_api_or_expose_key(monkeypatch, path):
-    monkeypatch.setenv("MODEL_PROVIDER", "openai")
+@pytest.mark.parametrize("provider", ["cloud", "openai"])
+async def test_health_does_not_call_paid_api_or_expose_key(monkeypatch, path, provider):
+    monkeypatch.setenv("MODEL_PROVIDER", provider)
     monkeypatch.setenv("OPENAI_API_KEY", "PRIVATE-KEY")
-    # No adapter is mocked: the transport guard would fail any HTTP call.
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "PRIVATE-KEY")
+    # No adapter is mocked: the transport guards (httpx and httpx2) would fail any HTTP call.
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         response = await client.get(path)
     assert response.status_code == 200
     assert response.json()["fallback_configured"] is True
+    assert response.json()["model_ready"] is True
     assert response.json()["status"] == "ok"
     assert "PRIVATE-KEY" not in response.text
+
+
+@pytest.mark.parametrize("keys,configured", [(("ANTHROPIC_API_KEY",), False), (("OPENAI_API_KEY",), False),
+                                             (("ANTHROPIC_API_KEY", "OPENAI_API_KEY"), True)])
+async def test_health_fallback_needs_claude_chat_and_openai_embeddings(monkeypatch, keys, configured):
+    # Chat falls back to Claude, embeddings to OpenAI; model_ready needs both chat and embeddings.
+    monkeypatch.setenv("MODEL_PROVIDER", "cloud")
+    for key in keys:
+        monkeypatch.setenv(key, "test-only")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        body = (await client.get("/health")).json()
+    assert body["fallback_configured"] is configured
+    assert body["model_ready"] is configured
 
 
 async def test_real_model_http_transport_is_blocked():

@@ -205,7 +205,7 @@ docker compose --env-file infra/.env.ai-node -f infra/docker-compose.ai-node.yml
 # "Registered tunnel connection" 줄이 보여야 한다(토큰 값은 출력하지 않는다)
 ```
 
-- `MODEL_PROVIDER` 기본은 `ollama`다. `auto`에 `OPENAI_API_KEY`를 넣으면 PC 모델이 없을 때 OpenAI로 넘어가 입력이 외부로 나가므로(AGENTS.md 7장) PM 승인 없이 쓰지 않는다.
+- `MODEL_PROVIDER` 기본은 `ollama`다. `auto`에 `ANTHROPIC_API_KEY`(채팅)·`OPENAI_API_KEY`(임베딩)를 넣으면 PC 모델이 없을 때 Claude·OpenAI로 넘어가 입력이 외부로 나가므로(AGENTS.md 7장) PM 승인 없이 쓰지 않는다. 주관식 채점은 어느 경우에도 외부로 넘어가지 않는다.
 - 집중도 모델은 이미지에 없다. `FOCUS_MODEL_DIR`(PC 폴더, 비우면 git 제외 폴더 `infra/ai-node-models`)이 `/models/focus`에 읽기 전용으로 붙고, `FOCUS_MODEL_PATH=/models/focus/<파일>.txt`와 `FOCUS_MODEL_SHA256`을 넣는다.
 - 재순위화를 켤 때는 `WITH_RERANKER=true`로 다시 빌드하고 `RERANK_ENABLED=true`, EC2의 `TUTIPAL_RAG_RERANK_ENABLED=true`를 함께 켠다.
 
@@ -236,7 +236,7 @@ docker compose --env-file infra/.env.ai-node -f infra/docker-compose.ai-node.yml
    ```
 
 3. FastAPI를 (다시) 띄운 뒤 `/health`에서 `grade_model_dedicated=true`, `local_grade_ready=true`를 확인한다. `local_grade_ready=false`이면 채점 모델이 이 PC Ollama에 없다는 뜻이다.
-4. 채점 모델이 없을 때의 동작(`docs/AI_WORKFLOW_CONTRACT.md` 9장): `MODEL_PROVIDER=ollama`(AI 노드 기본)는 다른 모델로 바꾸지 않고 `llm_unavailable`로 실패하며, Spring이 그 답안을 선생님 채점으로 돌린다. `auto`는 `OPENAI_API_KEY`가 있을 때만 OpenAI로 대신 채점한다(외부 전송이므로 PM 승인 필요). 어느 경우에도 `MODEL_NAME`(qwen3.5:4b)이 몰래 대신 채점하지 않는다.
+4. 채점 모델이 없을 때의 동작(`docs/AI_WORKFLOW_CONTRACT.md` 9장): `MODEL_PROVIDER=ollama`(AI 노드 기본)는 다른 모델로 바꾸지 않고 `llm_unavailable`로 실패하며, Spring이 그 답안을 선생님 채점으로 돌린다. `auto`·`cloud`도 키와 관계없이 외부 AI로 채점하지 않고 같은 `llm_unavailable` → 선생님 채점이다(학생 답안을 외부로 보내지 않음). 어느 경우에도 `MODEL_NAME`(qwen3.5:4b)이 몰래 대신 채점하지 않는다.
 5. 모델을 다시 만드는 절차(QLoRA 학습 → 병합 → GGUF 변환·양자화 → Modelfile)는 `tutipal_ai/training/README.md`의 QLoRA 절에 정리된다(PR #99 병합 후). Modelfile의 `TEMPLATE {{ .Prompt }}`·`temperature 0`·`num_ctx 4096`은 학습·평가 조건과 맞춘 값이라 바꾸면 다시 평가해야 한다.
 
 ### 7.4 EC2 설정

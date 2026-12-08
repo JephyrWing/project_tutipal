@@ -1,6 +1,6 @@
 """Material page OCR with the local vision model (docs/AI_WORKFLOW_CONTRACT.md 3.2, docs/RAG_PDF_PREPROCESS_FINDINGS.md 6).
 
-- Ollama only. There is no OpenAI fallback: lecture slides must not leave the AI node.
+- Ollama only. There is no cloud fallback (MODEL_PROVIDER=cloud/openai -> 503): lecture slides must not leave the AI node.
 - Same model as chat by default (OCR_MODEL, else MODEL_NAME) and no num_ctx, so Ollama never reloads the shared model.
   Spring renders pages 1400 px wide, which keeps a qwen3.5 image near 1.1-1.5k tokens inside the default context.
 - think off, greedy, an output cap and a repeat penalty: a 4B vision model can otherwise loop on one line for hundreds
@@ -69,7 +69,7 @@ def _unavailable() -> HTTPException:
 async def ocr(request: OcrRequest) -> dict:
     settings = load_model_settings()
     ocr_settings = load_ocr_settings()
-    if settings.provider == "openai":
+    if settings.provider == "cloud":
         raise _unavailable()
     model = ocr_settings.model or settings.name
     options = {"temperature": 0, "num_predict": ocr_settings.num_predict, "repeat_penalty": 1.15}
