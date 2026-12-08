@@ -63,7 +63,8 @@ function SessionHead({ session, badge, live, actions }) {
     <header className="session-head">
       <div>
         <h1>
-          {session.title} <span className="badge badge-primary">{badge}</span>
+          <span className="session-title">{session.title}</span>
+          <span className="badge badge-primary">{badge}</span>
           <span className={`badge ${live ? 'badge-live' : 'badge-gray'}`} title="선생님 질문 · 설정 변경을 바로 받아요">
             <span className={`dot${live ? '' : ' off'}`} /> {live ? '실시간' : '연결 중…'}
           </span>
