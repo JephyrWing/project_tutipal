@@ -123,6 +123,43 @@ POST /v1/rerank          헤더 X-Internal-Key (internal_only만 적용, 모델 
 - `tutipal.materials.chunker`: `char800-v1`(기존 문단·800자 분할, 기본값) 또는 `section-v1`(제목 경로·문장 단위 분할). 바꾼 뒤 기존 자료는 `docs/RAG_REINDEX.md` 절차로 다시 인덱싱한다(강제하지 않음).
 - `section-v1` 조각은 제목이 있으면 첫 줄이 `[1장 > 1.2 절]` 형태의 제목 경로이고 다음 줄부터 본문이다. 이 줄도 임베딩 입력에 포함되므로 PT-29의 문서 입력 전처리 기준에서 함께 다룬다. 튜터 프롬프트(PT-85)에 그대로 들어가며 `RagHit.content` 형식(문자열)은 바뀌지 않는다.
 
+### 3.2 자료 쪽 OCR `/v1/ocr` (2026-12-07)
+
+수업 PDF는 본문이 그림인 쪽이 많다(실제 수업 PDF 23%, 보조 자료 96%. `docs/RAG_PDF_PREPROCESS_FINDINGS.md`). 인덱싱할 때 글자가 거의 없는 쪽만 Spring이 그림으로 그려 보내고, AI 노드의 비전 모델이 그 쪽의 글자를 읽는다. FastAPI는 아무것도 저장하지 않는다.
+
+**요청·응답**
+
+```
+POST /v1/ocr             헤더 X-Internal-Key (internal_only)
+{"image": "<base64 PNG 또는 JPEG>"}
+200 {"model": "ollama:qwen3.5:4b", "text": "…", "truncated": false}
+```
+
+| 항목 | 규칙 |
+| --- | --- |
+| `image` | base64 문자열 1~3,000,000자, 디코딩 결과가 PNG·JPEG 시그니처가 아니면 422. 추가 필드는 422(오류 본문에 입력값을 다시 넣지 않음) |
+| 모델 | Ollama만 쓴다. `MODEL_PROVIDER=openai`이면 503(수업 자료 그림을 외부로 보내지 않음). `OCR_MODEL`이 비면 `MODEL_NAME`(채팅과 같은 모델 → VRAM 추가 없음) |
+| 호출 | `/api/chat` 한 번, `think:false`, `temperature 0`, `num_predict`(`OCR_NUM_PREDICT`, 기본 1200), `repeat_penalty 1.15`. `num_ctx`는 보내지 않는다(다르면 Ollama가 채팅 모델을 다시 올림) |
+| 후처리 | 같은 줄이 연달아 3번 이상이면 2번만 남김(4B 비전 모델 반복 폭주 대비), 8000자 상한 |
+| `truncated` | 모델이 출력 상한에서 멈췄거나 8000자로 잘렸으면 `true` |
+| 동시성 | 한 번에 한 쪽(Semaphore 1). 앞 쪽을 `OCR_QUEUE_TIMEOUT_SECONDS`(기본 60)보다 오래 기다리면 503 `"ocr busy"` |
+| 503 | `"ocr unavailable"`: Ollama 연결 실패·오류 응답·깨진 응답·`OCR_TIMEOUT_SECONDS`(기본 120) 초과·openai 제공자 |
+| 로그 | 실패 종류만. 그림과 글자는 남기지 않는다 |
+
+**Spring 인덱싱** (`MaterialPageOcr`, `MaterialIndexWorker`에서 추출 뒤·청킹 전)
+
+| 설정 (`application.yaml`) | 기본값 | 의미 |
+| --- | --- | --- |
+| `tutipal.materials.ocr.enabled` | `false` | 켜면 새로 인덱싱하는 PDF부터 적용. 기존 자료는 `docs/RAG_REINDEX.md` 절차로 다시 인덱싱 |
+| `tutipal.materials.ocr.min-letters` | `40` | PDFBox 글자(`\p{L}`)가 이보다 적은 쪽만 읽음 |
+| `tutipal.materials.ocr.max-pages` | `200` | 자료 하나에서 읽는 최대 쪽 수. 나머지는 PDFBox 글 그대로 |
+| `tutipal.materials.ocr.render-width` | `1400` | 쪽 그림 가로 px(400~2400). qwen3.5 이미지가 기본 문맥 4096 안에 들어가는 크기(2000px 이상은 잘림을 측정으로 확인) |
+
+- 읽은 글은 그 쪽 PDFBox 글 뒤에 빈 줄 하나를 두고 붙는다. 쪽 번호는 바뀌지 않는다. 결과가 비면 그 쪽은 그대로다.
+- PNG가 2MB를 넘으면 JPEG로 다시 만들고, 그래도 넘거나 그리지 못한 쪽은 건너뛴다.
+- AI 노드 호출 실패(`AiUnavailableException`)는 자료 단위로 다시 시도한다. GPU를 채점 모델과 같이 쓰므로, OCR을 쓰는 자료(켜져 있고 PDF)는 일시 장애(OCR·임베딩·저장소)를 기본(10초·30초)보다 길게 1분·5분·15분·30분 뒤(약 50분) 다시 시도하고, 그래도 실패하면 다시 시도 가능한 실패(`index_retryable=true`)로 둔다. 조각은 하나도 저장하지 않는다.
+- 쪽당 약 3~6초(RTX 3060, qwen3.5:4b). OCR은 채팅과 GPU를 같이 쓰므로 수업 시간에 그림 많은 자료를 대량 인덱싱하지 않는다. 인덱싱 트랜잭션(자문 잠금)은 OCR 동안에도 열려 있다.
+
 ## 4. 수업 학생과 개인 학습의 채팅 Agent · 목표 설계
 
 AI 채팅의 질문 제출을 LangGraph Agent 실행 진입점으로 삼는다. 현재 채팅은 Spring `TutorService`에서 FastAPI의 `/v1/chat`을 호출한다. 아래는 목표 동작이며 새 HTTP 경로나 DTO는 구현 계약에서 확정한다([6절 컨텍스트](#6-agent-컨텍스트-계약-pt-85--pt-106--pt-16) · [7절 요청·응답](#7-agent-실행-요청응답-post-v1agentchat)). [설계 원본](TUTIPAL_DESIGN.md#11-ai와-학습-지원-기능)

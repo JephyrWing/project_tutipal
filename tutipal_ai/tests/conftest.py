@@ -29,7 +29,8 @@ def isolate_models(monkeypatch):
                  "OPENAI_MODEL", "OPENAI_EMBEDDING_MODEL", "OPENAI_BASE_URL",
                  "OPENAI_MAX_COMPLETION_TOKENS", "MODEL_THINK", "AGENT_DEADLINE_SECONDS", "LANGSMITH_TRACING",
                  "LANGCHAIN_TRACING_V2", "LANGSMITH_TRACING_V2", "LANGCHAIN_TRACING",
-                 "LANGSMITH_API_KEY", "LANGCHAIN_API_KEY"):
+                 "LANGSMITH_API_KEY", "LANGCHAIN_API_KEY", "OCR_MODEL", "OCR_NUM_PREDICT", "OCR_TIMEOUT_SECONDS",
+                 "OCR_QUEUE_TIMEOUT_SECONDS"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("AI_INTERNAL_KEY", "pt26-test-key")
     monkeypatch.setenv("MODEL_PROVIDER", "ollama")

@@ -22,6 +22,7 @@ final class Chunker {
 
     static final String CHAR_V1 = "char800-v1";
     static final String SECTION_V1 = "section-v1";
+    static final String SLIDE_V1 = "slide-v1";
 
     /** 조각 하나. headingPath 는 바깥 제목부터, 없으면 빈 목록. content 는 저장·임베딩하는 글 그대로. */
     record Chunk(Integer page, List<String> headingPath, String content) {
