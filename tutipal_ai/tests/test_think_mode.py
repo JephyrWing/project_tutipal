@@ -263,7 +263,7 @@ async def test_oversized_400_body_is_not_treated_as_think_rejection(monkeypatch,
 # --- Claude fallback ignores MODEL_THINK ----------------------------------------------------------------------------
 
 async def test_claude_payload_has_no_think_field(monkeypatch):
-    # MODEL_THINK is an Ollama setting; claude-opus-5-5 thinks adaptively and rejects thinking.disabled.
+    # MODEL_THINK is an Ollama setting; current Claude models think adaptively when thinking is omitted.
     monkeypatch.setenv("MODEL_PROVIDER", "cloud")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
     monkeypatch.setenv("MODEL_THINK", "true")
@@ -271,4 +271,4 @@ async def test_claude_payload_has_no_think_field(monkeypatch):
     assert await _chat() == [{"delta": "답변"}]
     body = json.loads(sent[0].content)
     assert "think" not in body and "thinking" not in body
-    assert set(body) == {"model", "max_tokens", "messages", "stream", "system", "fallbacks"}
+    assert set(body) == {"model", "max_tokens", "messages", "stream", "system"}

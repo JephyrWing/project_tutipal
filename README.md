@@ -46,7 +46,7 @@ npm run dist:win
 
 AI는 `MODEL_PROVIDER=auto`에서 설치된 Ollama 모델을 우선하고, 해당 모델이 없거나 Ollama에 연결할 수 없으면 채팅은 Claude, 임베딩은 OpenAI로 전환한다. 주관식 채점은 외부로 보내지 않고, 로컬 채점 모델이 없거나 실패하면 선생님 채점으로 넘어간다. 팀원마다 `.env.local`의 `MODEL_NAME`과 `EMBEDDING_MODEL`을 지정한다. 기본값은 PC AI 노드와 같은 `qwen3.5:4b`(채팅·화면 요약)와 `bge-m3`(임베딩)이며, 주관식 채점은 `GRADE_MODEL_NAME`(AI 노드: `tutipal-grader-v4lt129`)을 쓴다. 모델 파일은 저장소에 포함하지 않는다.
 
-로컬 모델이 없는 팀원은 채팅용 `ANTHROPIC_API_KEY`(모델 `ANTHROPIC_MODEL`, 기본 `claude-opus-5-5`)와 임베딩용 `OPENAI_API_KEY`(`OPENAI_EMBEDDING_MODEL`, 예제 `text-embedding-3-small`)를 설정한다. 키는 FastAPI에만 전달한다. 모델과 API 키가 모두 없으면 준비되지 않은 상태로 응답한다. 외부로 전환하면 입력이 외부 API로 전송되고 비용이 발생할 수 있다. 임베딩은 DB에 맞춰 1024차원이며 모델 출처가 다른 벡터는 함께 비교하지 않는다.
+로컬 모델이 없는 팀원은 채팅용 `ANTHROPIC_API_KEY`(모델 `ANTHROPIC_MODEL`, 기본 `claude-haiku-5-5`)와 임베딩용 `OPENAI_API_KEY`(`OPENAI_EMBEDDING_MODEL`, 예제 `text-embedding-3-small`)를 설정한다. 키는 FastAPI에만 전달한다. 모델과 API 키가 모두 없으면 준비되지 않은 상태로 응답한다. 외부로 전환하면 입력이 외부 API로 전송되고 비용이 발생할 수 있다. 임베딩은 DB에 맞춰 1024차원이며 모델 출처가 다른 벡터는 함께 비교하지 않는다.
 
 자료 원본은 로컬 개발에서 Spring 전용 영속 볼륨을 사용한다. 운영은 `MATERIAL_STORAGE=s3`와 버킷/권한 설정을 사용한다. 자료 읽기·PDF 추출·RAG·DB·S3 접근은 Spring만 담당한다.
 

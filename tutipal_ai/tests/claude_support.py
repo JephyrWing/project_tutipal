@@ -12,7 +12,7 @@ def sse(*events: dict) -> bytes:
     return "".join(f"event: {event['type']}\ndata: {json.dumps(event, ensure_ascii=False)}\n\n" for event in events).encode()
 
 
-def message_start(model: str = "claude-opus-5-5") -> dict:
+def message_start(model: str = "claude-haiku-5-5") -> dict:
     return {"type": "message_start", "message": {
         "id": "msg_test", "type": "message", "role": "assistant", "model": model, "content": [],
         "stop_reason": None, "stop_sequence": None, "usage": {"input_tokens": 1, "output_tokens": 1}}}

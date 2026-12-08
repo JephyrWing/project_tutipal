@@ -15,8 +15,10 @@ from app.clients.ollama_client import ModelUnavailable
 from app.core.settings import ModelSettings
 
 JSON_INSTRUCTION = "Return one valid JSON object only."
-# 정책 거절(refusal) 때 서버가 같은 요청을 거절 분류별 권장 모델로 다시 돌린다. 지원하지 않는 모델에서는 그대로 거절된다.
+# 정책 거절(refusal) 때 서버가 같은 요청을 거절 분류별 권장 모델로 다시 돌린다.
+# 이 기능이 있는 모델에만 보낸다(Claude Haiku 5.5에는 서버 측 대체가 없어 보내지 않는다).
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
+SERVER_FALLBACK_MODELS = {"claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5"}
 OUTPUT_LIMIT = 1_000_000
 MAX_RETRIES = 2
 COMPLETE_STOP_REASONS = {"end_turn", "stop_sequence"}
@@ -68,7 +70,9 @@ async def chat_stream(settings: ModelSettings, messages: list[dict], json_mode: 
         raise ModelUnavailable("Claude key not configured")
     system, claude_messages = _request(messages, json_mode)
     params = {"model": settings.anthropic_model, "max_tokens": settings.anthropic_max_tokens,
-              "messages": claude_messages, "betas": [FALLBACK_BETA], "fallbacks": "default"}
+              "messages": claude_messages}
+    if settings.anthropic_model in SERVER_FALLBACK_MODELS:
+        params.update(betas=[FALLBACK_BETA], fallbacks="default")
     if system:
         params["system"] = system
     output_size = 0
@@ -77,7 +81,7 @@ async def chat_stream(settings: ModelSettings, messages: list[dict], json_mode: 
     try:
         async with asyncio.timeout(300), _client(settings) as client:
             # 원시 이벤트 스트림: 깨진 스트림도 SDK 누적기(assert) 대신 아래 완료 검사로 거절한다.
-            # thinking은 보내지 않는다(claude-opus-5-5는 항상 adaptive). 생각 블록은 답변으로 내보내지 않는다.
+            # thinking은 보내지 않는다(현재 Claude 모델은 생략하면 adaptive). 생각 블록은 답변으로 내보내지 않는다.
             async with await client.beta.messages.create(**params, stream=True) as stream:
                 async for event in stream:
                     if event.type == "message_start":

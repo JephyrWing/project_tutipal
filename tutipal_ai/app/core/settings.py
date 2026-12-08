@@ -17,8 +17,8 @@ class ModelSettings:
     # OpenAI is used only for embeddings (Claude has no embeddings API).
     openai_embedding_model: str = "text-embedding-3-small"
     openai_base_url: str = "https://api.openai.com/v1"
-    # Claude is the chat fallback (never grading). Thinking is always on for claude-opus-5-5 and counts toward max_tokens.
-    anthropic_model: str = "claude-opus-5-5"
+    # Claude is the chat fallback (never grading). Current Claude models think adaptively by default; thinking counts toward max_tokens.
+    anthropic_model: str = "claude-haiku-5-5"
     anthropic_max_tokens: int = 16000
     # Ollama `think` for every non-grading call (chat, agent answer, variants, summaries). Grading always sends false.
     think: bool = False
@@ -72,7 +72,7 @@ def load_model_settings() -> ModelSettings:
         embedding_dimensions=dimensions,
         openai_embedding_model=_setting("OPENAI_EMBEDDING_MODEL", default="text-embedding-3-small"),
         openai_base_url=_setting("OPENAI_BASE_URL", default="https://api.openai.com/v1").rstrip("/"),
-        anthropic_model=_setting("ANTHROPIC_MODEL", default="claude-opus-5-5"),
+        anthropic_model=_setting("ANTHROPIC_MODEL", default="claude-haiku-5-5"),
         anthropic_max_tokens=output_limit,
         think=parse_think(_setting("MODEL_THINK", default="false")),
         api_key=_setting("MODEL_API_KEY"),

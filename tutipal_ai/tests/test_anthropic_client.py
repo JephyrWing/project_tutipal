@@ -34,12 +34,13 @@ async def test_payload_maps_system_images_and_json_mode(monkeypatch):
     assert await collect(messages, json_mode=True) == ["안", "녕"]   # thinking text is never an answer
     request = requests[0]
     assert request.url.path == "/v1/messages"
-    assert "server-side-fallback-2026-07-01" in request.headers["anthropic-beta"]
+    # Default model Claude Haiku 5.5 has no server-side refusal fallback: neither the beta nor `fallbacks` is sent.
+    assert "server-side-fallback" not in request.headers.get("anthropic-beta", "")
     body = json.loads(request.content)
-    assert body["model"] == "claude-opus-5-5"
+    assert body["model"] == "claude-haiku-5-5"
     assert body["max_tokens"] == 16000
     assert body["stream"] is True
-    assert body["fallbacks"] == "default"
+    assert "fallbacks" not in body
     assert body["system"] == "rules\nReturn one valid JSON object only."
     assert "thinking" not in body
     assert [m["role"] for m in body["messages"]] == ["user", "assistant", "user"]   # no prefill, no system role
@@ -134,7 +135,7 @@ async def test_invalid_image_is_unavailable_before_http(monkeypatch):
 
 async def test_claude_settings(monkeypatch):
     settings = load_model_settings()
-    assert (settings.anthropic_model, settings.anthropic_max_tokens, settings.anthropic_api_key) == ("claude-opus-5-5", 16000, "")
+    assert (settings.anthropic_model, settings.anthropic_max_tokens, settings.anthropic_api_key) == ("claude-haiku-5-5", 16000, "")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "PRIVATE-KEY")
     monkeypatch.setenv("ANTHROPIC_MODEL", "claude-sonnet-5-5")
     monkeypatch.setenv("ANTHROPIC_MAX_TOKENS", "32000")
@@ -152,3 +153,11 @@ async def test_claude_settings(monkeypatch):
 async def test_openai_provider_is_alias_of_cloud(monkeypatch, raw, expected):
     monkeypatch.setenv("MODEL_PROVIDER", raw)
     assert load_model_settings().provider == expected
+
+
+async def test_server_side_fallback_only_for_models_that_support_it(monkeypatch):
+    requests = install(monkeypatch, lambda request: reply("ok"))
+    opus = ModelSettings(anthropic_api_key="PRIVATE-KEY", anthropic_model="claude-opus-5-5")
+    assert await collect([{"role": "user", "content": "hi"}], settings=opus) == ["ok"]
+    assert "server-side-fallback-2026-07-01" in requests[0].headers["anthropic-beta"]
+    assert json.loads(requests[0].content)["fallbacks"] == "default"

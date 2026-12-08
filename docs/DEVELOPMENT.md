@@ -44,7 +44,7 @@ Ollama는 호스트에서 실행한다. 기본 모델은 PC AI 노드와 같은 
 | `MODEL_NAME`, `MODEL_BASE_URL` | 팀원별 Ollama 채팅·비전 모델명과 서버 URL |
 | `EMBEDDING_MODEL` | Ollama 임베딩 모델, 기본 `bge-m3` |
 | `ANTHROPIC_API_KEY` | 채팅 대체(Claude) 키. FastAPI에만 주입하며 Git/앱에 포함하지 않음 |
-| `ANTHROPIC_MODEL` | Claude 채팅·비전·JSON 응답 모델, 기본 `claude-opus-5-5` |
+| `ANTHROPIC_MODEL` | Claude 채팅·비전·JSON 응답 모델, 기본 `claude-haiku-5-5` |
 | `ANTHROPIC_MAX_TOKENS` | Claude 최대 출력 토큰(생각 포함), 기본 16000 |
 | `OPENAI_API_KEY` | 임베딩 대체(OpenAI) 키. FastAPI에만 주입하며 Git/앱에 포함하지 않음 |
 | `OPENAI_EMBEDDING_MODEL` | OpenAI 임베딩 모델명, 예제 `text-embedding-3-small` |
