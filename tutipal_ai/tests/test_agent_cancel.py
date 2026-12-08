@@ -8,6 +8,7 @@ import pytest
 from agent_support import FakeVariant, personal_body, variant_body
 from app.main import app
 from app.services.agent import service
+from claude_support import install, pending_response
 
 pytestmark = pytest.mark.anyio
 
@@ -20,30 +21,30 @@ def scope_for(path="/v1/agent/chat"):
             "client": ("127.0.0.1", 1), "server": ("test", 80)}
 
 
-@pytest.mark.parametrize("provider", ["ollama", "openai"])
+@pytest.mark.parametrize("provider", ["ollama", "cloud"])   # cloud = Claude chat
 @pytest.mark.parametrize("after_first", [False, True], ids=["before-first-token", "after-first-token"])
 async def test_disconnect_closes_provider_stream(monkeypatch, provider, after_first):
     monkeypatch.setenv("MODEL_PROVIDER", provider)
-    monkeypatch.setenv("OPENAI_API_KEY", "test-only")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-only")
     opened, closed = asyncio.Event(), asyncio.Event()
     queue = asyncio.Queue()
 
-    class PendingStream(httpx.AsyncByteStream):
-        async def __aiter__(self):
-            opened.set()
-            if after_first:
-                if provider == "ollama":
+    if provider == "ollama":
+        class PendingStream(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                opened.set()
+                if after_first:
                     yield b'{"message":{"content":"one"},"done":false}\n'
-                else:
-                    yield b'data: {"choices":[{"delta":{"content":"one"}}]}\n\n'
-            await asyncio.Event().wait()
+                await asyncio.Event().wait()
 
-        async def aclose(self):
-            closed.set()
+            async def aclose(self):
+                closed.set()
 
-    original = httpx.AsyncClient
-    transport = httpx.MockTransport(lambda request: httpx.Response(200, stream=PendingStream()))
-    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: original(**{**kwargs, "transport": transport}))
+        original = httpx.AsyncClient
+        transport = httpx.MockTransport(lambda request: httpx.Response(200, stream=PendingStream()))
+        monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: original(**{**kwargs, "transport": transport}))
+    else:
+        install(monkeypatch, lambda request: pending_response(opened, closed, "one" if after_first else None))
     body = personal_body()
     await queue.put({"type": "http.request", "body": json.dumps(body).encode(), "more_body": False})
     sent = []

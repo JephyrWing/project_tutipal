@@ -14,14 +14,17 @@ class ModelSettings:
     base_url: str = "http://host.docker.internal:11434"
     embedding_model: str = "bge-m3"
     embedding_dimensions: int = 1024
-    openai_model: str = "gpt-5.4-mini"
+    # OpenAI is used only for embeddings (Claude has no embeddings API).
     openai_embedding_model: str = "text-embedding-3-small"
     openai_base_url: str = "https://api.openai.com/v1"
-    openai_max_completion_tokens: int = 4096
+    # Claude is the chat fallback (never grading). Current Claude models think adaptively by default; thinking counts toward max_tokens.
+    anthropic_model: str = "claude-haiku-5-5"
+    anthropic_max_tokens: int = 16000
     # Ollama `think` for every non-grading call (chat, agent answer, variants, summaries). Grading always sends false.
     think: bool = False
     api_key: str = field(default="", repr=False)
     openai_api_key: str = field(default="", repr=False)
+    anthropic_api_key: str = field(default="", repr=False)
     internal_key: str = field(default="", repr=False)
 
     @property
@@ -55,23 +58,26 @@ def load_model_settings() -> ModelSettings:
     dimensions = int(_setting("EMBEDDING_DIMENSIONS", default="1024"))
     if dimensions != 1024:
         raise ValueError("EMBEDDING_DIMENSIONS must match the Spring vector(1024) schema")
-    output_limit = int(_setting("OPENAI_MAX_COMPLETION_TOKENS", default="4096"))
-    if not 64 <= output_limit <= 16384:
-        raise ValueError("OPENAI_MAX_COMPLETION_TOKENS must be between 64 and 16384")
+    output_limit = int(_setting("ANTHROPIC_MAX_TOKENS", default="16000"))
+    if not 1024 <= output_limit <= 128000:
+        raise ValueError("ANTHROPIC_MAX_TOKENS must be between 1024 and 128000")
+    provider = _setting("MODEL_PROVIDER", "LLM_PROVIDER", default="auto").lower()
     return ModelSettings(
-        provider=_setting("MODEL_PROVIDER", "LLM_PROVIDER", default="auto").lower(),
+        # "openai" is the old name of "cloud" (chat -> Claude, embeddings -> OpenAI); existing deployments keep working.
+        provider="cloud" if provider == "openai" else provider,
         name=_setting("MODEL_NAME", "OLLAMA_MODEL", default="qwen3.5:4b"),
         grade_name=_setting("GRADE_MODEL_NAME"),
         base_url=_setting("MODEL_BASE_URL", "OLLAMA_BASE_URL", default="http://host.docker.internal:11434").rstrip("/"),
         embedding_model=_setting("EMBEDDING_MODEL", default="bge-m3"),
         embedding_dimensions=dimensions,
-        openai_model=_setting("OPENAI_MODEL", default="gpt-5.4-mini"),
         openai_embedding_model=_setting("OPENAI_EMBEDDING_MODEL", default="text-embedding-3-small"),
         openai_base_url=_setting("OPENAI_BASE_URL", default="https://api.openai.com/v1").rstrip("/"),
-        openai_max_completion_tokens=output_limit,
+        anthropic_model=_setting("ANTHROPIC_MODEL", default="claude-haiku-5-5"),
+        anthropic_max_tokens=output_limit,
         think=parse_think(_setting("MODEL_THINK", default="false")),
         api_key=_setting("MODEL_API_KEY"),
         openai_api_key=_setting("OPENAI_API_KEY"),
+        anthropic_api_key=_setting("ANTHROPIC_API_KEY"),
         internal_key=_setting("AI_INTERNAL_KEY"),
     )
 

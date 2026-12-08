@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import httpx
 
-from app.clients import ollama_client, openai_client
+from app.clients import anthropic_client, ollama_client
 from app.clients.ollama_client import ModelUnavailable
 from app.main import app
 from app.services import inference_service, question_variant_service
@@ -366,12 +366,12 @@ class SharedChatRegressionTest(unittest.IsolatedAsyncioTestCase):
                 with (
                     patch.dict(os.environ, {
                         "MODEL_PROVIDER": "auto",
-                        "OPENAI_API_KEY": "fake-key",
+                        "ANTHROPIC_API_KEY": "fake-key",
                         "AI_INTERNAL_KEY": "test-key",
                     }),
                     patch.object(inference_service, "available_models", available_models),
                     patch.object(ollama_client, "chat_stream", local_stream),
-                    patch.object(openai_client, "chat_stream", fallback_stream),
+                    patch.object(anthropic_client, "chat_stream", fallback_stream),
                 ):
                     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
                         response = await client.post(

@@ -99,26 +99,80 @@ async def test_chat_keeps_model_name_and_payload(monkeypatch, ollama_wire, chat_
                      "think": False}]
 
 
-async def test_missing_grade_model_auto_falls_back_to_openai_and_logs(monkeypatch, ollama_wire, caplog):
+@pytest.fixture
+def no_cloud(monkeypatch):
+    """Both cloud keys are set, but grading must never reach a cloud client (student answers stay local)."""
+    monkeypatch.setenv("OPENAI_API_KEY", "PRIVATE-KEY")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "PRIVATE-KEY")
+    calls = []
+
+    async def remote(*args):
+        calls.append(True)
+        yield "remote"
+
+    async def remote_embed(*args):
+        calls.append(True)
+
+    monkeypatch.setattr(service.anthropic_client, "chat_stream", remote)
+    monkeypatch.setattr(service.openai_client, "embed_texts", remote_embed)
+    return calls
+
+
+async def test_missing_grade_model_never_goes_to_cloud(monkeypatch, ollama_wire, no_cloud, caplog):
     sent, installed = ollama_wire
     monkeypatch.setenv("MODEL_PROVIDER", "auto")
-    monkeypatch.setenv("OPENAI_API_KEY", "PRIVATE-KEY")
     monkeypatch.setenv("MODEL_NAME", BASE)
     monkeypatch.setenv("GRADE_MODEL_NAME", GRADER)
     installed.add(BASE)   # only the base model is installed
-    remote_calls = []
-
-    async def remote(settings, messages, json_mode):
-        remote_calls.append(json_mode)
-        yield "remote"
-
-    monkeypatch.setattr(service.openai_client, "chat_stream", remote)
     with caplog.at_level(logging.INFO, logger=service.__name__):
-        assert await collect(grade_body(json_mode=False)) == [{"delta": "remote"}]
+        assert await collect(grade_body(json_mode=False)) == [{"error": "llm_unavailable"}]
     assert sent == []                 # never silently graded by the untuned base model
-    assert remote_calls == [True]
-    assert f"grade served by openai instead of local model={GRADER}" in caplog.text
+    assert no_cloud == []
+    assert f"grade unavailable on local model={GRADER}; not sent to an external model" in caplog.text
     assert "PRIVATE" not in caplog.text
+
+
+@pytest.mark.parametrize("provider", ["auto", "ollama"])
+@pytest.mark.parametrize("emitted", [False, True], ids=["before-output", "mid-stream"])
+async def test_local_grade_failure_never_goes_to_cloud(monkeypatch, ollama_wire, no_cloud, provider, emitted):
+    _, installed = ollama_wire
+    monkeypatch.setenv("MODEL_PROVIDER", provider)
+    monkeypatch.setenv("GRADE_MODEL_NAME", GRADER)
+    installed.add(GRADER)
+
+    async def local(settings, messages, json_mode, grading=False):
+        assert grading is True
+        if emitted:
+            yield '{"score"'
+        raise httpx.ReadTimeout("PRIVATE-ANSWER")
+
+    monkeypatch.setattr(service.ollama_client, "chat_stream", local)
+    expected = ([{"delta": '{"score"'}] if emitted else []) + [{"error": "llm_unavailable"}]
+    assert await collect(grade_body()) == expected
+    assert no_cloud == []
+
+
+@pytest.mark.parametrize("provider", ["cloud", "openai"])
+async def test_cloud_provider_never_grades(monkeypatch, ollama_wire, no_cloud, provider):
+    sent, installed = ollama_wire
+    monkeypatch.setenv("MODEL_PROVIDER", provider)
+    monkeypatch.setenv("GRADE_MODEL_NAME", GRADER)
+    installed.add(GRADER)
+    assert await collect(grade_body()) == [{"error": "llm_unavailable"}]
+    assert sent == []
+    assert no_cloud == []
+
+
+@pytest.mark.parametrize("provider", ["cloud", "openai", "auto"])
+async def test_grade_failure_over_http_is_200_not_422(monkeypatch, ollama_wire, no_cloud, provider):
+    # Spring's AiClient.completeGrade retries without purpose only on 422; a grade failure must stay an error line.
+    monkeypatch.setenv("MODEL_PROVIDER", provider)
+    monkeypatch.setenv("GRADE_MODEL_NAME", GRADER)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post("/v1/chat", json=grade_body(), headers=AUTH)
+    assert response.status_code == 200
+    assert response.text.strip() == json.dumps({"error": "llm_unavailable"})
+    assert no_cloud == []
 
 
 async def test_missing_grade_model_without_fallback_is_unavailable(monkeypatch, ollama_wire):
@@ -131,21 +185,15 @@ async def test_missing_grade_model_without_fallback_is_unavailable(monkeypatch, 
     assert sent == []
 
 
-async def test_missing_grade_model_explicit_ollama_errors_without_openai(monkeypatch, ollama_wire):
+async def test_missing_grade_model_explicit_ollama_errors_without_cloud(monkeypatch, ollama_wire, no_cloud):
     sent, installed = ollama_wire
     monkeypatch.setenv("MODEL_PROVIDER", "ollama")
-    monkeypatch.setenv("OPENAI_API_KEY", "test-only")
     monkeypatch.setenv("MODEL_NAME", BASE)
     monkeypatch.setenv("GRADE_MODEL_NAME", GRADER)
     installed.add(BASE)
-
-    async def remote(*args):
-        raise AssertionError("explicit ollama must not use OpenAI")
-        yield
-
-    monkeypatch.setattr(service.openai_client, "chat_stream", remote)
     assert await collect(grade_body()) == [{"error": "llm_unavailable"}]
     assert [body["model"] for body in sent] == [GRADER]   # Ollama 404, no other model tried
+    assert no_cloud == []
 
 
 async def test_grade_request_over_http(monkeypatch, ollama_wire):

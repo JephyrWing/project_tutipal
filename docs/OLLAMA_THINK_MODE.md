@@ -8,7 +8,7 @@
 
 ## 2. 생성 호출 경로 (수정 전, develop `aa797fd`)
 
-FastAPI의 모든 텍스트 생성은 `inference_service.stream_chat` → `ollama_client.chat_stream`(Ollama `/api/chat`, 스트리밍) 하나를 거친다. 공급자가 OpenAI면 `openai_client.chat_stream`.
+FastAPI의 모든 텍스트 생성은 `inference_service.stream_chat` → `ollama_client.chat_stream`(Ollama `/api/chat`, 스트리밍) 하나를 거친다. 채팅이 Claude로 대체되면 `anthropic_client.chat_stream`(생각은 모델이 스스로 조절하며 `think`를 보내지 않는다).
 
 | 경로 | 진입점 (호출하는 쪽) | think | options | format | num_ctx | 생각 조각 |
 | --- | --- | --- | --- | --- | --- | --- |

@@ -1,15 +1,13 @@
-"""OpenAI Chat Completions/Embeddings를 기존 내부 응답 형식으로 바꾼다."""
+"""OpenAI Embeddings를 기존 내부 응답 형식으로 바꾼다. 채팅 대체는 anthropic_client(Claude)가 맡는다."""
 
 import asyncio
-import base64
 import json
 import math
-from collections.abc import AsyncIterator
 from urllib.parse import urlsplit
 
 import httpx
 
-from app.clients.ollama_client import EmbeddingTemporarilyUnavailable, ModelUnavailable, TIMEOUT
+from app.clients.ollama_client import EmbeddingTemporarilyUnavailable, ModelUnavailable
 from app.core.settings import ModelSettings
 
 
@@ -21,76 +19,6 @@ def _base_url(settings: ModelSettings) -> str:
     if not settings.openai_api_key:
         raise ModelUnavailable("OpenAI key not configured")
     return settings.openai_base_url
-
-
-def _messages(messages: list[dict], json_mode: bool) -> list[dict]:
-    result = []
-    for message in messages:
-        role = "developer" if message["role"] == "system" else message["role"]
-        content = message["content"]
-        if json_mode and role == "developer":
-            content += "\nReturn one valid JSON object only."
-        images = message.get("images") or []
-        if images:
-            parts = [{"type": "text", "text": content}]
-            for image in images:
-                raw = base64.b64decode(image, validate=True)
-                mime = "image/png" if raw.startswith(b"\x89PNG") else "image/jpeg"
-                parts.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{image}"}})
-            content = parts
-        result.append({"role": role, "content": content})
-    return result
-
-
-async def chat_stream(settings: ModelSettings, messages: list[dict], json_mode: bool) -> AsyncIterator[str]:
-    payload = {"model": settings.openai_model, "messages": _messages(messages, json_mode), "stream": True,
-               "max_completion_tokens": settings.openai_max_completion_tokens, "store": False}
-    if json_mode:
-        payload["response_format"] = {"type": "json_object"}
-    headers = {"Authorization": f"Bearer {settings.openai_api_key}"}
-    output_size = 0
-    complete = False
-    async with asyncio.timeout(300), httpx.AsyncClient(timeout=TIMEOUT, trust_env=False) as client:
-        async with client.stream("POST", f"{_base_url(settings)}/chat/completions", headers=headers, json=payload) as response:
-            if response.status_code != 200:
-                raise ModelUnavailable("OpenAI rejected request")
-            async for line in response.aiter_lines():
-                if len(line) > 1_000_000:
-                    raise ModelUnavailable("OpenAI response too large")
-                if not line.startswith("data:"):
-                    continue
-                data = line[5:].strip()
-                if data == "[DONE]":
-                    if not complete:
-                        raise ModelUnavailable("OpenAI stream not completed")
-                    return
-                try:
-                    event = json.loads(data)
-                    if not isinstance(event, dict) or event.get("error"):
-                        raise ValueError("invalid OpenAI event")
-                    choices = event.get("choices") or []
-                    if not choices:
-                        continue
-                    choice = choices[0]
-                    delta = choice.get("delta") or {}
-                    if delta.get("refusal"):
-                        raise ModelUnavailable("OpenAI refusal")
-                    content = delta.get("content") or ""
-                    if not isinstance(content, str):
-                        raise ValueError("invalid OpenAI delta")
-                    output_size += len(content)
-                    if output_size > 1_000_000:
-                        raise ModelUnavailable("OpenAI response too large")
-                    if content:
-                        yield content
-                    finish = choice.get("finish_reason")
-                    if finish:
-                        if finish != "stop":
-                            raise ModelUnavailable("OpenAI incomplete output")
-                        complete = True
-                except (ValueError, TypeError, KeyError, AttributeError, IndexError) as error:
-                    raise ModelUnavailable("invalid OpenAI stream") from error
-            raise ModelUnavailable("OpenAI stream ended before completion")
 
 
 async def embed_texts(settings: ModelSettings, texts: list[str]) -> tuple[str, list[list[float]]]:
