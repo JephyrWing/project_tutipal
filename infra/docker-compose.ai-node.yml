@@ -29,11 +29,13 @@ services:
       MODEL_BASE_URL: ${MODEL_BASE_URL:-http://host.docker.internal:11434}
       MODEL_API_KEY: ${MODEL_API_KEY:-}
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-bge-m3}
+      # Cloud fallbacks (auto/cloud): chat -> Claude, embeddings -> OpenAI. Grading never leaves the local model.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-haiku-5-5}
+      ANTHROPIC_MAX_TOKENS: ${ANTHROPIC_MAX_TOKENS:-16000}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-5.4-mini}
       OPENAI_EMBEDDING_MODEL: ${OPENAI_EMBEDDING_MODEL:-text-embedding-3-small}
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
-      OPENAI_MAX_COMPLETION_TOKENS: ${OPENAI_MAX_COMPLETION_TOKENS:-4096}
       EMBEDDING_DIMENSIONS: "1024"
       # PDF page OCR /v1/ocr (docs/AI_WORKFLOW_CONTRACT.md 3.2). Empty model = MODEL_NAME (qwen3.5:4b reads images)
       OCR_MODEL: ${OCR_MODEL:-}

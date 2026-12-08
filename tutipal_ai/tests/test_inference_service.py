@@ -16,12 +16,14 @@ async def collect(body):
     return [json.loads(line) async for line in service.stream_chat(ChatRequest(**body))]
 
 
-@pytest.mark.parametrize("installed,key,expected", [(True, True, "local"), (False, True, "remote"),
-                                                   (False, False, "error")])
+@pytest.mark.parametrize("installed,key,expected", [(True, "ANTHROPIC_API_KEY", "local"),
+                                                   (False, "ANTHROPIC_API_KEY", "remote"),
+                                                   (False, "OPENAI_API_KEY", "error"),   # OpenAI is embeddings only
+                                                   (False, None, "error")])
 async def test_auto_selection(monkeypatch, chat_body, installed, key, expected):
     monkeypatch.setenv("MODEL_PROVIDER", "auto")
     if key:
-        monkeypatch.setenv("OPENAI_API_KEY", "test-only")
+        monkeypatch.setenv(key, "test-only")
     async def models(settings):
         return {settings.name} if installed else set()
     async def local(*args):
@@ -30,7 +32,7 @@ async def test_auto_selection(monkeypatch, chat_body, installed, key, expected):
         yield "remote"
     monkeypatch.setattr(service, "available_models", models)
     monkeypatch.setattr(service.ollama_client, "chat_stream", local)
-    monkeypatch.setattr(service.openai_client, "chat_stream", remote)
+    monkeypatch.setattr(service.anthropic_client, "chat_stream", remote)
     assert await collect(chat_body) == ([{"error": "llm_unavailable"}] if expected == "error" else [{"delta": expected}])
 
 
@@ -38,7 +40,7 @@ async def test_auto_selection(monkeypatch, chat_body, installed, key, expected):
 @pytest.mark.parametrize("failure", [ModelUnavailable, httpx.ReadTimeout, TimeoutError])
 async def test_fallback_only_before_first_delta(monkeypatch, chat_body, emitted, failure, caplog):
     monkeypatch.setenv("MODEL_PROVIDER", "auto")
-    monkeypatch.setenv("OPENAI_API_KEY", "PRIVATE-KEY")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "PRIVATE-KEY")
     async def models(settings):
         return {settings.name}
     async def local(*args):
@@ -51,7 +53,7 @@ async def test_fallback_only_before_first_delta(monkeypatch, chat_body, emitted,
         yield "fallback"
     monkeypatch.setattr(service, "available_models", models)
     monkeypatch.setattr(service.ollama_client, "chat_stream", local)
-    monkeypatch.setattr(service.openai_client, "chat_stream", remote)
+    monkeypatch.setattr(service.anthropic_client, "chat_stream", remote)
     result = await collect(chat_body)
     assert result == ([{"delta": "partial"}, {"error": "llm_unavailable"}] if emitted else [{"delta": "fallback"}])
     assert bool(calls) is not emitted
@@ -59,20 +61,46 @@ async def test_fallback_only_before_first_delta(monkeypatch, chat_body, emitted,
 
 
 async def test_explicit_local_does_not_fallback(monkeypatch, chat_body):
-    monkeypatch.setenv("OPENAI_API_KEY", "test-only")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-only")
     async def fail(*args):
         raise ModelUnavailable("no model")
         yield  # async generator
+    async def remote(*args):
+        raise AssertionError("explicit ollama must not use Claude")
+        yield
     monkeypatch.setattr(service.ollama_client, "chat_stream", fail)
+    monkeypatch.setattr(service.anthropic_client, "chat_stream", remote)
     assert await collect(chat_body) == [{"error": "llm_unavailable"}]
 
 
-async def test_fallback_failure_is_sanitized(monkeypatch, chat_body, caplog):
-    monkeypatch.setenv("MODEL_PROVIDER", "openai")
+@pytest.mark.parametrize("provider", ["cloud", "openai"])
+async def test_cloud_chat_uses_claude_without_local_model(monkeypatch, chat_body, provider):
+    monkeypatch.setenv("MODEL_PROVIDER", provider)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-only")
+    async def no_inventory(*args, **kwargs):
+        raise AssertionError("cloud mode does not ask Ollama")
+    async def remote(settings, messages, json_mode):
+        assert messages[0] == {"role": "system", "content": chat_body["system"]}
+        yield "claude"
+    monkeypatch.setattr(service, "available_models", no_inventory)
+    monkeypatch.setattr(service.anthropic_client, "chat_stream", remote)
+    assert await collect(chat_body) == [{"delta": "claude"}]
+
+
+async def test_cloud_chat_without_claude_key_is_unavailable(monkeypatch, chat_body):
+    monkeypatch.setenv("MODEL_PROVIDER", "cloud")
+    monkeypatch.setenv("OPENAI_API_KEY", "test-only")   # an OpenAI key alone never serves chat
+    assert await collect(chat_body) == [{"error": "llm_unavailable"}]
+
+
+@pytest.mark.parametrize("provider", ["cloud", "openai"])
+async def test_fallback_failure_is_sanitized(monkeypatch, chat_body, caplog, provider):
+    monkeypatch.setenv("MODEL_PROVIDER", provider)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "PRIVATE-KEY")
     async def fail(*args):
         raise httpx.ConnectError("PRIVATE-KEY")
         yield
-    monkeypatch.setattr(service.openai_client, "chat_stream", fail)
+    monkeypatch.setattr(service.anthropic_client, "chat_stream", fail)
     assert await collect(chat_body) == [{"error": "llm_unavailable"}]
     assert "PRIVATE-KEY" not in caplog.text
 
@@ -92,6 +120,25 @@ async def test_embedding_fallback_and_origin(monkeypatch):
     result = await service.embed(EmbedRequest(texts=["a", "b"]))
     assert result.model == "openai:actual-model:1024"
     assert result.vectors == [[0.25] * 1024] * 2
+
+
+@pytest.mark.parametrize("provider", ["cloud", "openai"])
+async def test_cloud_embeddings_stay_on_openai(monkeypatch, provider):
+    monkeypatch.setenv("MODEL_PROVIDER", provider)
+    monkeypatch.setenv("OPENAI_API_KEY", "test-only")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-only")
+    async def remote(settings, texts):
+        return "actual-model", [[0.5] * 1024 for _ in texts]
+    monkeypatch.setattr(service.openai_client, "embed_texts", remote)
+    assert (await service.embed(EmbedRequest(texts=["a"]))).model == "openai:actual-model:1024"
+
+
+async def test_claude_key_alone_does_not_serve_embeddings(monkeypatch):
+    monkeypatch.setenv("MODEL_PROVIDER", "cloud")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-only")
+    with pytest.raises(HTTPException) as error:
+        await service.embed(EmbedRequest(texts=["a"]))
+    assert error.value.status_code == 503
 
 
 async def test_embedding_failure_is_503(monkeypatch, caplog):
