@@ -175,8 +175,10 @@ async def run_agent(request: AgentChatRequest) -> AsyncIterator[str]:
     turn = _Turn(request, decided)
     outcome = "error"
     try:
-        log.info("agent decided agent=%s nodes=%s route=%s hint=%s help=%s action=%s", request.agent,
-                 ",".join(turn.nodes), turn.route, turn.hint_level, turn.suggest_help, decided["action"])
+        # round = request search.round, so need_search turns can be counted per round (no question or query text).
+        log.info("agent decided agent=%s nodes=%s route=%s hint=%s help=%s action=%s round=%d", request.agent,
+                 ",".join(turn.nodes), turn.route, turn.hint_level, turn.suggest_help, decided["action"],
+                 request.search.round)
         if decided["action"] == "error":
             yield _line({"error": decided["error"]})
             return

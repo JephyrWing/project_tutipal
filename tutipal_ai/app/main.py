@@ -1,3 +1,4 @@
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -14,9 +15,13 @@ from app.controllers.ocr_controller import router as ocr_router
 from app.controllers.rerank_controller import router as rerank_router
 from app.controllers.tokenize_controller import router as tokenize_router
 from app.core.body_limit import InferenceBodyLimit
+from app.core.logging_setup import LEVEL_ENV, configure_app_logging
 from app.core.security import InternalKeyPrecheck
 from app.core.settings import require_tracing_disabled, validate_think_setting
 from app.services import focus_service, rerank_service, tokenize_service
+
+# app.* INFO lines (agent route/outcome/round, counts) reach stderr; uvicorn configures only its own loggers.
+configure_app_logging(os.getenv(LEVEL_ENV))
 
 
 @asynccontextmanager
