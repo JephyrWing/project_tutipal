@@ -76,14 +76,14 @@ async def test_graph_matches_decide_for_every_eval_question(window):
             expected = decide(agent, question, window)
             assert (out["route"], out["hint_level"], out["suggest_help"], out["stuck"]) == \
                 (expected.route, expected.hint_level, expected.suggest_help, expected.stuck), (agent, question)
-            assert out["nodes"] == (["classify", "hint", "compose"] if agent == "student" else ["classify", "compose"])
+            assert out["nodes"] == (["classify", "agent", "hint", "compose"] if agent == "student" else ["classify", "agent", "compose"])
 
 
 async def test_student_meta_path_and_hint(monkeypatch):
     messages = [{"role": m["role"], "content": m["content"]} for m in STUCK]
     body = student_body(question="그래도 모르겠어요", context={**student_body()["context"], "messages": messages})
     meta = meta_of((await run(body, monkeypatch))[0])
-    assert meta["nodes"] == ["classify", "hint", "compose", "respond"]
+    assert meta["nodes"] == ["classify", "agent", "hint", "compose", "respond"]
     assert (meta["hintLevel"], meta["suggestHelp"]) == (3, True)
 
 
@@ -91,7 +91,7 @@ async def test_personal_meta_never_gets_a_hint(monkeypatch):
     messages = [{"role": m["role"], "content": m["content"]} for m in STUCK]
     body = personal_body(question="그래도 모르겠어요", context={**personal_body()["context"], "messages": messages})
     meta = meta_of((await run(body, monkeypatch))[0])
-    assert meta["nodes"] == ["classify", "compose", "respond"]
+    assert meta["nodes"] == ["classify", "agent", "compose", "respond"]
     assert (meta["hintLevel"], meta["suggestHelp"]) == (None, False)
 
 

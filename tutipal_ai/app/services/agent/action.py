@@ -1,12 +1,25 @@
-"""Agent action decision (experiment, not wired yet): the local model picks the next step of the tool loop.
+"""Agent action decision (contract 7.8 tool loop): the local model picks the next step of the loop.
 
-`search` asks Spring to search the class materials again with a model-written query; `answer` goes on to
-the answer. Measured offline with tests/data/agent_action/eval_action.py before any graph change.
+`search` asks Spring to search the class materials again with a model-written query (the graph pauses in the
+tools node and resumes with the new materials); `answer` goes on to the answer. Measured offline with
+tests/data/agent_action/eval_action.py (docs/PT-85_AGENT_LOOP_EVAL.md). The rule (search only when no
+materials are attached, query from search_gate) is the fallback, and the whole decision when AGENT_ROUTER=rules
+or MODEL_PROVIDER=cloud. `ask_action` is a module global looked up at call time so tests can replace it.
 """
+import asyncio
+import logging
 from typing import Literal, get_args
 
+import httpx
+
+from app.clients import ollama_client
+from app.clients.ollama_client import ModelUnavailable
+from app.core.settings import load_model_settings
 from app.models.agent import QUERY_MAX_CHARS
+from app.services.agent import router
 from app.services.agent.context import shorten_question
+
+log = logging.getLogger(__name__)
 
 Action = Literal["search", "answer"]
 ACTIONS: tuple[str, ...] = get_args(Action)
@@ -62,3 +75,29 @@ def parse_action(out: object) -> tuple[Action, str]:
     if action == "search" and not (0 < len(query) <= QUERY_MAX_CHARS):
         raise ValueError("search needs a query")
     return action, query if action == "search" else ""
+
+
+async def ask_action(content: str) -> tuple[Action, str]:
+    """One local model call on the decision input built by action_input."""
+    settings = load_model_settings()
+    messages = [{"role": "system", "content": ACTION_SYSTEM}, {"role": "user", "content": content}]
+    return parse_action(await ollama_client.chat_json_once(settings, messages, ACTION_SCHEMA, dict(ACTION_OPTIONS)))
+
+
+async def model_action(content: str, *, deadline_at: float | None) -> tuple[Action, str] | None:
+    """The model's (action, query), or None when it cannot answer in time or answers badly (rule fallback).
+
+    Same limits as the router: AGENT_ROUTER_TIMEOUT_SECONDS (cap 5 s) and the remaining first-delta deadline.
+    """
+    loop = asyncio.get_running_loop()
+    limit = router.router_timeout_seconds()
+    if deadline_at is not None:
+        limit = min(limit, deadline_at - loop.time())
+    if limit <= 0:
+        return None
+    try:
+        async with asyncio.timeout(limit):
+            return await ask_action(content)
+    except (TimeoutError, ModelUnavailable, httpx.HTTPError, ValueError) as error:
+        log.warning("agent action fallback reason=%s", type(error).__name__)
+        return None
