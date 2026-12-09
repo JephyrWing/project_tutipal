@@ -7,7 +7,8 @@ Usage, from tutipal_ai/:
     python tests/data/agent_classify/eval_classify.py dev --misses   # list wrong rows (dev only)
 
 The set is hand-written student phrasing, not real conversations. Fix rules by looking at dev only;
-measure test once before and once after the rule changes (docs/PT-85_CLASSIFY_EVAL.md). The external
+test is never used to pick rules: it was measured before, after the dev changes, and once more after
+the review narrowing, with no rule change since (docs/PT-85_CLASSIFY_EVAL.md 2). The external
 set was written from EXTERNAL_GUIDE.md by writers that never saw the rules; it is measured, never tuned on.
 """
 import argparse

@@ -29,7 +29,11 @@ def _level(raw: str | None) -> tuple[int, bool]:
 
 
 def configure_app_logging(raw_level: str | None) -> logging.Logger:
-    """Idempotent: one stderr handler on the `app` logger. Propagation stays on (pytest caplog keeps working)."""
+    """Idempotent: one stderr handler on the `app` logger. Propagation stays on (pytest caplog keeps working).
+
+    `uvicorn app.main:app` leaves the root logger without handlers, so each line is written once. A log
+    config that also gives the root logger a handler would print app lines twice; count with one source.
+    """
     logger = logging.getLogger(APP_LOGGER)
     level, valid = _level(raw_level)
     logger.setLevel(level)
