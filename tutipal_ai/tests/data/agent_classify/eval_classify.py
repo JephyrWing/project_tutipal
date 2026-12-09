@@ -96,6 +96,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--misses", action="store_true", help="list wrong rows (use on dev only)")
     parser.add_argument("--json", action="store_true", help="print the result as JSON")
     args = parser.parse_args(argv)
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")  # Korean rows on a cp949 Windows console
     if args.misses and args.split == "test":
         parser.error("--misses is for dev only: rules are fixed by looking at dev")
     result = evaluate(load(args.split))
