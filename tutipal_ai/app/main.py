@@ -14,6 +14,7 @@ from app.controllers.ocr_controller import router as ocr_router
 from app.controllers.rerank_controller import router as rerank_router
 from app.controllers.tokenize_controller import router as tokenize_router
 from app.core.body_limit import InferenceBodyLimit
+from app.core.security import InternalKeyPrecheck
 from app.core.settings import require_tracing_disabled, validate_think_setting
 from app.services import focus_service, rerank_service, tokenize_service
 
@@ -47,6 +48,8 @@ app = FastAPI(
     lifespan=lifespan,
 )
 app.add_middleware(InferenceBodyLimit)
+# Added last = outermost: the internal key header is checked before InferenceBodyLimit reads any body byte.
+app.add_middleware(InternalKeyPrecheck)
 app.include_router(health_router, prefix="/internal/ai")
 app.include_router(health_router)
 app.include_router(inference_router)

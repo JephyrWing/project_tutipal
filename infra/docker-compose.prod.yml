@@ -18,8 +18,10 @@ services:
       # rerank 3s: GPU rerank of up to 40 candidates (p95 0.85s in the eval) + Tunnel 2 round trip + queue wait
       TUTIPAL_RAG_RERANK_TIMEOUT: ${TUTIPAL_RAG_RERANK_TIMEOUT:-3s}
       APP_FOCUS_PREDICT_TIMEOUT: ${APP_FOCUS_PREDICT_TIMEOUT:-2s}
-      # PT-86 35: hybrid (cosine C + Kiwi BM25) rerank top 5, adopted. Defaults = application.yaml
-      # (docs/AI_WORKFLOW_CONTRACT.md 3.1, 3.3, docs/RAG_REINDEX.md). false = cosine top k as before
+      # PT-86 35: hybrid (cosine C + Kiwi BM25) rerank top 5, adopted. Default true = the PC AI node with the GPU
+      # override (docs/AI_WORKFLOW_CONTRACT.md 3.4); an AI node without it answers 503 and Spring keeps the cosine order.
+      # --profile ec2-ai (same-host FastAPI, CPU): set it to the same value as RERANK_ENABLED (deploy.sh does this when
+      # ENABLE_EC2_AI=true). false = cosine top k as before
       TUTIPAL_RAG_RERANK_ENABLED: ${TUTIPAL_RAG_RERANK_ENABLED:-true}
       # cosine candidates C (eval section 34: 20); C + BM25 20 go to /v1/rerank in one request (max 64)
       TUTIPAL_RAG_RERANK_CANDIDATES: ${TUTIPAL_RAG_RERANK_CANDIDATES:-20}

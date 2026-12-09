@@ -153,7 +153,7 @@ POST /v1/ocr             헤더 X-Internal-Key (internal_only)
 | --- | --- |
 | `image` | base64 문자열 1~3,000,000자, 디코딩 결과가 PNG·JPEG 시그니처가 아니면 422. 추가 필드는 422(오류 본문에 입력값을 다시 넣지 않음) |
 | 모델 | Ollama만 쓴다. `MODEL_PROVIDER=cloud`(예전 이름 `openai`)이면 503(수업 자료 그림을 외부로 보내지 않음). `OCR_MODEL`이 비면 `MODEL_NAME`(채팅과 같은 모델 → VRAM 추가 없음) |
-| 호출 | `/api/chat` 한 번, `think:false`, `temperature 0`, `num_predict`(`OCR_NUM_PREDICT`, 기본 1200), `repeat_penalty 1.15`. `num_ctx`는 보내지 않는다(다르면 Ollama가 채팅 모델을 다시 올림) |
+| 호출 | `/api/chat` 한 번, `think:false`, `temperature 0`, `num_predict`(`OCR_NUM_PREDICT`, 기본 1200), `repeat_penalty 1.15`. `num_ctx`는 채팅과 같은 값만 보낸다: `MODEL_NUM_CTX`가 비면 보내지 않고, 있으면 그 값(10.1). 다르면 Ollama가 채팅 모델을 다시 올린다 |
 | 후처리 | 같은 줄이 연달아 3번 이상이면 2번만 남김(4B 비전 모델 반복 폭주 대비), 8000자 상한 |
 | `truncated` | 모델이 출력 상한에서 멈췄거나 8000자로 잘렸으면 `true` |
 | 동시성 | 한 번에 한 쪽(Semaphore 1). 앞 쪽을 `OCR_QUEUE_TIMEOUT_SECONDS`(기본 60)보다 오래 기다리면 503 `"ocr busy"` |
@@ -192,7 +192,7 @@ POST /v1/tokenize        헤더 X-Internal-Key (internal_only, 모델 제공자 
 | 규칙 | Kiwi top-1 분석(기본 옵션). NNG·NNP·NR·SL·SH·SN·XR과 VV·VA 어간(어간 + "다", 불규칙 활용 태그 `VV-R` 등은 앞부분으로 판정)만 남김. SL 소문자. 불용어 것·수·등·때·경우·중·위·하다·되다·있다·없다·같다·보다·주다. 한 글자 명사 유지. 문서와 질문 같은 규칙 |
 | 버전 | `kiwipiepy==0.25.1`, `kiwipiepy_model==0.25.0`(`requirements.txt` 고정). 시작할 때 둘 다 확인하고 다르면 이 경로만 503(평가 도구처럼 거절) |
 | 400 | 깨진 JSON·UTF-8, 짝 없는 서로게이트, 필드 누락·추가 필드, 타입 오류, 0개 또는 65개 이상, 4000자 초과. 본문은 고정 `{"detail": "invalid tokenize request"}`(입력을 되돌려 보내지 않음). 422는 쓰지 않는다. 꺼져 있어도 잘못된 본문은 400 |
-| 401 | 내부 키 없음·틀림(본문보다 먼저 검사) |
+| 401 | 내부 키 없음·틀림. 본문을 한 바이트도 읽기 전에 헤더만으로 거절한다(아래 3.5) |
 | 503 | `TOKENIZE_ENABLED`가 `true`가 아님, kiwipiepy 없음·버전 불일치·읽기 실패(`"tokenize unavailable"`), 빈 자리를 `TOKENIZE_QUEUE_TIMEOUT_MS`보다 오래 기다림(`"tokenize busy"`), 기다리는 사이 연결이 끊김 |
 | 500 | 분석 실패(본문 고정 문구) |
 | 413 | 본문 4.5MB 초과(앱 공통 한도. 규칙에 맞는 요청은 최대 약 3MB라 닿지 않는다) |
@@ -204,8 +204,13 @@ POST /v1/tokenize        헤더 X-Internal-Key (internal_only, 모델 제공자 
 
 **검사**: `tests/fixtures/kiwi_tokens_golden.json`은 평가 도구를 그대로 실행해 얻은 합성 문장 18개의 출력이다(조사·어미, 불규칙 활용, 영어 대소문자, 숫자, 한자, URL·메일, 불용어, 빈 값, 자모·이모지, XR, 4000자, 보이지 않는 문자). `tests/test_tokenize.py`가 실제 Kiwi로 같은 출력을 내는지 확인한다.
 
+### 3.5 내부 키 사전 검사 (2026-12-09)
+
+모든 `/v1/` 요청은 가장 바깥 미들웨어 `InternalKeyPrecheck`(`app/core/security.py`)가 `X-Internal-Key` 헤더만 보고 먼저 거른다. 키가 없거나 틀리거나 서버 키(`AI_INTERNAL_KEY`)가 비어 있으면 본문을 읽지 않고 401 `{"detail": "internal authentication required"}`이다. 이전에는 수신량 제한(`InferenceBodyLimit`, 4.5MB)이 먼저 본문을 읽어서, 인증 없는 큰 본문이 413을 받고 느린 본문도 인증 전에 읽혔다. 413은 이제 인증된 요청에만 나온다. 라우터의 `internal_only`는 두 번째 검사로 그대로 둔다. `/health`, `/internal/ai/health`는 검사하지 않는다.
+
 ### 3.4 AI 노드 GPU 재순위화 배포 (PT-86 35절, 2026-12-09)
 
+- **Spring 플래그와 짝**: EC2 compose의 `TUTIPAL_RAG_RERANK_ENABLED` 기본은 `true`(GPU 덧붙임 파일을 쓴 PC AI 노드 기준)다. 덧붙임 파일 없이 띄운 AI 노드, 같은 호스트 FastAPI(`--profile ec2-ai`), 로컬 compose에는 재순위화기가 없으므로 Spring도 꺼야 검색마다 503으로 끝나는 tokenize·rerank 호출을 하지 않는다. 로컬 compose는 Spring 값이 비면 같은 파일 FastAPI의 `RERANK_ENABLED`(기본 false)를 따르고, `deploy.sh`는 `ENABLE_EC2_AI=true`일 때 `.env.prod`의 `RERANK_ENABLED`로 맞춘다. PC AI 노드를 GPU 없이 띄우는 경우는 EC2 `.env.prod`에서 `TUTIPAL_RAG_RERANK_ENABLED=false`로 직접 끈다.
 - **구성**: 기본 compose(`infra/docker-compose.ai-node.yml`)에 덧붙이는 파일 `infra/docker-compose.ai-node.gpu.yml`. 이 파일이 (1) `WITH_RERANKER_GPU=true`로 torch 이미지를 별도 태그(`local/tutipal-fastapi:ai-node-gpu`)로 빌드하고, (2) `deploy.resources.reservations.devices`(driver nvidia, count 1, gpu)로 GPU를 할당하고, (3) 가중치 폴더 `RERANK_TORCH_WEIGHTS_DIR`을 `/models/reranker-torch`에 읽기 전용으로 붙이고, (4) `RERANK_ENABLED=true`, `RERANK_BACKEND=torch`를 기본으로 둔다. 이 파일 없이 띄우면 torch·GPU가 없어 `torch` 백엔드는 503이고 Spring은 코사인 순서를 쓴다.
 - **GPU 확인**: Docker Desktop(WSL2)에서 `docker run --rm --gpus all python:3.12.6-slim nvidia-smi`가 RTX 3060 Laptop(드라이버 566.07)을 보였다(2026-12-09). 컨테이너 안에 CUDA를 설치하지 않는다(CUDA 12.6 라이브러리는 torch pip 휠, 드라이버는 호스트 공유. cu126은 드라이버 560 이상).
 - **이미지 크기**: 기본 이미지는 Kiwi 때문에 약 +110MB(`kiwipiepy_model` 105MB). torch 이미지는 `requirements-gpu.lock.txt`(torch 2.14.1+cu126, transformers 5.27.0, NVIDIA CUDA 휠)로 약 +2.9GB다(2026-12-09 빌드: 기본 1.15GB, torch 4.06GB. 빌드 끝에 Docker 엔진 오류가 나서 이 크기는 다시 확인 필요). 기본 빌드(`WITH_RERANKER_GPU=false`)는 torch를 받지 않는다.
@@ -690,7 +695,7 @@ Ollama는 요청에 `think`가 없으면 생각 기능이 있는 모델(`qwen3.5
 | 채점 | `purpose=grade`는 설정과 관계없이 `think=false`와 9절 조건 그대로다 |
 | 생각 미지원 모델 | Ollama 0.40.18은 생각 기능이 없는 모델에 `think=true`를 보내면 모델을 올리기 전에 400 `"<model>" does not support thinking`을 돌려준다(`gemma3:4b`로 확인). `think=true`를 보냈다가 오류 본문에 `think`가 있는 400을 받았을 때만 `think`를 빼고 **한 번만** 다시 보낸다. `think=false`(기본, 채점 포함)가 거절되면 다시 보내지 않고 `llm_unavailable`이다: `think`를 빼면 Ollama가 생각을 다시 켜기 때문이다(0.40.18이 미지원 모델의 `false`를 거절하지 않는다는 실측은 없다). 다른 400·재시도 실패도 `llm_unavailable` |
 | 생각 조각 | `think=true`일 때 Ollama는 생각을 `message.thinking`으로 따로 보낸다. 답변 조각은 `message.content`만이며 생각은 내보내지 않는다(수정 전에도 같았다). 생각만 하고 본문 없이 끝나면 기존 빈 답변 처리(Agent `llm_unavailable`, 요약 502 `empty_summary`, 변형 `invalid_format`)를 따른다 |
-| 바꾸지 않은 것 | `options`·`num_ctx`·온도는 채점 외 경로에 보내지 않는다(서버·Modelfile 값). Claude 대체 경로에는 `think`·`thinking`을 보내지 않는다(현재 Claude 모델은 생략하면 생각이 켜짐, 생각 블록은 답변으로 내보내지 않음) |
+| 바꾸지 않은 것 | 온도 등 `options`는 채점 외 경로에 보내지 않는다(서버·Modelfile 값). `num_ctx`는 2026-12-09부터 `MODEL_NUM_CTX`를 넣었을 때만 보낸다(10.1, 비우면 이전과 같이 보내지 않음). Claude 대체 경로에는 `think`·`thinking`을 보내지 않는다(현재 Claude 모델은 생략하면 생각이 켜짐, 생각 블록은 답변으로 내보내지 않음) |
 | 운영 반영 | AI 노드 `.env.ai-node`에 값을 넣을 필요가 없다(기본 `false`). 생각을 켜 보려면 `MODEL_THINK=true` 후 컨테이너를 다시 만든다 |
 
 ### 10.1 Ollama 문맥 길이 `MODEL_NUM_CTX` (2026-12-09)

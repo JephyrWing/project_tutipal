@@ -23,6 +23,10 @@ if [ "${ENABLE_EC2_AI:-false}" = 'true' ]; then
   # Keep the PC-node settings in .env.prod for deployments that use it.
   export FAST_API_BASE_URL=http://fastapi:8000
   export CF_ACCESS_CLIENT_ID="" CF_ACCESS_CLIENT_SECRET=""
+  # PT-86 35: Spring rerank/hybrid follows the same-host FastAPI's RERANK_ENABLED (default false: no GPU reranker
+  # here, so every search would pay a tokenize + rerank call that ends in 503).
+  ec2_rerank=$(sed -n 's/^RERANK_ENABLED=//p' infra/.env.prod | tail -n 1 | tr -d '\r"'"'"'')
+  export TUTIPAL_RAG_RERANK_ENABLED="${ec2_rerank:-false}"
 fi
 if [ -n "$profiles" ]; then
   export COMPOSE_PROFILES="$profiles"
