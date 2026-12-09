@@ -1,6 +1,6 @@
 # PT-85 Agent 도구 루프: 검색 판단 오프라인 실험
 
-2026-12-09. 정석 LangGraph 루프(`agent ⇄ tools`)를 넣기 전에, 로컬 모델이 "다시 검색할지(search), 지금 답할지(answer)"를 믿고 맡길 만큼 판단하는지 쟀다. 그래프는 아직 바꾸지 않았다.
+2026-12-09. 정석 LangGraph 루프(`agent ⇄ tools`)를 넣기 전에, 로컬 모델이 "다시 검색할지(search), 지금 답할지(answer)"를 믿고 맡길 만큼 판단하는지 쟀다. 결과가 좋아 같은 날 루프를 구현했다(6절).
 
 ## 1. 무엇을 판단하나
 
@@ -80,14 +80,44 @@
 - 자료는 짧게 지어낸 발췌다. 실제 Spring 재정렬 결과는 더 길고, 섞여 있을 수 있다.
 - 검색어가 실제로 더 나은 자료를 찾아오는지는 측정하지 않았다. Spring 검색과 이어 붙여야 잴 수 있다.
 
-## 6. 다음 단계 (제안, 아직 구현 안 함)
+## 6. 구현: 정석 LangGraph 도구 루프 (PM 결정 2026-12-09, 계약 7.8)
 
 ```
-START → classify → router → agent(LLM: search | answer)
-                               ├ search → tools(material_search: Spring에 검색 요청, 결과를 받아) → agent   (최대 2회)
-                               └ answer → hint → compose → END
+START → classify → variant → END
+                 → router → agent ⇄ tools        (검색 최대 2회)
+                            agent → hint → compose → END   (personal: agent → compose)
 ```
 
-- 검색은 지금처럼 Spring이 한다(`need_search` 왕복). 노트북 AI 노드와 EC2 Spring 구조는 바꾸지 않는다.
-- 최대 2회, 마감 시간, 허용 도구는 코드가 강제한다. LLM이 실패하면 지금 규칙으로 돌아간다.
-- 계약 3절, 7.5, 7.8을 고친다. 바뀌는 것은 need_search 조건, 검색어를 만드는 방법, meta 필드다.
+- **agent 노드**: 위 실험의 프롬프트 v2로 `search | answer`와 검색어를 정한다.
+  - 시간 제한은 라우터와 같다(`AGENT_ROUTER_TIMEOUT_SECONDS`, 최대 5초, 남은 마감 이하).
+  - 실패하거나 `AGENT_ROUTER=rules`, `MODEL_PROVIDER=cloud`이면 이전 규칙(자료 0개면 검색)을 쓴다.
+  - 모델 검색어가 질문 원문이나 이전 검색어와 같으면 규칙 검색어로 바꾼다.
+- **tools 노드**: `material_search` 허용을 다시 확인한 뒤 `interrupt()`로 그래프를 멈춘다.
+  - FastAPI는 `need_search`를 보내고, `search.state`에는 이전 검색어와 thread id(무작위 32자리 16진수)만 넣는다.
+  - Spring은 지금처럼 검색해서 round+1로 다시 부른다. Spring 코드는 바꾸지 않는다.
+  - 다시 불리면 같은 thread가 tools에서 이어서 돌고 agent로 돌아간다.
+- **checkpointer**: 프로세스 메모리(`InMemorySaver`)에 둔다.
+  - 멈춘 thread는 최대 600초, 최대 256개까지 둔다. 끝나거나 실패하거나 취소된 thread는 지운다.
+  - 취소 뒤 늦게 쓰인 checkpoint는 다음 턴에 지운다.
+  - 자료 원문과 마감 시간은 실행마다 config로 넘겨 checkpoint에 남지 않는다. 질문과 보호 구간 6개는 턴이 끝날 때까지 메모리에 있고, 로그에는 남기지 않는다.
+- **이어서 돌지 못하는 경우**: thread가 없거나(재시작·만료) 요청이 다르면(agent, 범위, 질문, 허용 도구, 주제, preferMaterials의 해시, round) 처음부터 다시 돈다. 오류로 처리하지 않는다.
+- **판단 단계도 ping 안에서 돈다**: 라우터와 agent 판단이 길어져도 10초마다 ping이 가고, 마감을 넘으면 `agent_timeout`.
+- **meta**:
+  - `searchBy`(`llm` / `rules_fallback` / `rules`)와 `resumed`를 더했다.
+  - `nodes`는 이어서 돈 호출까지 쌓인다. 예: `classify, router, agent, tools, agent, hint, compose, respond`
+- **테스트**: `tests/test_agent_loop.py` 16개와 연결 끊김 테스트 1개를 더했다. agent 테스트 전체 1001개 통과.
+
+### 실제 모델 확인 (로컬 Ollama, 답변 스트림만 가짜, Spring 역할은 스크립트)
+
+- 질문 "재귀 함수 짰는데 RecursionError 떠요 왜 그래요?"에 조건문 자료를 붙였다.
+- **round 0 (2.49초, 라우터 + agent)**:
+  - 모델이 자료가 맞지 않는다고 보고 search를 골랐다.
+  - 검색어 "파이썬 재귀 함수 RecursionError"를 직접 썼다.
+  - 그래프는 tools에서 멈췄다.
+- **round 1 (1.04초)**:
+  - 재귀 자료를 붙여 다시 부르니 같은 thread로 이어서 돌았다(`resumed=true`).
+  - 노드 경로는 `classify, router, agent, tools, agent, hint, compose, respond`, `searchBy=llm`이었다.
+- **모델이 메모리에서 내려가 있을 때**(Ollama 기본 keep_alive 뒤):
+  - 모델을 다시 올리는 데 약 6초가 걸려 라우터와 agent 판단이 모두 3초 제한에 걸렸다. 둘 다 규칙으로 대신했고(약 6초 소요), 답변 호출이 모델을 올렸다.
+  - 수업 중에는 답변 호출이 계속 있어 모델이 올라가 있지만, 첫 질문은 규칙으로 대신할 수 있다.
+  - Ollama `keep_alive`를 늘리는 것은 운영 설정이라 하지 않았다.
