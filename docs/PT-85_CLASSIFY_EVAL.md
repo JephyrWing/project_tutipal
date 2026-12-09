@@ -34,6 +34,7 @@ python tests/data/agent_classify/eval_classify.py dev        # test, external
 
 - 기준선은 `origin/develop`의 규칙이고, 보완 후는 이 브랜치의 최종 규칙이다.
 - 덱에는 이렇게 쓰는 것을 권한다. "규칙을 본 적 없는 생성기가 쓴 학생 말투 79문장 중 63문장(79.7%), 보완 전 40문장(50.6%)." dev/test 96%는 규칙을 고친 사람이 직접 쓴 문장이라 낙관적인 숫자다.
+- 운영 분류는 7절의 LLM 라우터로 바뀌었다. 덱에는 같은 external 79문장에서 "LLM 라우터 96.2%(76/79), 규칙 79.7%(63/79)"로 함께 적을 수 있다.
 - 숫자가 거칠다. test는 1문장에 1.25%p, external은 약 1.27%p씩 움직이고, route별로는 20문장이라 1문장이 5%p다.
 
 test 측정 기록: test는 세 번 쟀다.
@@ -90,7 +91,7 @@ Codex 리뷰로 좁힌 규칙(1·2차):
 - 맨 `답`은 낱말 시작에서만 본다(`정답률`, `답답`, `대답`은 제외).
 - 8000자 적대 입력 25종(새 패턴용 15종 + 기존 10종)에서 네 패턴 전체 실행이 최악 5.5 ms였다. 테스트(`test_agent_classify_phrasing.py`)가 100 ms 상한을 건다.
 
-## 4. hint 노드
+## 4. hint 노드 (LLM 라우터 도입 전 기록. 지금 경로는 7절과 계약 7.5)
 
 - `classify_node`는 route와 stuck만 정하고, `hint_node`가 `hint_level`·`suggest_help`를 계산한다(`classify.route_and_stuck`, `classify.hint`). `decide()`는 두 단계를 합친 함수로 남겼다.
 - 그래프 입력 기본값을 `hint_level=None`, `suggest_help=False`로 두었다. 그래서 hint를 거치지 않는 personal·재검색·변형 성공 경로의 meta는 이전과 같다.
@@ -105,10 +106,12 @@ Codex 리뷰로 좁힌 규칙(1·2차):
 
 ## 5. 남은 한계
 
-- **dev/test는 규칙을 고친 사람이 직접 썼다.** 그래서 96%는 낙관적이다. 규칙을 본 적 없는 생성기의 external에서는 79.7%로 떨어졌다.
+이 절은 규칙 분류의 한계다. 운영 route는 이제 LLM 라우터(7절)가 정하고, 규칙은 라우터가 실패하거나 꺼졌을 때의 대체값과 이력 계산에 쓴다.
+
+- **dev/test는 규칙을 고친 사람이 직접 썼다.** 그래서 96%는 낙관적이다. 규칙을 본 적 없는 생성기의 external에서는 79.7%로 떨어졌다. 같은 external에서 LLM 라우터는 96.2%(76/79)다(7절).
 - external도 사람이 아니라 모델이 지은 문장이다. 실제 학생 입력의 정확도는 측정 안 함.
-- 가장 약한 곳은 정답 요청이다. external answer_request 재현율이 50%(10/20)이고 8문장이 concept으로 떨어졌다.
-  - 이런 턴은 stuck도 false가 돼서 힌트 단계가 오르지 않는다.
+- 규칙에서 가장 약한 곳은 정답 요청이다. external answer_request 재현율이 50%(10/20)이고 8문장이 concept으로 떨어졌다. LLM 라우터는 20/20이다(7절).
+  - 규칙으로 대체된 턴은 stuck도 false가 돼서 힌트 단계가 오르지 않는다.
   - external 문장은 튜닝에 쓰지 않으려고 오답 목록을 보지 않았다.
 - 남은 오답(dev)은 다음 다섯 문장이다. `왜 안 돼`처럼 개념 질문과 겹치는 표현이라 일부러 규칙에 넣지 않았다.
   - code_debug → concept: `이거 왜 안돼`, `None만 나와요`, `결과가 0으로 나오죠`
@@ -137,14 +140,58 @@ Codex 리뷰로 좁힌 규칙(1·2차):
 - 세는 법(다음 배포 이후): `docker logs tutipal-ai-node-fastapi-1 2>&1 | grep -c "action=need_search round=0"`(round 1도 같은 방식). 운영 컨테이너에는 아직 반영하지 않았다.
 - Spring도 턴마다 `searchRounds=`를 남긴다(계약 7.8). 운영 Spring 로그에서 세는 방법도 있지만, 이 PC 밖이라 확인하지 않았다.
 
-## 7. LLM 분류 단계 메모 (구현 안 함)
+## 7. LLM 라우터 오프라인 실험과 채택
 
-"규칙에 안 잡히는 것만 LLM으로 분류"하는 단계는 지금 바로 할 일은 아니지만, external 결과로 보면 검토할 근거는 생겼다.
+```sh
+cd tutipal_ai
+python tests/data/agent_classify/eval_llm_router.py dev --model qwen3.5:4b   # test, external
+```
 
-- 구조적 비용: 규칙이 놓친 질문은 기본값 concept으로 떨어진다. 그래서 "놓친 것"만 골라 보낼 수 없고, concept 예측 전부에 분류용 LLM 호출이 한 번 더 붙는다.
-  - external에서 concept 예측은 31/79였고, 실제 트래픽은 개념 질문 비중이 더 클 가능성이 높다(측정 안 함).
-  - 첫 `delta` 전 지연이 늘고, 계약의 `llmCalls`(답변 1회)도 바뀐다.
-- 얻는 것: concept으로 떨어진 오답은 dev 5/120(4.2%), test 2/80(2.5%), external **12/79(15.2%)**다. external만 보면 앞서 정한 "다시 볼 조건"(10% 이상)을 넘는다. 다만 이것도 모델이 지은 문장이라 실제 비율은 모른다.
-- 권하는 순서:
-  1. external처럼 규칙을 모르는 사람(또는 생성기)이 쓴 새 문장을 모아 dev/test로 나누고, 약한 answer_request부터 규칙을 다시 보완한다. 이때 지금 external은 확인용으로 그대로 둔다.
-  2. 그래도 concept으로 떨어지는 비율이 10%를 넘으면, concept 예측 전체에 LLM을 붙이는 비용(지연, `llmCalls` 계약 변경)과 비교해 결정한다.
+실험 조건:
+
+- 스크립트는 `tutipal_ai/tests/data/agent_classify/eval_llm_router.py`다. 앱에서는 쓰지 않는다.
+- 로컬 Ollama `qwen3.5:4b`, JSON 스키마 출력, `think=false`, `temperature 0`, `num_ctx 8192`(운영 값과 같음).
+- 프롬프트는 dev만 보고 고쳤다.
+  - v1: 모델에게 stuck을 물으면서 "answer_request면 stuck" 규칙까지 맡겼다. dev stuck 56.7%.
+  - v2: 모델에게는 `says_stuck`(막힘 표현이 있는지)만 묻고, answer_request 규칙은 코드가 더한다. dev stuck 94.2%.
+- v2로 프롬프트를 고정한 뒤 test와 external을 한 번씩만 쟀다.
+- 잘못된 출력은 모든 실행에서 0건이었다.
+
+route 정확도 (맞힌 수/n):
+
+| 방식 | dev | test | external |
+| --- | --- | --- | --- |
+| 규칙 | 95.8% (115/120) | 96.2% (77/80) | 79.7% (63/79) |
+| LLM만 | 95.8% (115/120) | 97.5% (78/80) | **96.2% (76/79)** |
+| 혼합 (규칙이 concept일 때만 LLM) | 100% (120/120) | 98.8% (79/80) | 93.7% (74/79) |
+
+stuck 정확도 (dev / test / external, %):
+
+| 방식 | dev | test | external |
+| --- | --- | --- | --- |
+| 규칙 | 97.5 | 98.8 | 83.5 |
+| LLM (`says_stuck` + answer_request) | 94.2 | 96.2 | 91.1 |
+| 혼합 (규칙 막힘 표현 + answer_request) | 99.2 | 98.8 | 92.4 |
+
+- concept 오탐(concept → 다른 route): LLM은 세 세트 모두 0. 규칙은 0 / 1 / 1.
+- external LLM route별 재현율: concept 20/20, answer_request 20/20, answer_check 17/19, code_debug 19/20.
+
+지연:
+
+- 모델이 올라간 상태, 한 번에 요청 하나(test 실행): p50 0.41 s, p95 0.58 s, 최대 0.97 s.
+- 요청 4개를 동시에 보내면 p50 약 1.6 s다(Ollama 대기열).
+- 콜드 로드는 여기서 재지 않았다. 계약 10.1의 13~58 s라면 라우터 시간 제한에 걸려 규칙으로 대체된다.
+
+결정:
+
+- route는 LLM 라우터를 쓴다(3안, "LLM이 판단"). 규칙을 본 적 없는 사람이 쓴 external에서 LLM만이 가장 좋았다(96.2%, 혼합 93.7%, 규칙 79.7%).
+- dev에서 혼합이 앞선 것은 dev가 규칙을 맞춘 세트이기 때문이다.
+- stuck은 규칙 막힘 표현 + answer_request를 쓴다. dev에서 골랐다(99.2% vs 94.2%).
+- 규칙은 대체값(라우터 실패·꺼짐)과 이력 계산에 남긴다.
+- 운영 계약은 `AI_WORKFLOW_CONTRACT.md` 6.3 결정성, 7.5 `router`, 7.8 라우터 행이다.
+
+한계:
+
+- external도 모델이 지은 문장이다(Codex + Claude). qwen3.5:4b가 다른 LLM이 쓴 글을 분류한 결과다. 실제 학생 입력의 정확도는 측정 안 함.
+- 동시 요청이 많으면 라우터가 Ollama 대기열에서 기다려 `rules_fallback`이 늘어난다. 로그의 `router=rules_fallback`을 지켜본다.
+- `temperature 0`·`seed 0`이어도 GPU에서는 비트 단위로 같은 결과를 보장하지 않는다.
