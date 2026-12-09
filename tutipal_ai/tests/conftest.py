@@ -29,13 +29,16 @@ def isolate_models(monkeypatch):
                  "OLLAMA_BASE_URL", "EMBEDDING_MODEL", "EMBEDDING_DIMENSIONS",
                  "OPENAI_EMBEDDING_MODEL", "OPENAI_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
                  "ANTHROPIC_BASE_URL", "ANTHROPIC_MODEL", "ANTHROPIC_MAX_TOKENS",
-                 "MODEL_THINK", "MODEL_NUM_CTX", "AGENT_DEADLINE_SECONDS", "LANGSMITH_TRACING",
+                 "MODEL_THINK", "MODEL_NUM_CTX", "AGENT_DEADLINE_SECONDS", "AGENT_ROUTER", "AGENT_ROUTER_TIMEOUT_SECONDS",
+                 "APP_LOG_LEVEL", "LANGSMITH_TRACING",
                  "LANGCHAIN_TRACING_V2", "LANGSMITH_TRACING_V2", "LANGCHAIN_TRACING",
                  "LANGSMITH_API_KEY", "LANGCHAIN_API_KEY", "OCR_MODEL", "OCR_NUM_PREDICT", "OCR_TIMEOUT_SECONDS",
                  "OCR_QUEUE_TIMEOUT_SECONDS"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("AI_INTERNAL_KEY", "pt26-test-key")
     monkeypatch.setenv("MODEL_PROVIDER", "ollama")
+    # The agent LLM router calls Ollama; tests opt in with AGENT_ROUTER=llm and a fake router (agent_support).
+    monkeypatch.setenv("AGENT_ROUTER", "rules")
     ollama_client._models_cache.clear()
 
     async def forbidden(*args, **kwargs):

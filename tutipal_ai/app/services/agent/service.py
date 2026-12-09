@@ -1,6 +1,7 @@
 """Run one agent turn and stream NDJSON lines (contract 7.5-7.8).
 
-The graph decides (rule based, no LLM). This module then performs the decision: the PT-84
+The graph decides: rules, then on answer turns one local router call for the route (contract 7.8). This
+module then performs the decision: the PT-84
 variant tool, a need_search line, or the single answer call through the existing stream_chat,
 so cancellation and provider fallback stay exactly as in /v1/chat.
 
@@ -24,6 +25,7 @@ from app.services.agent.classify import PROTECTED_WINDOW
 from app.services.agent.context import BUDGET, FittedContext, fit_context, shorten
 from app.services.agent.graph import shared_graph
 from app.services.agent.nodes import hint_values
+from app.services.agent.router import router_mode
 from app.services.agent.search_gate import next_state, previous_queries
 from app.services.agent.tools import ANSWER_QUESTION, ToolNotAllowed, require_tool
 from app.services.inference_service import stream_chat
@@ -101,7 +103,7 @@ async def _stop(task: asyncio.Task | None) -> None:
     await asyncio.gather(task, return_exceptions=True)
 
 
-def _initial_state(request: AgentChatRequest) -> dict:
+def _initial_state(request: AgentChatRequest, deadline: float | None = None) -> dict:
     window = [m.model_dump() for m in request.context.messages[-PROTECTED_WINDOW:]]
     return {
         "agent": request.agent,
@@ -117,6 +119,11 @@ def _initial_state(request: AgentChatRequest) -> dict:
         # No step hint unless the turn passes hint_node (student answer turns only): personal stays null/false.
         "hint_level": None,
         "suggest_help": False,
+        "router_mode": router_mode(),
+        "deadline_at": deadline,
+        # Not routed by the model unless the turn passes router_node (answer turns only).
+        "router": "rules",
+        "router_ms": 0,
         "nodes": [],
     }
 
@@ -135,6 +142,7 @@ class _Turn:
         self.route = decided["route"]
         self.hint_level = decided["hint_level"]
         self.suggest_help = decided["suggest_help"]
+        self.router = decided.get("router", "rules")
         self.llm_calls = 0
         self.variant: str | None = None
         self.retryable = False
@@ -159,6 +167,7 @@ class _Turn:
             "llmCalls": self.llm_calls,
             "hintLevel": self.hint_level,
             "suggestHelp": self.suggest_help,
+            "router": self.router,
             "searchRound": self.request.search.round,
             "variant": self.variant,
             "retryable": self.retryable,
@@ -171,14 +180,14 @@ class _Turn:
 async def run_agent(request: AgentChatRequest) -> AsyncIterator[str]:
     started = _now()
     deadline = started + deadline_seconds()
-    decided = await shared_graph().ainvoke(_initial_state(request))
+    decided = await shared_graph().ainvoke(_initial_state(request, deadline))
     turn = _Turn(request, decided)
     outcome = "error"
     try:
         # round = request search.round, so need_search turns can be counted per round (no question or query text).
-        log.info("agent decided agent=%s nodes=%s route=%s hint=%s help=%s action=%s round=%d", request.agent,
-                 ",".join(turn.nodes), turn.route, turn.hint_level, turn.suggest_help, decided["action"],
-                 request.search.round)
+        log.info("agent decided agent=%s nodes=%s route=%s hint=%s help=%s action=%s round=%d router=%s routerMs=%d",
+                 request.agent, ",".join(turn.nodes), turn.route, turn.hint_level, turn.suggest_help,
+                 decided["action"], request.search.round, turn.router, decided.get("router_ms", 0))
         if decided["action"] == "error":
             yield _line({"error": decided["error"]})
             return
