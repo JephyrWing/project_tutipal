@@ -25,8 +25,8 @@ def fit(**overrides):
     return fit_context(**args)
 
 
-def test_budget_is_3000():
-    assert BUDGET == 3000
+def test_budget_is_6000():
+    assert BUDGET == 6000
 
 
 @pytest.mark.parametrize("text,tokens", [
@@ -70,7 +70,7 @@ def test_under_budget_nothing_is_truncated_even_if_one_part_exceeds_its_share():
 
 
 def test_drops_oldest_messages_outside_protected_window_first():
-    older = [msg("user" if i % 2 == 0 else "assistant", f"{i:02d}" + "가" * 200) for i in range(20)]
+    older = [msg("user" if i % 2 == 0 else "assistant", f"{i:02d}" + "가" * 400) for i in range(20)]
     protected = [msg("user" if i % 2 == 0 else "assistant", f"보호{i}") for i in range(6)]
     memories = [memory(i, "기억") for i in range(3)]
     fitted = fit(messages=older + protected, memories=memories, materials=[material(1, "자료")])

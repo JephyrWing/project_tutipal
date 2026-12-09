@@ -55,9 +55,9 @@ services:
       TOKENIZE_ENABLED: ${TOKENIZE_ENABLED:-true}
       TOKENIZE_CONCURRENCY: ${TOKENIZE_CONCURRENCY:-2}
       TOKENIZE_QUEUE_TIMEOUT_MS: ${TOKENIZE_QUEUE_TIMEOUT_MS:-1000}
-      # Ollama context for chat/agent/OCR calls on MODEL_NAME (empty = Ollama default, 4096 on this PC).
-      # Grading never sends it (its Modelfile fixes 4096). docs/AI_WORKFLOW_CONTRACT.md 10.1
-      MODEL_NUM_CTX: ${MODEL_NUM_CTX:-}
+      # Ollama context for chat/agent/OCR calls on MODEL_NAME (PM 12/9: 8192, holds the agent budget 6000 + the answer).
+      # Empty = Ollama default (4096). Grading never sends it (its Modelfile fixes 4096). docs/AI_WORKFLOW_CONTRACT.md 10.1
+      MODEL_NUM_CTX: ${MODEL_NUM_CTX:-8192}
       # PT-90 /v1/focus/predict: LightGBM text model inside FOCUS_MODEL_DIR (mounted at /models/focus), e.g.
       # FOCUS_MODEL_PATH=/models/focus/<file>.txt. Empty = model off, only that path is 503
       FOCUS_MODEL_PATH: ${FOCUS_MODEL_PATH:-}

@@ -11,7 +11,9 @@ from functools import lru_cache
 from app.services.agent.classify import PROTECTED_WINDOW
 from app.services.agent.prompts import build_system, build_system_parts
 
-BUDGET = 3000
+# PM 12/9: 6000 with MODEL_NUM_CTX=8192 (PT-86 35, 5 materials). Fits 8192 with ~1k answer room for Korean, mixed
+# and code-question prompts (qwen tokens per estimate 0.62-1.1); see contract 6.3 for the measurement.
+BUDGET = 6000
 QUESTION_LIMIT = 500
 QUESTION_HEAD = 300
 PROTECTED_MESSAGE_LIMIT = 120

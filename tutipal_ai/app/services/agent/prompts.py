@@ -1,7 +1,7 @@
 """System prompt pieces for the PT-85 agents.
 
 Kept short on purpose: Korean counts one estimated token per syllable and the policy share
-of the 3000-token budget is POLICY_BUDGET (contract 6.3). fit_context never shortens the policy,
+of the 6000-token budget is POLICY_BUDGET (contract 6.3). fit_context never shortens the policy,
 so tests/test_agent_policy_budget.py keeps every combination of the rules below within it.
 """
 import unicodedata
