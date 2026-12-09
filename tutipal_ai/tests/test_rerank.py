@@ -91,7 +91,7 @@ async def test_returns_model_and_scores_in_input_order(fake):
 
 
 async def test_scores_have_same_length_as_documents_for_max_batch(fake):
-    documents = [f"조각 {i} " + "가" * i for i in range(32)]
+    documents = [f"조각 {i} " + "가" * i for i in range(64)]
     response = await post(body(documents=documents))
 
     assert response.status_code == 200
@@ -154,7 +154,7 @@ async def test_auth_checked_before_model_availability():
     {"query": "\n\t "},
     {"query": "x" * 1001},
     {"documents": []},
-    {"documents": ["x"] * 33},
+    {"documents": ["x"] * 65},
     {"documents": [""]},
     {"documents": ["정상 조각", "   "]},
     {"documents": ["x" * 2001]},
@@ -182,10 +182,10 @@ async def test_missing_field_is_422(fake, missing):
 
 
 async def test_upper_bounds_are_inclusive(fake):
-    response = await post(body(query="q" * 1000, documents=["d" * 2000] * 32))
+    response = await post(body(query="q" * 1000, documents=["d" * 2000] * 64))
 
     assert response.status_code == 200
-    assert response.json()["scores"] == [2000.0] * 32
+    assert response.json()["scores"] == [2000.0] * 64
 
 
 async def test_single_char_query_and_document_are_accepted(fake):

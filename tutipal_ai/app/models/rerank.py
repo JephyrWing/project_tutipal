@@ -12,6 +12,9 @@ def _not_blank(value: str) -> str:
     return value
 
 
+# PT-86 35: Spring reranks the hybrid union (cosine top 20 + BM25 top 20, up to 40) in one request.
+MAX_DOCUMENTS = 64
+
 Query = Annotated[str, StringConstraints(min_length=1, max_length=1000), AfterValidator(_not_blank)]
 Document = Annotated[str, StringConstraints(min_length=1, max_length=2000), AfterValidator(_not_blank)]
 
@@ -22,4 +25,4 @@ class RerankRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     query: Query
-    documents: list[Document] = Field(min_length=1, max_length=32)
+    documents: list[Document] = Field(min_length=1, max_length=MAX_DOCUMENTS)

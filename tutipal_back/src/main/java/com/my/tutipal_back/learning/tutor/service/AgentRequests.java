@@ -13,6 +13,7 @@ import com.my.tutipal_back.learning.quiz.dto.VariantOriginal;
 import com.my.tutipal_back.learning.quiz.entity.QuizType;
 import com.my.tutipal_back.learning.tutor.dto.ChatRequest;
 import com.my.tutipal_back.rag.dto.RagHit;
+import com.my.tutipal_back.rag.service.RagContextPacker;
 import com.my.tutipal_back.sessions.dto.ChatSettings;
 
 import tools.jackson.databind.json.JsonMapper;
@@ -26,7 +27,8 @@ final class AgentRequests {
     static final int MAX_SEARCH_ROUNDS = 2;
     static final int MAX_STATE_BYTES = 65_536;
     static final int MAX_QUERY_LENGTH = 500;
-    static final int MAX_MATERIALS = 3;
+    /** 계약 7.1 materials[] 상한 (평가 채택 k = 5, PM 2026-12-09). */
+    static final int MAX_MATERIALS = RagContextPacker.MAX_ITEMS;
 
     static final String KIND_STUDENT = "student";
     static final String KIND_PERSONAL = "personal";
@@ -78,10 +80,13 @@ final class AgentRequests {
                 .toList();
     }
 
-    /** 검색 결과 앞 3개를 계약 상한에 맞춰 자른다. id 는 요청 안에서만 쓰는 불투명 값 (m1, m2, m3). */
+    /**
+     * 검색 결과를 평가 패킹 계약(RagContextPacker: 최대 5개 · 항목당 1,500자 · 합계 5,300자)으로 묶는다.
+     * id 는 요청 안에서만 쓰는 불투명 값 (m1 … m5).
+     */
     static List<AgentDtos.Material> materials(List<RagHit> hits) {
         List<AgentDtos.Material> materials = new ArrayList<>();
-        for (RagHit hit : hits) {
+        for (RagHit hit : RagContextPacker.pack(hits)) {
             if (materials.size() == MAX_MATERIALS) {
                 break;
             }

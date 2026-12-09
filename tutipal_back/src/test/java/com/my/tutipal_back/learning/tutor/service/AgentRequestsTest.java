@@ -141,11 +141,15 @@ class AgentRequestsTest {
                 new RagHit("a.pdf", 1, "가".repeat(2000), 0.9),
                 new RagHit("b".repeat(200) + ".pdf", null, "짧은 자료", 0.8),
                 new RagHit("c.pdf", 3, "세번째", 0.7),
-                new RagHit("d.pdf", 4, "네번째", 0.6));
+                new RagHit("d.pdf", 4, "네번째", 0.6),
+                new RagHit("e.pdf", 5, "다섯번째", 0.6),
+                new RagHit("f.pdf", 6, "여섯번째", 0.55));
 
         List<AgentDtos.Material> materials = AgentRequests.materials(hits);
 
-        assertThat(materials).hasSize(3);
+        // contract 7.1 after the RAG adoption (PM 2026-12-09): at most 5 materials (was 3)
+        assertThat(materials).hasSize(5);
+        assertThat(materials).extracting(AgentDtos.Material::source).doesNotContain("f.pdf");
         assertThat(materials).extracting(AgentDtos.Material::id).doesNotHaveDuplicates()
                 .allMatch(id -> id.matches("^[A-Za-z0-9_-]{1,64}$"));
         assertThat(materials).allMatch(m -> m.content().length() <= 1500 && m.source().length() <= 120);

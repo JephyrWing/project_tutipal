@@ -15,12 +15,16 @@ services:
       CF_ACCESS_CLIENT_SECRET: ${CF_ACCESS_CLIENT_SECRET:-}
       # PT-110: whole-request limits of the short AI calls (defaults = application.yaml). Raise only if the
       # measured tunnel latency needs it (docs/DEPLOYMENT.md 7.6); keep RERANK_QUEUE_TIMEOUT_MS below the rerank one.
-      TUTIPAL_RAG_RERANK_TIMEOUT: ${TUTIPAL_RAG_RERANK_TIMEOUT:-2s}
+      # rerank 3s: GPU rerank of up to 40 candidates (p95 0.85s in the eval) + Tunnel 2 round trip + queue wait
+      TUTIPAL_RAG_RERANK_TIMEOUT: ${TUTIPAL_RAG_RERANK_TIMEOUT:-3s}
       APP_FOCUS_PREDICT_TIMEOUT: ${APP_FOCUS_PREDICT_TIMEOUT:-2s}
-      # PT-86: RAG rerank flag and chunker (docs/AI_WORKFLOW_CONTRACT.md 3.1, docs/RAG_REINDEX.md)
-      TUTIPAL_RAG_RERANK_ENABLED: ${TUTIPAL_RAG_RERANK_ENABLED:-false}
-      # measured/frozen candidate count (docs/PT-86_RAG_EVAL.md 3), same as the application.yaml default
-      TUTIPAL_RAG_RERANK_CANDIDATES: ${TUTIPAL_RAG_RERANK_CANDIDATES:-10}
+      # PT-86 35: hybrid (cosine C + Kiwi BM25) rerank top 5, adopted. Default true = the PC AI node with the GPU
+      # override (docs/AI_WORKFLOW_CONTRACT.md 3.4); an AI node without it answers 503 and Spring keeps the cosine order.
+      # --profile ec2-ai (same-host FastAPI, CPU): set it to the same value as RERANK_ENABLED (deploy.sh does this when
+      # ENABLE_EC2_AI=true). false = cosine top k as before
+      TUTIPAL_RAG_RERANK_ENABLED: ${TUTIPAL_RAG_RERANK_ENABLED:-true}
+      # cosine candidates C (eval section 34: 20); C + BM25 20 go to /v1/rerank in one request (max 64)
+      TUTIPAL_RAG_RERANK_CANDIDATES: ${TUTIPAL_RAG_RERANK_CANDIDATES:-20}
       TUTIPAL_MATERIALS_CHUNKER: ${TUTIPAL_MATERIALS_CHUNKER:-char800-v1}
       # PDF page OCR for image-only slides (docs/RAG_LECTURE_EVAL.md 9-10). Needs the AI node /v1/ocr; turning it on
       # only changes materials indexed afterwards (docs/RAG_REINDEX.md 5)
@@ -83,6 +87,9 @@ services:
       GRADE_MODEL_NAME: ${GRADE_MODEL_NAME:-}
       # Ollama thinking for non-grading calls: "true" or "false" only (grading always false)
       MODEL_THINK: ${MODEL_THINK:-false}
+      # Ollama context for chat/agent/OCR calls on MODEL_NAME (PM 12/9: 8192, holds the agent budget 6000 + the answer).
+      # Unset = 8192; set but empty = not sent (Ollama default 4096). Grading never sends it. docs/AI_WORKFLOW_CONTRACT.md 10.1
+      MODEL_NUM_CTX: ${MODEL_NUM_CTX-8192}
       MODEL_BASE_URL: ${MODEL_BASE_URL:-http://host.docker.internal:11434}
       MODEL_API_KEY: ${MODEL_API_KEY:-}
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-bge-m3}
@@ -99,12 +106,17 @@ services:
       OCR_TIMEOUT_SECONDS: ${OCR_TIMEOUT_SECONDS:-120}
       OCR_QUEUE_TIMEOUT_SECONDS: ${OCR_QUEUE_TIMEOUT_SECONDS:-60}
       OCR_NUM_PREDICT: ${OCR_NUM_PREDICT:-1200}
-      # PT-86 /v1/rerank (model is baked into the image; off by default, Spring flag is separate)
+      # PT-86 /v1/rerank: CPU ONNX here (model baked in only with WITH_RERANKER=true; off = 503 and Spring keeps
+      # the cosine order). The adopted GPU reranker runs on the AI node (docs/AI_WORKFLOW_CONTRACT.md 3.4)
       RERANK_ENABLED: ${RERANK_ENABLED:-false}
       RERANK_THREADS: ${RERANK_THREADS:-2}
       RERANK_MAX_LENGTH: ${RERANK_MAX_LENGTH:-256}
-      # below Spring timeout (2s): give up waiting behind another rerank instead of piling up
-      RERANK_QUEUE_TIMEOUT_MS: ${RERANK_QUEUE_TIMEOUT_MS:-1000}
+      # below the Spring rerank timeout (3s): give up waiting behind another rerank instead of piling up
+      RERANK_QUEUE_TIMEOUT_MS: ${RERANK_QUEUE_TIMEOUT_MS:-1500}
+      # PT-86 35 /v1/tokenize: Kiwi morphemes for the Spring BM25 index (CPU, in the default image)
+      TOKENIZE_ENABLED: ${TOKENIZE_ENABLED:-true}
+      TOKENIZE_CONCURRENCY: ${TOKENIZE_CONCURRENCY:-2}
+      TOKENIZE_QUEUE_TIMEOUT_MS: ${TOKENIZE_QUEUE_TIMEOUT_MS:-1000}
       # PT-90 /v1/focus/predict: LightGBM text model (not in the image). Empty = model off, only that path is 503
       FOCUS_MODEL_PATH: ${FOCUS_MODEL_PATH:-}
       FOCUS_MODEL_SHA256: ${FOCUS_MODEL_SHA256:-}

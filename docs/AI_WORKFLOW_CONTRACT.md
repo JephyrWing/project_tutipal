@@ -87,11 +87,11 @@ POST /v1/rerank          헤더 X-Internal-Key (internal_only만 적용, 모델 
 | 항목 | 규칙 |
 | --- | --- |
 | `query` | 문자열 1~1000자, 공백만 있는 값 거부 |
-| `documents` | 문자열 1~2000자 항목 1~32개, 공백만 있는 항목 거부 |
+| `documents` | 문자열 1~2000자 항목 1~64개, 공백만 있는 항목 거부. 64는 PT-86 35절 하이브리드 후보(코사인 20 + BM25 20, 최대 40)를 한 번에 보내기 위한 값이다(2026-12-09, 이전 32) |
 | 빈 값 | 공백과 서식 문자(zero-width space, BOM 등)만 있는 `query`·항목도 422 |
 | 추가 필드 | `extra="forbid"` → 422 (오류 본문에 입력값을 다시 넣지 않음) |
 | `scores` | 입력과 같은 순서·같은 길이의 실수. 높을수록 관련. 범위는 모델마다 다르며(logit) Spring은 순서만 쓴다 |
-| 503 | 모델 파일 없음·모델 읽기 실패, `RERANK_ENABLED`가 `true`가 아님, `RERANK_*` 숫자 설정이 잘못됨(재순위화만 꺼지고 앱은 정상 기동), 앞 요청을 `RERANK_QUEUE_TIMEOUT_MS`보다 오래 기다림(`"rerank busy"`), 기다리는 사이 클라이언트가 연결을 끊음 |
+| 503 | 모델 파일 없음·모델 읽기 실패, `RERANK_BACKEND=torch`인데 torch가 없거나 CUDA를 쓸 수 없음(CPU로 돌리지 않음), `RERANK_ENABLED`가 `true`가 아님, `RERANK_*` 숫자·백엔드 설정이 잘못됨(재순위화만 꺼지고 앱은 정상 기동), 앞 요청을 `RERANK_QUEUE_TIMEOUT_MS`보다 오래 기다림(`"rerank busy"`), 기다리는 사이 클라이언트가 연결을 끊음 |
 | 500 | 추론 실패·점수 개수 불일치 (본문은 고정 문구) |
 | 로그 | 모델 이름·후보 수·소요 ms만. 질문·조각 원문은 남기지 않는다 |
 
@@ -113,7 +113,21 @@ POST /v1/rerank          헤더 X-Internal-Key (internal_only만 적용, 모델 
 
 **코사인 순서로 전환하는 경우** (코사인 상위 `limit` 반환, 로그에는 사유 코드만, 사유마다 1분에 한 번 + 생략 횟수): 연결 실패(`connect`)·시간 초과(`timeout`)·중단(`interrupted`), 4xx/5xx(503 포함, `status`), 점수 개수 불일치(`size`), NaN/Infinity(`nonfinite`), 해석할 수 없거나 64KB를 넘는 본문(`body`, chunked 응답도 넘는 즉시 끊음), 켜져 있지만 주소가 비어 있음(`unconfigured`).
 
-**FastAPI 설정**: `RERANK_ENABLED`(기본 `false`), `RERANK_MODEL_DIR`(Docker 이미지 `/models/reranker`), `RERANK_MODEL_NAME`, `RERANK_MAX_LENGTH`(기본 256 토큰, 측정·동결값. 질문·조각 쌍을 잘라 냄), `RERANK_THREADS`(기본 2, ONNX intra-op), `RERANK_QUEUE_TIMEOUT_MS`(기본 1000, Spring timeout 2s 안에 503이 도착하도록). 모델은 시작 시 한 번 읽고, 추론은 스레드에서 한 번에 하나씩(Semaphore 1) 실행한다. 앞 요청을 `RERANK_QUEUE_TIMEOUT_MS`보다 오래 기다리면 503을 돌려주고, 기다리는 사이 연결이 끊긴 요청은 추론하지 않는다. 1순위 모델은 `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`(Apache-2.0)의 양자화 ONNX이며 고정 revision과 sha256을 Dockerfile에서 확인한다. Docker 이미지에는 `--build-arg WITH_RERANKER=true`일 때만 모델이 들어간다(기본 false, 채택 전까지는 huggingface.co 접근 없음). torch는 쓰지 않는다.
+**FastAPI 설정**: `RERANK_ENABLED`(기본 `false`), `RERANK_MODEL_DIR`(Docker 이미지 `/models/reranker`), `RERANK_MODEL_NAME`, `RERANK_MAX_LENGTH`(기본 256 토큰, 측정·동결값. 질문·조각 쌍을 잘라 냄), `RERANK_THREADS`(기본 2, ONNX intra-op), `RERANK_QUEUE_TIMEOUT_MS`(기본 1000, Spring timeout 2s 안에 503이 도착하도록). 모델은 시작 시 한 번 읽고, 추론은 스레드에서 한 번에 하나씩(Semaphore 1) 실행한다. 앞 요청을 `RERANK_QUEUE_TIMEOUT_MS`보다 오래 기다리면 503을 돌려주고, 기다리는 사이 연결이 끊긴 요청은 추론하지 않는다. 1순위 모델은 `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`(Apache-2.0)의 양자화 ONNX이며 고정 revision과 sha256을 Dockerfile에서 확인한다. Docker 이미지에는 `--build-arg WITH_RERANKER=true`일 때만 모델이 들어간다(기본 false, 채택 전까지는 huggingface.co 접근 없음). 이 ONNX 경로는 torch를 쓰지 않는다. 운영 compose 기본 `RERANK_QUEUE_TIMEOUT_MS`는 2026-12-09부터 1500(Spring 3s 아래)이고, 채택 모델은 아래 `torch` 백엔드다.
+
+**백엔드 `RERANK_BACKEND`** (2026-12-09, `docs/PT-86_RAG_EVAL.md` 35절 채택): `onnx`(기본, 위 CPU ONNX 모델) 또는 `torch`(CUDA fp16 transformers cross-encoder). 응답 `model`은 각 백엔드의 모델 이름이다.
+
+| `torch` 설정 | 기본값 | 의미 |
+| --- | --- | --- |
+| `RERANK_TORCH_MODEL_DIR` | `/models/reranker-torch` | `config.json`·`model.safetensors`·`tokenizer.json`이 있는 폴더. 이미지에 넣지 않고 읽기 전용으로 붙인다(3.4) |
+| `RERANK_TORCH_MODEL_NAME` | `dragonkue/bge-reranker-v2-m3-ko` | 응답 `model` = HF id |
+| `RERANK_TORCH_MAX_LENGTH` | `1024` | (질문, 조각) 쌍 토큰 상한. 평가 서버 `bge_rerank_server.py`와 같은 값이다. 800자 조각은 이 안에 들어가 잘리지 않는다 |
+| `RERANK_TORCH_BATCH_SIZE` | `16` | 한 번의 forward에 넣는 쌍 수(1~64). 길이순으로 묶어 패딩을 줄이고, 결과는 요청 순서로 되돌린다 |
+
+- ONNX용 `RERANK_MODEL_DIR`·`RERANK_MODEL_NAME`·`RERANK_MAX_LENGTH`는 `torch`에서 읽지 않는다(이미지·compose가 ONNX 값을 넣어 두므로 이름을 나눴다). `RERANK_QUEUE_TIMEOUT_MS`·`RERANK_ENABLED`는 두 백엔드가 같이 쓴다.
+- 점수 계산은 평가와 같다: `tokenizer([[q, d], ...], padding=True, truncation=True, max_length)` → `logits.view(-1)`. `local_files_only`, safetensors만, `trust_remote_code=False`. 시작할 때 실제 크기 묶음 하나로 예열하고, 요청마다 끝나면 CUDA 캐시를 비워 Ollama 몫을 돌려준다.
+- CUDA가 없으면(이미지에 torch 없음, GPU 미할당) 모델을 읽지 않고 503이다. 568M 모델을 CPU에서 몰래 돌리지 않는다. 추론 중 CUDA 오류(메모리 부족 등)는 500이고 Spring은 코사인 순서로 돌아간다.
+- 실측(2026-12-09 KST, 이 PC RTX 3060 Laptop 6GB, 임시 프로세스, 합성 800자 조각 40개, 20회): p50 546ms, p95 559ms, 최대 588ms. 시작 직후 첫 요청 1.4s(예열 전 3.9s). 운영 Spring 제한은 3s(`TUTIPAL_RAG_RERANK_TIMEOUT`), FastAPI 대기 상한 `RERANK_QUEUE_TIMEOUT_MS=1500`.
 
 **측정·동결 설정** (`docs/PT-86_RAG_EVAL.md` 3절): 모델 a, N=10, `RERANK_MAX_LENGTH=256`, 스레드 2, 대기 상한 1000ms. 리더 판정: 코드 기본값 = 측정값(`application.yaml` `candidates: 10`, `settings.py` 256/1000). compose·env 예시·Dockerfile도 같은 값이다. 측정하지 않은 20/512는 dev p95가 3.8~8.9s로 Spring timeout 2s를 넘었다.
 
@@ -139,7 +153,7 @@ POST /v1/ocr             헤더 X-Internal-Key (internal_only)
 | --- | --- |
 | `image` | base64 문자열 1~3,000,000자, 디코딩 결과가 PNG·JPEG 시그니처가 아니면 422. 추가 필드는 422(오류 본문에 입력값을 다시 넣지 않음) |
 | 모델 | Ollama만 쓴다. `MODEL_PROVIDER=cloud`(예전 이름 `openai`)이면 503(수업 자료 그림을 외부로 보내지 않음). `OCR_MODEL`이 비면 `MODEL_NAME`(채팅과 같은 모델 → VRAM 추가 없음) |
-| 호출 | `/api/chat` 한 번, `think:false`, `temperature 0`, `num_predict`(`OCR_NUM_PREDICT`, 기본 1200), `repeat_penalty 1.15`. `num_ctx`는 보내지 않는다(다르면 Ollama가 채팅 모델을 다시 올림) |
+| 호출 | `/api/chat` 한 번, `think:false`, `temperature 0`, `num_predict`(`OCR_NUM_PREDICT`, 기본 1200), `repeat_penalty 1.15`. `num_ctx`는 채팅과 같은 값만 보낸다: `MODEL_NUM_CTX`가 비면 보내지 않고, 있으면 그 값(10.1). 다르면 Ollama가 채팅 모델을 다시 올린다 |
 | 후처리 | 같은 줄이 연달아 3번 이상이면 2번만 남김(4B 비전 모델 반복 폭주 대비), 8000자 상한 |
 | `truncated` | 모델이 출력 상한에서 멈췄거나 8000자로 잘렸으면 `true` |
 | 동시성 | 한 번에 한 쪽(Semaphore 1). 앞 쪽을 `OCR_QUEUE_TIMEOUT_SECONDS`(기본 60)보다 오래 기다리면 503 `"ocr busy"` |
@@ -159,6 +173,52 @@ POST /v1/ocr             헤더 X-Internal-Key (internal_only)
 - PNG가 2MB를 넘으면 JPEG로 다시 만들고, 그래도 넘거나 그리지 못한 쪽은 건너뛴다.
 - AI 노드 호출 실패(`AiUnavailableException`)는 자료 단위로 다시 시도한다. GPU를 채점 모델과 같이 쓰므로, OCR을 쓰는 자료(켜져 있고 PDF)는 일시 장애(OCR·임베딩·저장소)를 기본(10초·30초)보다 길게 1분·5분·15분·30분 뒤(약 50분) 다시 시도하고, 그래도 실패하면 다시 시도 가능한 실패(`index_retryable=true`)로 둔다. 조각은 하나도 저장하지 않는다.
 - 쪽당 약 3~6초(RTX 3060, qwen3.5:4b). OCR은 채팅과 GPU를 같이 쓰므로 수업 시간에 그림 많은 자료를 대량 인덱싱하지 않는다. 인덱싱 트랜잭션(자문 잠금)은 OCR 동안에도 열려 있다.
+
+### 3.3 BM25 형태소 토큰 `/v1/tokenize` (PT-86 35절, 2026-12-09)
+
+Spring의 하이브리드 검색(코사인 후보 + 형태소 BM25 후보 → `/v1/rerank`)에서 조각과 질문의 BM25 토큰을 만든다. 규칙은 평가 도구 `kiwi_tokens.py`(lecture-v4, sha256 `bcd8d53b…`)와 **정확히 같다**. FastAPI는 아무것도 저장하지 않는다.
+
+```
+POST /v1/tokenize        헤더 X-Internal-Key (internal_only, 모델 제공자 검사 없음)
+{"texts": ["…", "…"]}
+200 {"tokenizer": "kiwi-0.25.1-m0.25.0-r1", "tokens": [["…", "…"], []]}
+```
+
+| 항목 | 규칙 |
+| --- | --- |
+| `texts` | 문자열 1~64개, 각 0~4000자(Python 코드 포인트 기준. Java UTF-16 길이 ≤ 4000이면 항상 통과). 빈 문자열·공백만 있는 값은 `[]` |
+| `tokens` | `texts`와 같은 순서·같은 길이. 같은 토큰이 여러 번 나오면 그대로 반복(BM25 tf) |
+| `tokenizer` | 규칙·버전 이름. Spring이 토큰 옆에 저장하고 다르면 다시 채운다. 규칙·버전이 바뀌면 `r1`을 올린다 |
+| 규칙 | Kiwi top-1 분석(기본 옵션). NNG·NNP·NR·SL·SH·SN·XR과 VV·VA 어간(어간 + "다", 불규칙 활용 태그 `VV-R` 등은 앞부분으로 판정)만 남김. SL 소문자. 불용어 것·수·등·때·경우·중·위·하다·되다·있다·없다·같다·보다·주다. 한 글자 명사 유지. 문서와 질문 같은 규칙 |
+| 버전 | `kiwipiepy==0.25.1`, `kiwipiepy_model==0.25.0`(`requirements.txt` 고정). 시작할 때 둘 다 확인하고 다르면 이 경로만 503(평가 도구처럼 거절) |
+| 400 | 깨진 JSON·UTF-8, 짝 없는 서로게이트, 필드 누락·추가 필드, 타입 오류, 0개 또는 65개 이상, 4000자 초과. 본문은 고정 `{"detail": "invalid tokenize request"}`(입력을 되돌려 보내지 않음). 422는 쓰지 않는다. 꺼져 있어도 잘못된 본문은 400 |
+| 401 | 내부 키 없음·틀림. 본문을 한 바이트도 읽기 전에 헤더만으로 거절한다(아래 3.5) |
+| 503 | `TOKENIZE_ENABLED`가 `true`가 아님, kiwipiepy 없음·버전 불일치·읽기 실패(`"tokenize unavailable"`), 빈 자리를 `TOKENIZE_QUEUE_TIMEOUT_MS`보다 오래 기다림(`"tokenize busy"`), 기다리는 사이 연결이 끊김 |
+| 500 | 분석 실패(본문 고정 문구) |
+| 413 | 본문 4.5MB 초과(앱 공통 한도. 규칙에 맞는 요청은 최대 약 3MB라 닿지 않는다) |
+| 로그 | 개수·토큰 수·ms만. 글과 토큰은 남기지 않는다 |
+
+**FastAPI 설정**: `TOKENIZE_ENABLED`(코드 기본 `false`, AI 노드·로컬 compose 기본 `true`), `TOKENIZE_CONCURRENCY`(기본 2, 1~8: 동시에 분석하는 요청 수. Kiwi 객체 하나를 스레드들이 같이 쓴다. 400개 문장을 2·4·8 스레드로 나눠 돌려 순차 결과와 같음을 확인), `TOKENIZE_QUEUE_TIMEOUT_MS`(기본 1000). 잘못된 숫자면 이 경로만 꺼지고 앱은 뜬다. Kiwi는 시작할 때 한 번 읽고 한 문장으로 예열한다(예열 없이 첫 분석 4.6s). 분석은 이벤트 루프 밖 스레드에서 한다.
+
+**실측** (2026-12-09 KST, 이 PC, 임시 프로세스): 질문 하나 26ms(첫 호출 593ms), 800자 조각 64개 묶음 p50 410~730ms(다른 빌드가 같이 돌 때 상한). Spring 대기는 채팅 경로 1s, 인덱싱 묶음 30s(`application.yaml` `tutipal.rag.hybrid.*`).
+
+**검사**: `tests/fixtures/kiwi_tokens_golden.json`은 평가 도구를 그대로 실행해 얻은 합성 문장 18개의 출력이다(조사·어미, 불규칙 활용, 영어 대소문자, 숫자, 한자, URL·메일, 불용어, 빈 값, 자모·이모지, XR, 4000자, 보이지 않는 문자). `tests/test_tokenize.py`가 실제 Kiwi로 같은 출력을 내는지 확인한다.
+
+### 3.5 내부 키 사전 검사 (2026-12-09)
+
+모든 `/v1/` 요청은 가장 바깥 미들웨어 `InternalKeyPrecheck`(`app/core/security.py`)가 `X-Internal-Key` 헤더만 보고 먼저 거른다. 키가 없거나 틀리거나 서버 키(`AI_INTERNAL_KEY`)가 비어 있으면 본문을 읽지 않고 401 `{"detail": "internal authentication required"}`이다. 이전에는 수신량 제한(`InferenceBodyLimit`, 4.5MB)이 먼저 본문을 읽어서, 인증 없는 큰 본문이 413을 받고 느린 본문도 인증 전에 읽혔다. 413은 이제 인증된 요청에만 나온다. 라우터의 `internal_only`는 두 번째 검사로 그대로 둔다. `/health`, `/internal/ai/health`는 검사하지 않는다.
+
+### 3.4 AI 노드 GPU 재순위화 배포 (PT-86 35절, 2026-12-09)
+
+- **Spring 플래그와 짝**: EC2 compose의 `TUTIPAL_RAG_RERANK_ENABLED` 기본은 `true`(GPU 덧붙임 파일을 쓴 PC AI 노드 기준)다. 덧붙임 파일 없이 띄운 AI 노드, 같은 호스트 FastAPI(`--profile ec2-ai`), 로컬 compose에는 재순위화기가 없으므로 Spring도 꺼야 검색마다 503으로 끝나는 tokenize·rerank 호출을 하지 않는다. 로컬 compose는 Spring 값이 비면 같은 파일 FastAPI의 `RERANK_ENABLED`(기본 false)를 따르고, `deploy.sh`는 `ENABLE_EC2_AI=true`일 때 compose와 같은 순서(셸 값 > `.env.prod` > false)로 정한 `RERANK_ENABLED`로 맞춘다. 셸에서 `TUTIPAL_RAG_RERANK_ENABLED`를 직접 export했으면 그 값을 존중하고 다르면 경고만 낸다(`infra/tests/deploy-ec2-rerank.test.sh`). PC AI 노드를 GPU 없이 띄우는 경우는 EC2 `.env.prod`에서 `TUTIPAL_RAG_RERANK_ENABLED=false`로 직접 끈다.
+- **구성**: 기본 compose(`infra/docker-compose.ai-node.yml`)에 덧붙이는 파일 `infra/docker-compose.ai-node.gpu.yml`. 이 파일이 (1) `WITH_RERANKER_GPU=true`로 torch 이미지를 별도 태그(`local/tutipal-fastapi:ai-node-gpu`)로 빌드하고, (2) `deploy.resources.reservations.devices`(driver nvidia, count 1, gpu)로 GPU를 할당하고, (3) 가중치 폴더 `RERANK_TORCH_WEIGHTS_DIR`을 `/models/reranker-torch`에 읽기 전용으로 붙이고, (4) `RERANK_ENABLED=true`, `RERANK_BACKEND=torch`를 기본으로 둔다. 이 파일 없이 띄우면 torch·GPU가 없어 `torch` 백엔드는 503이고 Spring은 코사인 순서를 쓴다.
+- **GPU 확인**: Docker Desktop(WSL2)에서 `docker run --rm --gpus all python:3.12.6-slim nvidia-smi`가 RTX 3060 Laptop(드라이버 566.07)을 보였다(2026-12-09). 컨테이너 안에 CUDA를 설치하지 않는다(CUDA 12.6 라이브러리는 torch pip 휠, 드라이버는 호스트 공유. cu126은 드라이버 560 이상).
+- **이미지 크기**: 기본 이미지는 Kiwi 때문에 약 +110MB(`kiwipiepy_model` 105MB). torch 이미지는 `requirements-gpu.lock.txt`(torch 2.14.1+cu126, transformers 5.27.0, NVIDIA CUDA 휠)로 약 +2.9GB다(2026-12-09 빌드: 기본 1.15GB, torch 4.06GB. 빌드 끝에 Docker 엔진 오류가 나서 이 크기는 다시 확인 필요). 기본 빌드(`WITH_RERANKER_GPU=false`)는 torch를 받지 않는다.
+- **가중치**: 이미지에 굽지 않고 붙인다(2.27GB, 이미지 재빌드 없이 교체·롤백, Hugging Face 빌드 시 접근 없음). 저장소에 넣지 않는다. 확인용 `model.safetensors` sha256 `aba51b69d97bfff4cd2c1d8eb6c57764e350231850f712b75ae426270f265a43`(2026-12-09 이 PC 사본).
+- **VRAM**(nvidia-smi, 6144MiB): qwen3.5:4b(4096) + bge-m3 = 4558MiB → 재순위화기를 더하면 5681MiB(쉴 때), 요청 중 최고 5935~5945MiB. `MODEL_NUM_CTX=8192`이면 qwen이 3.1→3.3GB. 여유가 200MiB 남짓이라 채점 모델(`tutipal-grader-v4lt129`, 약 2.8GB)이 같이 올라가면 Ollama가 다른 모델을 내리거나 일부 층을 CPU로 보낼 수 있다.
+- **qwen 영향**: 재순위화기 없이 웜 생성(102토큰) 1.40~1.53s, 74~79 tok/s. 재순위화기를 올린 뒤 1.60~3.15s(첫 호출만 3.1s, Ollama `load` 0.2~0.35s가 매번 붙음), 생성 속도 73~86 tok/s로 그대로. 같은 상태에서 콜드 로드가 길었다(qwen 58s, bge-m3 53s. 재순위화기 없이 9s, 31s). 이때 Windows 여유 RAM이 0.7~1.1GB였으므로 VRAM보다 시스템 RAM 부족 영향으로 본다. 운영에서는 `docker stats`로 컨테이너 메모리를 확인한다.
+- **시작 시간**: torch import + 가중치 + 예열이 30~150s라 GPU 파일의 healthcheck `start_period`를 300s로 둔다.
+- **빌드 주의**: 2026-12-09 10:10 KST 이 PC에서 torch 이미지를 빌드하던 중(운영 컨테이너가 떠 있고 Windows 여유 RAM 약 1GB) Docker Desktop의 containerd가 panic으로 멈춰 엔진이 정지했고 운영 AI 노드 컨테이너도 함께 내려갔다. torch 이미지 빌드는 수업 밖 시간에, 여유 RAM을 확보한 뒤(브라우저·학습 작업 종료) 한다.
 
 ## 4. 수업 학생과 개인 학습의 채팅 Agent · 목표 설계
 
@@ -235,10 +295,11 @@ Spring은 로그인·수업 권한으로 Agent 종류와 도구 범위를 확정
 | 항목 | 결정 |
 | --- | --- |
 | 추정식 | `ceil(CJK 글자 수 + 그 외 글자 수 / 3)`. CJK = 한글 음절·자모, CJK 통합 한자, 가나 |
-| 총 예산 | 추정 입력 3000 (모델 컨텍스트 약 4096, 출력 여유 약 1000) |
-| 배분 상한 | 정책·시스템 550 / 현재 질문 500 / 보호 구간(직전 메시지 6개) 800 / 요약 200 또는 첫 user 메시지 핀 150 / 자료 600(3 × 200) / 기억 150 / 화면 요약 200. 남는 몫은 보호 구간 밖의 오래된 메시지에 최신 순으로 준다 |
+| 총 예산 | 추정 입력 **6000**(PM 결정 2026-12-09, 이전 3000). Ollama `MODEL_NUM_CTX=8192`(10.1)와 짝이다. 아래 '예산 근거' 참고 |
+| 예산 근거 | qwen3.5 토크나이저로 잰 실제 토큰 ÷ 추정: 한국어 강의 글 0.62~0.63, 한국어·영어 섞인 글 0.89, 튜터링 대화(코드 붙인 질문 + 한국어 설명) 0.84, 코드 붙인 질문 1.10, 순수 코드 1.42. 실제 Agent 지시문(FakeLLM으로 잡은 system + messages, 메시지당 틀 10토큰 가산): Spring 최대 자료 5개 + 보통 이력 = 추정 4313 / 실제 약 3200, 자료 5개 + 코드 질문 이력으로 예산을 채운 경우 = 추정 5445 / 실제 약 5225. 8192에서 답변 몫이 3000토큰 가까이 남는다. 추정이 실제보다 작아지는 것은 순수 코드뿐이라(1.42) 6000 추정이 거의 전부 코드이면 약 8500토큰으로 넘칠 수 있다. 자료(5,300자 상한)와 정책은 한국어라 그런 지시문은 코드만 있는 긴 이력이 있어야 생긴다. 이 남은 위험을 받아들이고 6000으로 둔다. 최악(정책 550을 토큰 그대로 550으로, 나머지 전부 순수 코드 ×1.42, 답변 1024, 틀 200)에서도 안전한 값은 550 + (B − 550) × 1.42 + 1224 ≤ 8192 → B ≤ 5069, 즉 약 5050이다(5050이면 8164). 이 값이면 자료 5개와 보통 이력이 함께 들어가지 않는다 |
+| 배분 상한 | 정책·시스템 550 / 현재 질문 500 / 보호 구간(직전 메시지 6개) 800 / 요약 200 또는 첫 user 메시지 핀 150 / 자료 1000(최대 5 × 200) / 기억 150 / 화면 요약 200. 남는 몫은 보호 구간 밖의 오래된 메시지에 최신 순으로 준다 |
 | 정책 몫 | 정책·시스템 550은 도우미 성격(소울)과 규칙 문구를 담는 몫이다(400에서 상향, 요약 −50·기억 −100). 정책은 줄이지 않으므로(아래 보존) 코드 상수 `POLICY_BUDGET`과 `tests/test_agent_policy_budget.py`가 가장 긴 과목명(30자)에서 모든 규칙 조합이 550 이하인지 확인한다. 변형 실패의 `<original_question>` 데이터 블록은 문항 데이터라 이 몫에 세지 않는다 |
-| 시작 조건 | 전체 추정이 3000을 넘을 때만, 넘친 만큼만 줄인다. 3000 이하이면 아무것도 버리거나 줄이지 않는다. 예외 하나: 답변 호출은 기존 `/v1/chat` 모델 요청(메시지 최대 40개, 현재 질문 포함)을 재사용하므로 `context.messages`가 40개이면 예산과 관계없이 가장 오래된 1개를 버리고 `dropped.messages`에 센다(첫 user 메시지면 아래 핀 규칙 적용). Spring은 현재 질문을 뺀 최대 39개를 보내므로 Spring 경로에서는 생기지 않는다 |
+| 시작 조건 | 전체 추정이 6000을 넘을 때만, 넘친 만큼만 줄인다. 6000 이하이면 아무것도 버리거나 줄이지 않는다. 예외 하나: 답변 호출은 기존 `/v1/chat` 모델 요청(메시지 최대 40개, 현재 질문 포함)을 재사용하므로 `context.messages`가 40개이면 예산과 관계없이 가장 오래된 1개를 버리고 `dropped.messages`에 센다(첫 user 메시지면 아래 핀 규칙 적용). Spring은 현재 질문을 뺀 최대 39개를 보내므로 Spring 경로에서는 생기지 않는다 |
 | 버리는 순서 | 1) 보호 구간 밖 메시지(오래된 것부터) 2) 기억(목록 뒤부터) 3) 화면 요약을 200까지 축약한 뒤 제거 4) 자료(순위 낮은 것부터, 최소 1개 유지) 5) 요약을 150까지 축약 6) 보호 구간 메시지를 오래된 것부터 각 120으로 축약 |
 | 보존 | 정책 지시(`hideAnswers` 금지 문구 포함, 질문 분류와 무관하게 항상), 현재 질문(머리 300 + 꼬리 200 축약 허용), 보호 구간 6개(축약만, 제거 안 함), 요약이 있으면 요약, 없으면 첫 user 메시지 150 핀 |
 | 결정성 | 질문 분류(`route`)·`hintLevel`·`suggestHelp`는 현재 질문과 보호 구간 6개의 **축약 전 원문**으로만 계산한다. 보호 구간이 같으면 대화 길이·요약·기억과 무관하게 같은 결과 |
@@ -251,7 +312,7 @@ Spring은 로그인·수업 권한으로 Agent 종류와 도구 범위를 확정
 | 필드 | 의미 |
 | --- | --- |
 | `meta.context.estimatedInputTokens` | 최종 지시문 전체의 추정 토큰 수 |
-| `meta.context.budget` | 적용한 총 예산 (3000) |
+| `meta.context.budget` | 적용한 총 예산 (6000) |
 | `meta.context.dropped` | `{messages, memories, materials, screenSummary}` 버린 개수. `screenSummary`는 0 또는 1 |
 | `meta.context.truncated[]` | 축약한 항목 이름. `question`, `protected`, `summary`, `screenSummary`, `materials` 중에서. 첫 user 핀은 버린 메시지로 만드는 150 표현이라 truncated에 넣지 않는다(dropped.messages로 센다) |
 | `meta.usedMemoryIds[]` | 지시문에 실제로 넣은 기억 id. 요청 `memories[].id`의 부분집합 |
@@ -321,7 +382,7 @@ Java 메서드 이름은 PT-85 구현 PR 기준이며, 위 입출력 의미는 �
 | `policy.preferMaterials` | 불리언 (JSON `true`/`false`만) | 세션 설정 | `false` 고정 |
 | `allowedTools[]` | 7.2 이름, 중복 없음 | `answer_question` 필수 + 선택 | `["answer_question"]`만 |
 | `context` | 6.2 (`scope`, `messages`, `summary`, `memories`, `screenSummary`) | 필수, `scope.kind="session"` | 필수, `scope.kind="personal"` |
-| `materials[]` | 최대 3개, 각 `{id, source, page?, content}` | 선택 | 빈 목록만 |
+| `materials[]` | 최대 5개(2026-12-09, PT-86 35절 상위 5. 이전 3), 각 `{id, source, page?, content}`. Spring은 합계 5,300자로 묶는다 | 선택 | 빈 목록만 |
 | `materials[].id` | `^[A-Za-z0-9_-]{1,64}$`, Spring이 붙인 불투명 id | | |
 | `materials[].source` | 문자열 1..120자 (출처 표시명) | | |
 | `materials[].page` | 정수 ≥1 또는 생략 | | |
@@ -330,7 +391,7 @@ Java 메서드 이름은 PT-85 구현 PR 기준이며, 위 입출력 의미는 �
 | `search.round` | 정수 0..2 | 필수 | `0`만 |
 | `search.state` | 객체 ≤65,536바이트 또는 `null` | `round>0`이면 필수, `round=0`이면 `null` | `null`만 |
 
-Spring 매핑: `ChatRequest.messages`의 마지막 원소(role `user`)가 `question`, 그 앞이 `context.messages`가 된다. 마지막 원소가 user가 아니면 한도 예약 전에 400으로 거절한다. `materials`는 Spring이 권한 범위에서 검색한 조각이며 재검색 뒤에는 새 결과 3개로 교체한다.
+Spring 매핑: `ChatRequest.messages`의 마지막 원소(role `user`)가 `question`, 그 앞이 `context.messages`가 된다. 마지막 원소가 user가 아니면 한도 예약 전에 400으로 거절한다. `materials`는 Spring이 권한 범위에서 검색한 조각이며 재검색 뒤에는 새 결과(최대 5개)로 교체한다. 토큰 예산(6.3)은 6000이라 강의 글 5개(합계 5,300자, 추정 약 3,600)와 보통 이력은 버리지 않고 모두 들어간다(`tests/test_agent_materials_five.py`). 예산을 넘으면 순위 낮은 것부터 버리고 `meta.context.dropped.materials`에 센다.
 
 ### 7.2 도구 이름
 
@@ -455,7 +516,7 @@ Spring 매핑: `ChatRequest.messages`의 마지막 원소(role `user`)가 `quest
 예시:
 
 ```json
-{"meta": {"agent": "student", "route": "answer_request", "nodes": ["classify", "hint", "compose", "respond"], "llmCalls": 1, "hintLevel": 2, "suggestHelp": false, "searchRound": 0, "variant": null, "retryable": false, "context": {"estimatedInputTokens": 812, "budget": 3000, "dropped": {"messages": 0, "memories": 0, "materials": 0, "screenSummary": 0}, "truncated": []}, "usedMemoryIds": [], "usedSummaryId": null}}
+{"meta": {"agent": "student", "route": "answer_request", "nodes": ["classify", "hint", "compose", "respond"], "llmCalls": 1, "hintLevel": 2, "suggestHelp": false, "searchRound": 0, "variant": null, "retryable": false, "context": {"estimatedInputTokens": 812, "budget": 6000, "dropped": {"messages": 0, "memories": 0, "materials": 0, "screenSummary": 0}, "truncated": []}, "usedMemoryIds": [], "usedSummaryId": null}}
 ```
 
 줄 순서:
@@ -635,5 +696,18 @@ Ollama는 요청에 `think`가 없으면 생각 기능이 있는 모델(`qwen3.5
 | 채점 | `purpose=grade`는 설정과 관계없이 `think=false`와 9절 조건 그대로다 |
 | 생각 미지원 모델 | Ollama 0.40.18은 생각 기능이 없는 모델에 `think=true`를 보내면 모델을 올리기 전에 400 `"<model>" does not support thinking`을 돌려준다(`gemma3:4b`로 확인). `think=true`를 보냈다가 오류 본문에 `think`가 있는 400을 받았을 때만 `think`를 빼고 **한 번만** 다시 보낸다. `think=false`(기본, 채점 포함)가 거절되면 다시 보내지 않고 `llm_unavailable`이다: `think`를 빼면 Ollama가 생각을 다시 켜기 때문이다(0.40.18이 미지원 모델의 `false`를 거절하지 않는다는 실측은 없다). 다른 400·재시도 실패도 `llm_unavailable` |
 | 생각 조각 | `think=true`일 때 Ollama는 생각을 `message.thinking`으로 따로 보낸다. 답변 조각은 `message.content`만이며 생각은 내보내지 않는다(수정 전에도 같았다). 생각만 하고 본문 없이 끝나면 기존 빈 답변 처리(Agent `llm_unavailable`, 요약 502 `empty_summary`, 변형 `invalid_format`)를 따른다 |
-| 바꾸지 않은 것 | `options`·`num_ctx`·온도는 채점 외 경로에 보내지 않는다(서버·Modelfile 값). Claude 대체 경로에는 `think`·`thinking`을 보내지 않는다(현재 Claude 모델은 생략하면 생각이 켜짐, 생각 블록은 답변으로 내보내지 않음) |
+| 바꾸지 않은 것 | 온도 등 `options`는 채점 외 경로에 보내지 않는다(서버·Modelfile 값). `num_ctx`는 2026-12-09부터 `MODEL_NUM_CTX`를 넣었을 때만 보낸다(10.1, 비우면 이전과 같이 보내지 않음). Claude 대체 경로에는 `think`·`thinking`을 보내지 않는다(현재 Claude 모델은 생략하면 생각이 켜짐, 생각 블록은 답변으로 내보내지 않음) |
 | 운영 반영 | AI 노드 `.env.ai-node`에 값을 넣을 필요가 없다(기본 `false`). 생각을 켜 보려면 `MODEL_THINK=true` 후 컨테이너를 다시 만든다 |
+
+### 10.1 Ollama 문맥 길이 `MODEL_NUM_CTX` (2026-12-09)
+
+AI 노드 Ollama 0.40.21은 `qwen3.5:4b`(Modelfile에 `num_ctx` 없음, 모델 최대 262144)를 기본 4096으로 올린다(`ollama ps` CONTEXT 4096으로 확인). PT-86 35절 뒤 Spring `/v1/chat` 경로는 자료 최대 5개(합계 5,300자 ≈ 한국어 4,000토큰 안팎)를 지시문에 넣으므로 이력·질문·답변까지 4096에 들어가지 않고, Ollama는 넘친 앞부분(지시문·자료)을 잘라 낸다.
+
+| 항목 | 내용 |
+| --- | --- |
+| 설정 | FastAPI `MODEL_NUM_CTX`: 비우면 보내지 않음(기본, 이전과 같음), 아니면 2048~65536 정수. 그 밖의 값은 설정 오류이고 앱이 시작하지 않는다(시작 검사) |
+| 적용 범위 | `MODEL_NAME` 모델을 부르는 모든 호출에 같은 값을 `options.num_ctx`로 보낸다: `/v1/chat`, `/v1/agent/chat` 답변, PT-84 변형, `/v1/agent/summarize`, `/v1/ocr`. 값이 같아야 Ollama가 채팅과 OCR 사이에 모델을 다시 올리지 않는다 |
+| 채점 | 보내지 않는다(채점 모델 Modelfile `num_ctx 4096` = 학습·평가 조건) |
+| 기본값 | 코드 기본은 비움(보내지 않음). compose(AI 노드·로컬·EC2 `--profile ec2-ai`)는 `${MODEL_NUM_CTX-8192}`: 변수가 없으면 `8192`, `MODEL_NUM_CTX=`처럼 비워 두면 빈 값 그대로라 보내지 않는다. env 예시는 `8192`(PM 결정 2026-12-09): Agent 예산 6000이 FastAPI가 도는 곳마다 같이 들어가도록. Ollama를 쓰지 않는 경로(Claude·OpenAI)에는 영향이 없다 |
+| 실측 | AI 노드 `MODEL_NUM_CTX=8192`. 실측: qwen 3.1GB→3.3GB, qwen + bge-m3 4558→4630MiB, 웜 생성 1.26~1.67s로 4096과 차이 없음 |
+| 바뀌는 것 | 값을 처음 넣으면 다음 호출 한 번은 Ollama가 qwen을 새 문맥으로 다시 올린다(이 PC에서 13~58s). 수업 밖에 바꾸고 채팅 한 번으로 예열한다. Agent 경로 토큰 예산은 같은 결정으로 6000이다(6.3) |
