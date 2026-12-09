@@ -56,6 +56,12 @@ def test_added_phrasing(question, route):
     "이 문제에서 쓰는 개념이 뭐예요? 힌트만 주세요",
     "답답해요 재귀가 뭐예요",
     "타입은 어떻게 확인해요?",
+    # Codex review round 1: running/showing/solving words without a failure, request or check ending
+    "코드를 실행하면 변수 값이 어떻게 변해요?",
+    "정답을 보여주는 것보다 힌트를 주는 게 왜 좋아요?",
+    "이렇게 풀면 어떤 시간 복잡도가 되나요?",
+    "답을 알려주는 방식이 왜 안 좋아요?",
+    "코드를 보여주는 예시가 있나요?",
 ])
 def test_concept_lookalikes_stay_concept(question):
     assert classify.classify(question) == "concept"
