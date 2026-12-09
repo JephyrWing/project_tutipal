@@ -25,6 +25,8 @@ jiter==0.19.0
 joblib==1.6.0
 jsonpatch==1.48
 jsonpointer==3.12
+kiwipiepy==0.25.1
+kiwipiepy_model==0.25.0
 langchain-core==1.8.4
 langchain-protocol==0.0.22
 langgraph-checkpoint==4.3.2

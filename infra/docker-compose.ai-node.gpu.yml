@@ -1,0 +1,38 @@
+# PT-86 35: GPU reranker (dragonkue/bge-reranker-v2-m3-ko, torch CUDA fp16) for the AI node. Override file, used
+# together with docker-compose.ai-node.yml (docs/AI_WORKFLOW_CONTRACT.md 3.4):
+#
+#   docker compose --env-file infra/.env.ai-node -f infra/docker-compose.ai-node.yml \
+#     -f infra/docker-compose.ai-node.gpu.yml up -d --build --wait
+#
+# - builds the image with torch/transformers (WITH_RERANKER_GPU=true, about +2.9 GB, 4.06 GB image) under its own tag, so the default
+#   small image (local/tutipal-fastapi:ai-node) is left as it is for a rollback
+# - reserves the NVIDIA GPU (Docker Desktop + WSL2 GPU support; the Windows driver is shared, no CUDA install inside)
+# - mounts the model weights read-only from a folder on this PC (weights are never baked into the image or committed)
+# Without this file the backend "torch" has no torch and no GPU: /v1/rerank answers 503 and Spring keeps the cosine order.
+services:
+  fastapi:
+    build:
+      args:
+        WITH_RERANKER_GPU: "true"
+    image: ${AI_NODE_GPU_IMAGE:-local/tutipal-fastapi:ai-node-gpu}
+    environment:
+      RERANK_ENABLED: ${RERANK_ENABLED:-true}
+      RERANK_BACKEND: ${RERANK_BACKEND:-torch}
+      RERANK_TORCH_MODEL_DIR: /models/reranker-torch
+      RERANK_TORCH_MODEL_NAME: ${RERANK_TORCH_MODEL_NAME:-dragonkue/bge-reranker-v2-m3-ko}
+      # 1024 = eval condition (docs/PT-86_RAG_EVAL.md 35); batch 16 bounds activation memory next to Ollama
+      RERANK_TORCH_MAX_LENGTH: ${RERANK_TORCH_MAX_LENGTH:-1024}
+      RERANK_TORCH_BATCH_SIZE: ${RERANK_TORCH_BATCH_SIZE:-16}
+    volumes:
+      # folder with config.json, model.safetensors (fp32, 2.27 GB), tokenizer.json, ... of the HF model
+      - ${RERANK_TORCH_WEIGHTS_DIR:?Set RERANK_TORCH_WEIGHTS_DIR (folder of dragonkue/bge-reranker-v2-m3-ko)}:/models/reranker-torch:ro
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    healthcheck:
+      # torch import + 2.27 GB weights + CUDA warm-up at startup (measured 30-150 s on this PC, slower when RAM is short)
+      start_period: 300s

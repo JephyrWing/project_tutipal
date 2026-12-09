@@ -30,6 +30,7 @@ import com.my.tutipal_back.learning.tutor.TopicPrompt;
 import com.my.tutipal_back.learning.tutor.dto.ChatRequest;
 import com.my.tutipal_back.learning.tutor.dto.TutorCapabilities;
 import com.my.tutipal_back.rag.dto.RagHit;
+import com.my.tutipal_back.rag.service.RagContextPacker;
 import com.my.tutipal_back.rag.service.RagSearchService;
 import com.my.tutipal_back.sessions.dto.ChatSettings;
 import com.my.tutipal_back.sessions.entity.SessionRole;
@@ -39,7 +40,8 @@ import com.my.tutipal_back.sessions.service.StudySessionService;
 public class TutorService {
 
     private static final Logger log = LoggerFactory.getLogger(TutorService.class);
-    private static final int MATERIAL_COUNT = 3;
+    /** 자료 칸 수 상한 (평가 채택 k = 5). 실제 k 는 tutipal.rag.context.max-items 로 RagSearchService 가 더 줄일 수 있다. */
+    private static final int MATERIAL_COUNT = RagContextPacker.MAX_ITEMS;
     private static final Runnable NO_HEARTBEAT = () -> { };
 
     private final AiClient ai;
@@ -215,7 +217,7 @@ public class TutorService {
         }
     }
 
-    /** 기존 /v1/chat 경로: 지시문 한 번 + 자료 3개 + 대화 전체. */
+    /** 기존 /v1/chat 경로: 지시문 한 번 + 자료 최대 5개(평가 패킹 계약) + 대화 전체. */
     private void legacyChat(Long userId, ChatRequest request, AiQuotaTicket ticket,
                             Consumer<List<String>> onSources, Consumer<String> onDelta, Runnable heartbeat) {
         String system;
@@ -225,7 +227,7 @@ public class TutorService {
         } else {
             ChatSettings settings = sessions.chatSettings(userId, request.sessionId());
             String question = request.messages().getLast().content();
-            List<RagHit> hits = ragSearch.search(request.sessionId(), question, MATERIAL_COUNT);
+            List<RagHit> hits = RagContextPacker.pack(ragSearch.search(request.sessionId(), question, MATERIAL_COUNT));
             system = sessionPrompt(settings) + materialPrompt(hits, settings.preferMaterials());
             sources = hits.stream().map(RagHit::source).distinct().toList();
         }
@@ -377,7 +379,7 @@ public class TutorService {
             }
         }
 
-        /** 3절 재검색: 상한 · 크기 · 검색어를 검사하고, 수업 권한을 다시 확인한 뒤 새 자료 3개. */
+        /** 3절 재검색: 상한 · 크기 · 검색어를 검사하고, 수업 권한을 다시 확인한 뒤 새 자료 (최대 5개). */
         private List<AgentDtos.Material> research(AgentOutcome.NeedSearch need) {
             if (output || sessionId == null || searches >= AgentRequests.MAX_SEARCH_ROUNDS) {
                 throw agentProtocolError();
@@ -485,7 +487,10 @@ public class TutorService {
         }
     }
 
-    /** 자료 조각을 지시문 끝에 붙인다. 자료 속 문장은 지시가 아니라 참고 내용으로만. */
+    /**
+     * 자료 조각을 지시문 끝에 붙인다. 자료 속 문장은 지시가 아니라 참고 내용으로만.
+     * 패킹(최대 5개 · 항목당 1,500자 · 합계 5,300자)은 호출자가 RagContextPacker 로 먼저 한다. 아래 1,500자 자르기는 그대로 둔 안전장치.
+     */
     static String materialPrompt(List<RagHit> hits, boolean prefer) {
         if (hits.isEmpty()) {
             return "";

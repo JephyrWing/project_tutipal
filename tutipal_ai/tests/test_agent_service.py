@@ -49,7 +49,7 @@ async def test_student_turn_streams_start_delta_meta_with_one_llm_call(monkeypat
     assert meta["retryable"] is False
     assert meta["usedMemoryIds"] == []
     assert meta["usedSummaryId"] is None
-    assert meta["context"]["budget"] == 3000
+    assert meta["context"]["budget"] == 6000
     assert set(meta["context"]["dropped"]) == {"messages", "memories", "materials", "screenSummary"}
     assert isinstance(meta["context"]["truncated"], list)
     assert all(isinstance(node, str) for node in meta["nodes"])
@@ -325,7 +325,7 @@ async def test_long_conversation_meta_reports_budget_and_drops(monkeypatch):
     events, llm, _ = await run(body, monkeypatch)
     meta = meta_of(events)
     context = meta["context"]
-    assert context["estimatedInputTokens"] <= 3000
+    assert context["estimatedInputTokens"] <= 6000
     assert context["dropped"]["messages"] == 34
     assert "question" in context["truncated"]
     assert "protected" in context["truncated"]

@@ -22,8 +22,18 @@ ENV LANGSMITH_TRACING=false LANGCHAIN_TRACING_V2=false LANGSMITH_TRACING_V2=fals
 RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 && rm -rf /var/lib/apt/lists/*
 RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
-COPY requirements.txt requirements.lock.txt ./
+COPY requirements.txt requirements.lock.txt requirements-gpu.txt requirements-gpu.lock.txt ./
 RUN pip install --no-cache-dir -r requirements.lock.txt && pip check
+# PT-86 35: GPU reranker (RERANK_BACKEND=torch) only when WITH_RERANKER_GPU=true: torch 2.14.1+cu126 + transformers,
+# about +2.9 GB, 4.06 GB image (the CUDA libraries come as pip wheels; the GPU driver comes from the host through Docker Desktop/WSL2).
+# Default false keeps the normal image small; the weights are mounted at run time, never baked in (AI_WORKFLOW_CONTRACT.md 3.4).
+ARG WITH_RERANKER_GPU=false
+RUN if [ "$WITH_RERANKER_GPU" = "true" ]; then \
+      pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cu126 \
+        -r requirements-gpu.lock.txt && pip check; \
+    fi
+# no hub access at run time (the torch scorer also passes local_files_only=True)
+ENV HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_HUB_DISABLE_PROGRESS_BARS=1
 RUN groupadd --system tutipal && useradd --system --gid tutipal tutipal
 # Model files stay root-owned (read-only for the app user). Empty directory when WITH_RERANKER=false
 # (then /v1/rerank answers 503 even if RERANK_ENABLED=true).

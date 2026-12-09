@@ -129,7 +129,7 @@ class TutorServiceFollowupTest {
     void sourcesAndResearchAreNotOutputWhenReceiverStops(String stage) {
         when(sessions.chatSettings(2L, 10L)).thenReturn(
                 new com.my.tutipal_back.sessions.dto.ChatSettings("수학", 2, true, true));
-        when(rag.search(eq(10L), anyString(), eq(3))).thenReturn(
+        when(rag.search(eq(10L), anyString(), eq(5))).thenReturn(
                 List.of(new com.my.tutipal_back.rag.dto.RagHit("a.pdf", 1, "자료", 0.9)));
         TutorService service = service(true);
         RuntimeException gone = new IllegalStateException("receiver stopped");

@@ -21,7 +21,7 @@ log = logging.getLogger(__name__)
 # inference ChatRequest cap: each message 8000 characters
 MESSAGE_MAX_CHARS = 8000
 # Estimated input tokens for the previous summary + transcript; leaves room for the system prompt and the answer
-# in a ~4k-token local model context (the agent answer call uses a 3000-token budget the same way).
+# in a ~4k-token local model context. Not raised with the agent answer budget (6000 with MODEL_NUM_CTX=8192, PM 12/9).
 INPUT_TOKEN_BUDGET = 2400
 PREVIOUS_TOKEN_LIMIT = 600
 SPEAKERS = {"user": "student", "assistant": "tutor"}

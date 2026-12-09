@@ -12,3 +12,7 @@ langgraph==1.2.24
 scikit-learn==1.9.1
 # PT-90 /v1/focus/predict: LightGBM text model (checked bytes -> Booster(model_str=)), no pickle/joblib
 lightgbm==4.7.0
+# PT-86 35 /v1/tokenize: Kiwi morphemes for the Spring BM25 index. Exactly the eval tokenizer versions; the app
+# checks both at startup (a change of either needs a new tokenizer id and a reindex, docs/AI_WORKFLOW_CONTRACT.md 3.3)
+kiwipiepy==0.25.1
+kiwipiepy_model==0.25.0
