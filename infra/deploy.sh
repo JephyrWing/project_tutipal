@@ -24,9 +24,23 @@ if [ "${ENABLE_EC2_AI:-false}" = 'true' ]; then
   export FAST_API_BASE_URL=http://fastapi:8000
   export CF_ACCESS_CLIENT_ID="" CF_ACCESS_CLIENT_SECRET=""
   # PT-86 35: Spring rerank/hybrid follows the same-host FastAPI's RERANK_ENABLED (default false: no GPU reranker
-  # here, so every search would pay a tokenize + rerank call that ends in 503).
-  ec2_rerank=$(sed -n 's/^RERANK_ENABLED=//p' infra/.env.prod | tail -n 1 | tr -d '\r"'"'"'')
-  export TUTIPAL_RAG_RERANK_ENABLED="${ec2_rerank:-false}"
+  # here, so every search would pay a tokenize + rerank call that ends in 503). Resolved the way compose resolves
+  # it: a shell value (even empty) wins over infra/.env.prod, an empty or missing value is false.
+  if [ "${RERANK_ENABLED+set}" = 'set' ]; then
+    ec2_rerank=$RERANK_ENABLED
+  else
+    ec2_rerank=$(sed -n 's/^RERANK_ENABLED=//p' infra/.env.prod | tail -n 1 | tr -d '\r"'"'"'')
+  fi
+  ec2_rerank=${ec2_rerank:-false}
+  # An operator who exports TUTIPAL_RAG_RERANK_ENABLED in the shell keeps it (explicit override), with a warning
+  # when it disagrees; the value in infra/.env.prod (true for the PC node) is not used here.
+  if [ -n "${TUTIPAL_RAG_RERANK_ENABLED:-}" ]; then
+    if [ "$TUTIPAL_RAG_RERANK_ENABLED" != "$ec2_rerank" ]; then
+      echo "Warning: TUTIPAL_RAG_RERANK_ENABLED=$TUTIPAL_RAG_RERANK_ENABLED from the shell differs from RERANK_ENABLED=$ec2_rerank of the same-host FastAPI." >&2
+    fi
+  else
+    export TUTIPAL_RAG_RERANK_ENABLED="$ec2_rerank"
+  fi
 fi
 if [ -n "$profiles" ]; then
   export COMPOSE_PROFILES="$profiles"
