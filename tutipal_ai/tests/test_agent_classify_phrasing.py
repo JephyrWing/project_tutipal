@@ -62,6 +62,11 @@ def test_added_phrasing(question, route):
     "이렇게 풀면 어떤 시간 복잡도가 되나요?",
     "답을 알려주는 방식이 왜 안 좋아요?",
     "코드를 보여주는 예시가 있나요?",
+    # Codex review round 2
+    "Exception 클래스의 역할은 무엇인가요?",
+    "Error랑 Exception 차이가 뭐예요?",
+    "맞게 푸는 방법을 알려주세요",
+    "이렇게 하면 되는 이유는 무엇인가요?",
 ])
 def test_concept_lookalikes_stay_concept(question):
     assert classify.classify(question) == "concept"

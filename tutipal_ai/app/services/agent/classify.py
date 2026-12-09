@@ -34,8 +34,10 @@ _CODE_DEBUG = re.compile(
     r"|(?i:traceback)"
     # 에러/오류 unless it is the concept "error handling" (에러 처리, 오류 핸들링).
     r"|(?:에러|오류)(?!\s*+(?:처리|핸들링))"
-    r"|\b(?:[A-Z][A-Za-z]*)?(?:Error|Exception)\b"
-    r"|(?i:\berror\b|segmentation|segfault|cannot\s++find\s++symbol|undefined\s++reference)"
+    r"|\b[A-Z][A-Za-z]*(?:Error|Exception)\b"
+    # error output, not the words alone (Exception 클래스의 역할은? stays concept)
+    r"|(?i:exception\s++in\s++thread|(?:syntax|runtime)\s++error|\berror\s*+:"
+    r"|segmentation|segfault|cannot\s++find\s++symbol|undefined\s++reference)"
     r"|(?i:expected)\s*+['\"]"
     r"|\bline\s++\d"
     r"|(?<!\d)\d++\s*+번\s*+째?\s*+줄"
@@ -52,10 +54,10 @@ _CODE_DEBUG = re.compile(
 )
 _ANSWER_CHECK = re.compile(
     r"(?<![가-힣])(?:제|내)\s*+(?:답|풀이)"
-    r"|맞나|맞아|맞죠|맞지|맞음|맞을까|맞는지|맞았|맞췄|맞게|맞는\s*+(?:거|건|방법)"
+    r"|맞나|맞아|맞죠|맞지|맞음|맞을까|맞는지|맞았|맞췄|맞게\s*+(?:한|했|짠|푼|쓴)|맞는\s*+(?:거|건|방법)"
     r"|틀렸|틀린\s*+(?:거|건|부분|이유|곳)|오답"
     r"|정답\s*+(?:인가|이죠|이지|아닌|일까)"
-    r"|이렇게\s*+(?:했|풀었|짰|작성했|썼|(?:풀면|하면)\s*+(?:돼|되|정답|맞))"
+    r"|이렇게\s*+(?:했|풀었|짰|작성했|썼|(?:풀면|하면)\s*+(?:돼|되나|될까|됩니까|되죠|정답|맞))"
     r"|(?:제가|내가)\s*+(?:푼|쓴|짠|작성한|만든|한\s*+(?:게|거))"
     r"|(?:검사|검토|채점|확인|체크|리뷰|피드백|평가)\s*+(?:좀\s*+)?(?:해\s*+(?:줘|주|줄)|부탁|주세요|줘)"
     + r"|" + _BARE_ANSWER + r"\S{0,2}\s*+\S{1," + str(CODE_WORD_MAX) + r"}\s*+나왔는데"
