@@ -23,6 +23,7 @@ from app.services.agent import prompts
 from app.services.agent.classify import PROTECTED_WINDOW
 from app.services.agent.context import BUDGET, FittedContext, fit_context, shorten
 from app.services.agent.graph import shared_graph
+from app.services.agent.nodes import hint_values
 from app.services.agent.search_gate import next_state, previous_queries
 from app.services.agent.tools import ANSWER_QUESTION, ToolNotAllowed, require_tool
 from app.services.inference_service import stream_chat
@@ -113,6 +114,9 @@ def _initial_state(request: AgentChatRequest) -> dict:
         "material_count": len(request.materials),
         "prefer_materials": request.policy.preferMaterials,
         "previous_queries": previous_queries(request.search.state),
+        # No step hint unless the turn passes hint_node (student answer turns only): personal stays null/false.
+        "hint_level": None,
+        "suggest_help": False,
         "nodes": [],
     }
 
@@ -213,7 +217,8 @@ async def run_agent(request: AgentChatRequest) -> AsyncIterator[str]:
                 yield _line({"error": "tool_not_allowed"})
                 return
             turn.nodes.append("compose")
-            turn.hint_level = decided["hint_level"]
+            # The fallback answer skipped hint_node, but a student answer still carries its step hint (7.5).
+            turn.hint_level = hint_values(decided)["hint_level"] if request.agent == "student" else None
             variant_fallback = True
 
         async with aclosing(_answer(request, turn, decided, deadline, variant_fallback)) as lines:

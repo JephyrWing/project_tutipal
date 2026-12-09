@@ -109,11 +109,23 @@ def _content(message: Mapping[str, str]) -> str:
     return message["content"]
 
 
-def decide(agent: str, question: str, messages: Sequence[Mapping[str, str]]) -> Decision:
-    route = classify(question)
-    if agent != "student":
-        return Decision(route=route, hint_level=None, suggest_help=False)
+@dataclass(frozen=True)
+class Hint:
+    hint_level: int
+    suggest_help: bool
 
+
+def route_and_stuck(agent: str, question: str) -> tuple[Route, bool]:
+    """The classify step: route of the current question, and whether a student turn is stuck."""
+    route = classify(question)
+    return route, agent == "student" and is_stuck(question, route)
+
+
+def hint(route: Route, stuck: bool, messages: Sequence[Mapping[str, str]]) -> Hint:
+    """The student hint step (AC-2, AC-4): hint level and help suggestion from the protected window.
+
+    `route` and `stuck` are the current question's classify step result.
+    """
     window = list(messages[-PROTECTED_WINDOW:])
     # classify() runs once per text; streak and the code_debug count both reuse it.
     user_turns = [(text, classify(text)) for text in (_content(m) for m in window if m["role"] == "user")]
@@ -123,13 +135,21 @@ def decide(agent: str, question: str, messages: Sequence[Mapping[str, str]]) -> 
             break
         streak += 1
     hint_level = min(MAX_HINT_LEVEL, 1 + streak)
-    stuck = is_stuck(question, route)
 
     last_assistant = next((_content(m) for m in reversed(window) if m["role"] == "assistant"), "")
     if HELP_SUGGESTION_MARKER in last_assistant:
-        return Decision(route=route, hint_level=hint_level, suggest_help=False, stuck=stuck)
+        return Hint(hint_level=hint_level, suggest_help=False)
 
     still_stuck = hint_level == MAX_HINT_LEVEL and stuck
     debug_count = sum(1 for _, text_route in user_turns if text_route == "code_debug")
     repeated_debug = route == "code_debug" and debug_count + 1 >= CODE_DEBUG_HELP_COUNT
-    return Decision(route=route, hint_level=hint_level, suggest_help=still_stuck or repeated_debug, stuck=stuck)
+    return Hint(hint_level=hint_level, suggest_help=still_stuck or repeated_debug)
+
+
+def decide(agent: str, question: str, messages: Sequence[Mapping[str, str]]) -> Decision:
+    """Both steps at once, as the graph runs them for a student answer turn (classify, then hint)."""
+    route, stuck = route_and_stuck(agent, question)
+    if agent != "student":
+        return Decision(route=route, hint_level=None, suggest_help=False)
+    step = hint(route, stuck, messages)
+    return Decision(route=route, hint_level=step.hint_level, suggest_help=step.suggest_help, stuck=stuck)

@@ -7,7 +7,7 @@ the protected window only, never memories, summary or material text.
 import operator
 from typing import Annotated, Literal, TypedDict
 
-from app.services.agent.classify import decide
+from app.services.agent.classify import hint, route_and_stuck
 from app.services.agent.search_gate import build_query, need_search
 from app.services.agent.tools import ANSWER_QUESTION, MATERIAL_SEARCH, QUESTION_VARIANT, ToolNotAllowed, require_tool
 
@@ -48,9 +48,10 @@ def _guarded(node: str, tool: str, state: AgentState, action: Action) -> dict:
 
 
 def classify_node(state: AgentState) -> dict:
-    decision = decide(state["agent"], state["question"], state["window"])
-    return {"route": decision.route, "hint_level": decision.hint_level,
-            "suggest_help": decision.suggest_help, "stuck": decision.stuck, "nodes": ["classify"]}
+    """Route of the current question and whether a student turn is stuck. hint_level and suggest_help
+    keep their input defaults (None, False) unless the turn goes through hint_node."""
+    route, stuck = route_and_stuck(state["agent"], state["question"])
+    return {"route": route, "stuck": stuck, "nodes": ["classify"]}
 
 
 def _search_query(state: AgentState) -> str | None:
@@ -81,9 +82,15 @@ def search_node(state: AgentState) -> dict:
     return result
 
 
+def hint_values(state: AgentState) -> dict:
+    """Student step hint from the classify result and the protected window (AC-2, AC-4, AC-22)."""
+    step = hint(state["route"], state["stuck"], state["window"])
+    return {"hint_level": step.hint_level, "suggest_help": step.suggest_help}
+
+
 def hint_node(state: AgentState) -> dict:
-    # hint_level and suggest_help were fixed by classify from the protected window; this marks the step.
-    return {"nodes": ["hint"]}
+    # Only student answer turns come here (next_after_classify); personal keeps hint_level=None, suggest_help=False.
+    return {**hint_values(state), "nodes": ["hint"]}
 
 
 def compose_node(state: AgentState) -> dict:
