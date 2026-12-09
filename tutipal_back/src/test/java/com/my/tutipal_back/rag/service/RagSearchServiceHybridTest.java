@@ -58,6 +58,7 @@ class RagSearchServiceHybridTest {
     private final RagSearchRepository repository = mock(RagSearchRepository.class);
     private final RerankClient reranker = mock(RerankClient.class);
     private final TokenizeClient tokenizer = mock(TokenizeClient.class);
+    private final TokenizerVersion version = new TokenizerVersion();
     private String vector;
 
     private ListAppender<ILoggingEvent> logs;
@@ -87,7 +88,7 @@ class RagSearchServiceHybridTest {
         return new RagSearchService(ai, repository, reranker,
                 new RagRerankProperties(rerankOn, 20, Duration.ofSeconds(3), 2), tokenizer,
                 new RagHybridProperties(hybridOn, 20, Duration.ofSeconds(1), Duration.ofSeconds(30), null),
-                RagContextProperties.defaults());
+                RagContextProperties.defaults(), version);
     }
 
     private static RagHit cos(int i, double similarity) {
@@ -124,8 +125,8 @@ class RagSearchServiceHybridTest {
     }
 
     private static TokenFingerprint fingerprint(List<ChunkTokens> docs) {
-        return new TokenFingerprint(docs.size(), docs.stream().mapToLong(ChunkTokens::id).max().orElse(0),
-                docs.stream().mapToLong(ChunkTokens::id).sum());
+        return new TokenFingerprint(docs.size(),
+                Bm25IndexCacheTest.digest(TOKENIZER, docs.stream().mapToLong(ChunkTokens::id).toArray()));
     }
 
     @SuppressWarnings("unchecked")
@@ -196,7 +197,7 @@ class RagSearchServiceHybridTest {
     void bm25StorageFailureFallsBackToCosineCandidatesOnly() {
         cosineReturns(cosines(3));
         queryTokens(List.of("큐"));
-        when(repository.tokenFingerprint(SESSION, MODEL, TOKENIZER)).thenReturn(new TokenFingerprint(3, 3, 6));
+        when(repository.tokenFingerprint(SESSION, MODEL, TOKENIZER)).thenReturn(new TokenFingerprint(3, "d3"));
         when(repository.findTokens(SESSION, MODEL, TOKENIZER)).thenThrow(new IllegalStateException("db down"));
         when(reranker.rerank(eq(QUERY), anyList())).thenReturn(new double[] {0.3, 0.2, 0.1});
 
@@ -211,7 +212,7 @@ class RagSearchServiceHybridTest {
         cosineReturns(cosines(2));
         when(tokenizer.tokenize(anyList(), any())).thenReturn(
                 new TokenizeClient.Result("kiwi-new-r2", List.of(List.of("큐"))));
-        when(repository.tokenFingerprint(SESSION, MODEL, "kiwi-new-r2")).thenReturn(new TokenFingerprint(0, 0, 0));
+        when(repository.tokenFingerprint(SESSION, MODEL, "kiwi-new-r2")).thenReturn(new TokenFingerprint(0, ""));
         when(reranker.rerank(eq(QUERY), anyList())).thenReturn(new double[] {0.2, 0.1});
 
         assertThat(service(true, true).search(SESSION, QUERY, K)).hasSize(2);
@@ -306,7 +307,7 @@ class RagSearchServiceHybridTest {
         RagSearchService three = new RagSearchService(ai, repository, reranker,
                 new RagRerankProperties(true, 20, Duration.ofSeconds(3), 2), tokenizer,
                 new RagHybridProperties(true, 20, Duration.ofSeconds(1), Duration.ofSeconds(30), null),
-                new RagContextProperties(3));
+                new RagContextProperties(3), version);
 
         assertThat(three.search(SESSION, QUERY, 9)).containsExactlyElementsOf(cosines(3));
         assertThat(service(true, true).search(SESSION, QUERY, 9)).containsExactlyElementsOf(cosines(5));
@@ -394,7 +395,7 @@ class RagSearchServiceHybridTest {
 
         when(tokenizer.tokenize(eq(List.of(QUERY)), any())).thenReturn(
                 new TokenizeClient.Result("kiwi-r2", List.of(List.of("큐"))));
-        when(repository.tokenFingerprint(SESSION, MODEL, "kiwi-r2")).thenReturn(new TokenFingerprint(2, 101, 9999 + 101));
+        when(repository.tokenFingerprint(SESSION, MODEL, "kiwi-r2")).thenReturn(new TokenFingerprint(2, "r2"));
         when(repository.findTokens(SESSION, MODEL, "kiwi-r2")).thenReturn(List.of(new ChunkTokens(101, List.of("큐"))));
         service.search(SESSION, QUERY, K);
 
@@ -436,5 +437,34 @@ class RagSearchServiceHybridTest {
         verify(repository, times(2)).findTokens(SESSION, MODEL, TOKENIZER);
         assertThat(after).doesNotContain(bm(1));
         verify(repository).findByIds(SESSION, MODEL, vector, List.of(102L));
+    }
+
+    @Test
+    void everyQueryTokenizeResponseUpdatesTheSharedTokenizerVersion() {
+        cosineReturns(cosines(2));
+        queryTokens(List.of());   // even a query whose tokens are all dropped tells the version
+        when(reranker.rerank(eq(QUERY), anyList())).thenReturn(new double[] {0.2, 0.1});
+
+        service(true, true).search(SESSION, QUERY, K);
+
+        assertThat(version.current()).isEqualTo(TOKENIZER);
+    }
+
+    @Test
+    void sameCountWithDifferentChunkIdsRebuilds() {
+        // {1,4,5} and {2,3,5} share count, max and sum; the md5 fingerprint tells them apart
+        cosineReturns(cosines(2));
+        queryTokens(List.of("큐"));
+        when(repository.tokenFingerprint(SESSION, MODEL, TOKENIZER))
+                .thenReturn(new TokenFingerprint(3, Bm25IndexCacheTest.digest(TOKENIZER, 1, 4, 5)))
+                .thenReturn(new TokenFingerprint(3, Bm25IndexCacheTest.digest(TOKENIZER, 2, 3, 5)));
+        when(repository.findTokens(SESSION, MODEL, TOKENIZER)).thenReturn(List.of(new ChunkTokens(1, List.of("큐"))));
+        when(reranker.rerank(eq(QUERY), anyList())).thenReturn(new double[] {0.2, 0.1});
+        RagSearchService service = service(true, true);
+
+        service.search(SESSION, QUERY, K);
+        service.search(SESSION, QUERY, K);
+
+        verify(repository, times(2)).findTokens(SESSION, MODEL, TOKENIZER);
     }
 }

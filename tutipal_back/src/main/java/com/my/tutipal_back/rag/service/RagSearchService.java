@@ -67,7 +67,9 @@ public class RagSearchService {
     private final TokenizeClient tokenizer;
     private final RagHybridProperties hybrid;
     private final RagContextProperties context;
-    /** 수업별 BM25 색인 (최대 32개 수업, 10분). 지문(조각 수·최대 id·id 합)이 바뀌면 다시 만든다. */
+    /** null with the 4-argument constructor (hybrid off). */
+    private final TokenizerVersion tokenizerVersion;
+    /** 수업별 BM25 색인 (최대 32개 수업, 10분). 지문(조각 수와 "id:버전" 목록의 md5)이 바뀌면 다시 만든다. */
     private final Bm25IndexCache bm25Cache = new Bm25IndexCache(BM25_CACHE_SESSIONS, BM25_CACHE_TTL, System::nanoTime);
     /** 단계·사유별 {마지막 기록 시각(ns), 그 뒤 생략한 횟수}. FastAPI가 꺼져 있으면 채팅마다 실패라 로그를 묶는다. */
     private final Map<String, long[]> fallbackLog = new ConcurrentHashMap<>();
@@ -76,7 +78,8 @@ public class RagSearchService {
     @Autowired
     public RagSearchService(AiClient ai, RagSearchRepository repository, RerankClient reranker,
                             RagRerankProperties rerank, TokenizeClient tokenizer, RagHybridProperties hybrid,
-                            RagContextProperties context) {
+                            RagContextProperties context, TokenizerVersion tokenizerVersion) {
+        this.tokenizerVersion = tokenizerVersion;
         this.ai = ai;
         this.repository = repository;
         this.reranker = reranker;
@@ -92,7 +95,7 @@ public class RagSearchService {
      */
     public RagSearchService(AiClient ai, RagSearchRepository repository, RerankClient reranker,
                             RagRerankProperties rerank) {
-        this(ai, repository, reranker, rerank, null, null, RagContextProperties.defaults());
+        this(ai, repository, reranker, rerank, null, null, RagContextProperties.defaults(), null);
     }
 
     /**
@@ -152,6 +155,9 @@ public class RagSearchService {
         } catch (RuntimeException e) {
             fallback(HYBRID, "tokenize-" + e.getClass().getSimpleName());
             return cosine;
+        }
+        if (tokenizerVersion != null) {
+            tokenizerVersion.observe(query.tokenizer());   // an AI node upgrade reaches the backfill right away
         }
         try {
             List<String> terms = query.tokens().getFirst();

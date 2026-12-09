@@ -69,6 +69,8 @@ class ChunkTokenIndexerTest {
     }
 
     private final List<String> events = new ArrayList<>();
+    private final java.util.concurrent.atomic.AtomicLong clock = new java.util.concurrent.atomic.AtomicLong();
+    private final TokenizerVersion version = new TokenizerVersion(clock::get);
     private final RecordingTransactionManager tx = new RecordingTransactionManager(events);
 
     /** Transaction manager without a database: records begin (with propagation) / commit / rollback in order. */
@@ -103,7 +105,7 @@ class ChunkTokenIndexerTest {
 
     private ChunkTokenIndexer indexer(boolean hybrid, int batch, int maxBatches) {
         return new ChunkTokenIndexer(repository, client, new RagHybridProperties(hybrid, 20, Duration.ofSeconds(1),
-                Duration.ofSeconds(30), new RagHybridProperties.Backfill(true, batch, maxBatches)), tx);
+                Duration.ofSeconds(30), new RagHybridProperties.Backfill(true, batch, maxBatches)), tx, version);
     }
 
     private static List<ChunkText> chunks(int from, int n) {
@@ -178,7 +180,7 @@ class ChunkTokenIndexerTest {
     @Test
     void backfillDisabledDoesNothing() {
         new ChunkTokenIndexer(repository, client, new RagHybridProperties(true, 20, null, null,
-                new RagHybridProperties.Backfill(false, 64, 8)), tx).scheduledBackfill();
+                new RagHybridProperties.Backfill(false, 64, 8)), tx, version).scheduledBackfill();
 
         verifyNoInteractions(repository);
     }
@@ -309,5 +311,54 @@ class ChunkTokenIndexerTest {
         assertThat(logs.list).extracting(ILoggingEvent::getFormattedMessage)
                 .containsExactly("chunk tokens backfill failed: connect");
         verify(repository, never()).updateTokens(anyList(), anyString());
+    }
+
+    // ---- AI node upgraded to a new tokenizer while Spring keeps running (Codex r2) ----
+
+    @Test
+    void idleBackfillReprobesAfterTenMinutesAndRefreshesChunksOfTheOldVersion() {
+        when(repository.updateTokens(anyList(), anyString())).thenAnswer(inv -> ((List<?>) inv.getArgument(0)).size());
+        when(client.tokenize(anyList(), any())).thenAnswer(inv -> {
+            List<String> texts = inv.getArgument(0);
+            String v = clock.get() < Duration.ofMinutes(10).toNanos() ? V1 : "kiwi-r2";   // upgrade at t = 10 min
+            return new TokenizeClient.Result(v, texts.stream().map(t -> List.of("a")).toList());
+        });
+        when(repository.findChunksNeedingTokens(eq(V1), anyInt())).thenReturn(List.of());
+        when(repository.findChunksNeedingTokens(eq("kiwi-r2"), anyInt())).thenReturn(chunks(1, 3), List.of());
+        ChunkTokenIndexer indexer = indexer(true, 64, 8);
+
+        assertThat(indexer.backfill()).isZero();          // everything current for V1
+        clock.addAndGet(Duration.ofMinutes(5).toNanos());
+        assertThat(indexer.backfill()).isZero();          // idle, last probe 5 min ago: no re-probe
+        verify(client, times(1)).tokenize(eq(List.of(ChunkTokenIndexer.VERSION_PROBE)), any());
+
+        clock.addAndGet(Duration.ofMinutes(6).toNanos()); // AI node upgraded meanwhile; probe is due
+        assertThat(indexer.backfill()).isEqualTo(3);
+
+        assertThat(indexer.currentTokenizer()).isEqualTo("kiwi-r2");
+        verify(repository).updateTokens(anyList(), eq("kiwi-r2"));
+    }
+
+    @Test
+    void aVersionSeenOnTheSearchPathIsUsedByTheNextBackfillWithoutAProbe() {
+        tokenizerAnswers("kiwi-r2");
+        version.observe(V1);
+        ChunkTokenIndexer indexer = indexer(true, 64, 8);
+        version.observe("kiwi-r2");                       // e.g. RagSearchService saw the upgrade in a chat query
+        when(repository.findChunksNeedingTokens(eq("kiwi-r2"), anyInt())).thenReturn(chunks(1, 2), List.of());
+
+        assertThat(indexer.backfill()).isEqualTo(2);
+        verify(client, never()).tokenize(eq(List.of(ChunkTokenIndexer.VERSION_PROBE)), any());
+        verify(repository, never()).findChunksNeedingTokens(eq(V1), anyInt());
+    }
+
+    @Test
+    void indexingResponsesAlsoUpdateTheVersion() {
+        when(repository.findUntokenizedChunks(42L)).thenReturn(chunks(1, 1));
+        tokenizerAnswers("kiwi-r3");
+
+        indexer(true, 64, 8).onMaterialIndexed(new MaterialIndexed(7L, 42L));
+
+        assertThat(version.current()).isEqualTo("kiwi-r3");
     }
 }

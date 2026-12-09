@@ -309,10 +309,11 @@ class RagSearchRepositoryPostgresTest {
 
             // fingerprint = count / max id / id sum of exactly the findTokens rows; hiding moves it
             RagSearchRepository.TokenFingerprint before = repository.tokenFingerprint(session, MODEL_A, "kiwi-r1");
-            assertThat(before).isEqualTo(new RagSearchRepository.TokenFingerprint(2, Math.max(c1, c2), c1 + c2));
+            assertThat(before).isEqualTo(new RagSearchRepository.TokenFingerprint(2,
+                    com.my.tutipal_back.rag.service.Bm25IndexCacheTest.digest("kiwi-r1", c1, c2)));
             jdbc.update("UPDATE materials SET hidden_at = now() WHERE id = ?", visible);
             assertThat(repository.tokenFingerprint(session, MODEL_A, "kiwi-r1"))
-                    .isEqualTo(new RagSearchRepository.TokenFingerprint(0, 0, 0));
+                    .isEqualTo(new RagSearchRepository.TokenFingerprint(0, ""));
             assertThat(repository.findByIds(session, MODEL_A, vector, List.of(c1, c2))).isEmpty();
             jdbc.update("UPDATE materials SET hidden_at = NULL WHERE id = ?", visible);
             assertThat(repository.tokenFingerprint(session, MODEL_A, "kiwi-r1")).isEqualTo(before);
@@ -346,7 +347,8 @@ class RagSearchRepositoryPostgresTest {
             }
         };
         var indexer = new com.my.tutipal_back.rag.service.ChunkTokenIndexer(repository, fake,
-                new com.my.tutipal_back.rag.config.RagHybridProperties(true, 20, null, null, null), tm);
+                new com.my.tutipal_back.rag.config.RagHybridProperties(true, 20, null, null, null), tm,
+                new com.my.tutipal_back.rag.service.TokenizerVersion());
         long[] chunk = new long[1];
         try {
             new org.springframework.transaction.support.TransactionTemplate(tm).executeWithoutResult(status -> {

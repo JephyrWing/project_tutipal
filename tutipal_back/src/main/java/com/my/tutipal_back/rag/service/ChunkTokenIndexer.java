@@ -35,9 +35,11 @@ import com.my.tutipal_back.rag.repository.RagSearchRepository;
  * <b>Transactions</b>: the AI node call never runs inside a DB transaction; only the token UPDATE of each batch runs in
  * its own REQUIRES_NEW transaction. In an AFTER_COMMIT callback the indexing transaction's connection is still bound
  * to the thread (not auto-commit), so a plain JdbcTemplate write there would never be committed.
- * <b>Version probe</b>: the backfill needs the AI node's current tokenizer version to find stale tokens. Until a call
- * has told it (e.g. right after a restart) it first tokenizes one short probe text; if that fails the run stops and
- * the next run probes again. Otherwise a corpus where every chunk had old-version tokens would never be refreshed.
+ * <b>Version</b>: the backfill needs the AI node's current tokenizer version ({@link TokenizerVersion}, updated by
+ * every tokenize response including the chat path) to find stale tokens. Until a response has told it (e.g. right
+ * after a restart) it first tokenizes one short probe text, and an idle run re-probes after 10 minutes; if a probe
+ * fails the run stops and the next run probes again. Otherwise a corpus where every chunk had old-version tokens
+ * would never be refreshed.
  * <p>
  * Any failure leaves the chunks without (current) tokens: they keep appearing through the cosine candidates and the
  * next backfill run retries. Logs carry counts, reason codes and the tokenizer version only, never chunk text.
@@ -57,12 +59,13 @@ public class ChunkTokenIndexer {
     private final RagHybridProperties hybrid;
     /** REQUIRES_NEW: a fresh connection and commit for each token batch, never the caller's (possibly ended) one. */
     private final TransactionTemplate writes;
-    /** The tokenizer version the AI node returned last; null until the first successful call. */
-    private volatile String currentTokenizer;
+    /** The tokenizer version the AI node returns now (shared with the search path, which also observes it). */
+    private final TokenizerVersion version;
     private final Map<String, Long> failureLoggedAt = new ConcurrentHashMap<>();
 
     public ChunkTokenIndexer(RagSearchRepository repository, TokenizeClient client, RagHybridProperties hybrid,
-                             PlatformTransactionManager transactionManager) {
+                             PlatformTransactionManager transactionManager, TokenizerVersion version) {
+        this.version = version;
         this.repository = repository;
         this.client = client;
         this.hybrid = hybrid;
@@ -94,29 +97,45 @@ public class ChunkTokenIndexer {
         try {
             int stored = backfill();
             if (stored > 0) {
-                log.info("chunk tokens backfilled: stored={} tokenizer={}", stored, currentTokenizer);
+                log.info("chunk tokens backfilled: stored={} tokenizer={}", stored, version.current());
             }
         } catch (RuntimeException e) {
             failed("backfill", e);
         }
     }
 
-    /** One backfill run: up to max-batches batches. Returns the number of chunks stored. */
+    /**
+     * One backfill run: up to max-batches batches. Probes the version first when it is unknown; when the first query
+     * finds no work and the last observed version is older than 10 minutes it probes again, so an AI node upgraded to
+     * a new tokenizer is noticed without a Spring restart. Returns the number of chunks stored.
+     */
     int backfill() {
-        if (currentTokenizer == null) {
-            // learn the version first; throws (run ends, next run retries) when the AI node cannot answer
-            currentTokenizer = client.tokenize(List.of(VERSION_PROBE), hybrid.indexTimeout()).tokenizer();
+        if (version.current() == null) {
+            probe();   // throws when the AI node cannot answer: the run ends, the next run retries
         }
         int stored = 0;
+        boolean reprobed = false;
         for (int batch = 0; batch < hybrid.backfill().maxBatches(); batch++) {
             List<RagSearchRepository.ChunkText> rows =
-                    repository.findChunksNeedingTokens(currentTokenizer, hybrid.backfill().batchSize());
+                    repository.findChunksNeedingTokens(version.current(), hybrid.backfill().batchSize());
             if (rows.isEmpty()) {
+                if (stored == 0 && !reprobed && version.probeDue()) {
+                    reprobed = true;
+                    String before = version.current();
+                    probe();
+                    if (!version.current().equals(before)) {
+                        continue;   // new version: older tokens are stale now, look again
+                    }
+                }
                 break;
             }
             stored += tokenize(rows);
         }
         return stored;
+    }
+
+    private void probe() {
+        version.observe(client.tokenize(List.of(VERSION_PROBE), hybrid.indexTimeout()).tokenizer());
     }
 
     /**
@@ -130,7 +149,7 @@ public class ChunkTokenIndexer {
             List<RagSearchRepository.ChunkText> batch = rows.subList(from, Math.min(rows.size(), from + size));
             TokenizeClient.Result result = client.tokenize(
                     batch.stream().map(RagSearchRepository.ChunkText::content).toList(), hybrid.indexTimeout());
-            currentTokenizer = result.tokenizer();
+            version.observe(result.tokenizer());
             List<RagSearchRepository.ChunkTokens> tokens = new ArrayList<>(batch.size());
             for (int i = 0; i < batch.size(); i++) {
                 tokens.add(new RagSearchRepository.ChunkTokens(batch.get(i).id(), result.tokens().get(i)));
@@ -142,7 +161,7 @@ public class ChunkTokenIndexer {
     }
 
     String currentTokenizer() {
-        return currentTokenizer;
+        return version.current();
     }
 
     /** Reason code only; the same stage and reason at most once per 10 minutes (the AI node may be off for hours). */

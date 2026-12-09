@@ -13,13 +13,13 @@ import org.junit.jupiter.api.Test;
 import com.my.tutipal_back.rag.repository.RagSearchRepository.TokenFingerprint;
 
 /** LRU + TTL + fingerprint rules of the per-session BM25 index cache. */
-class Bm25IndexCacheTest {
+public class Bm25IndexCacheTest {
 
     private final AtomicLong now = new AtomicLong();
     private final AtomicInteger builds = new AtomicInteger();
     private final Bm25IndexCache cache = new Bm25IndexCache(2, Duration.ofMinutes(10), now::get);
 
-    private static final TokenFingerprint FP = new TokenFingerprint(3, 30, 60);
+    private static final TokenFingerprint FP = new TokenFingerprint(3, digest("kiwi-r1", 1, 4, 5));
 
     private Supplier<Bm25> building() {
         return () -> {
@@ -44,7 +44,7 @@ class Bm25IndexCacheTest {
     @Test
     void anotherFingerprintRebuilds() {
         cache.get(key(1), FP, building());
-        cache.get(key(1), new TokenFingerprint(2, 30, 40), building());
+        cache.get(key(1), new TokenFingerprint(2, digest("kiwi-r1", 1, 4)), building());
 
         assertThat(builds).hasValue(2);
         assertThat(cache.size()).isEqualTo(1);
@@ -81,5 +81,39 @@ class Bm25IndexCacheTest {
         cache.get(new Bm25IndexCache.Key(1, "bge-m3", "kiwi-r2"), FP, building());
 
         assertThat(builds).hasValue(3);
+    }
+
+    /** Same digest as RagSearchRepository.tokenFingerprint: md5 of "id:tokenizer" joined by ',' in id order. */
+    public static String digest(String tokenizer, long... ids) {
+        StringBuilder sb = new StringBuilder();
+        for (long id : java.util.Arrays.stream(ids).sorted().toArray()) {
+            if (!sb.isEmpty()) {
+                sb.append(',');
+            }
+            sb.append(id).append(':').append(tokenizer);
+        }
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("MD5")
+                    .digest(sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @Test
+    void idSetsWithTheSameCountMaxAndSumAreDifferentFingerprints() {
+        TokenFingerprint a = new TokenFingerprint(3, digest("kiwi-r1", 1, 4, 5));
+        TokenFingerprint b = new TokenFingerprint(3, digest("kiwi-r1", 2, 3, 5));
+        assertThat(a).isNotEqualTo(b);
+
+        cache.get(key(1), a, building());
+        cache.get(key(1), b, building());
+        assertThat(builds).hasValue(2);
+    }
+
+    @Test
+    void retokenizingWithAnotherVersionChangesTheDigest() {
+        assertThat(digest("kiwi-r1", 1, 2)).isNotEqualTo(digest("kiwi-r2", 1, 2));
+        assertThat(digest("kiwi-r1", 2, 1)).isEqualTo(digest("kiwi-r1", 1, 2));
     }
 }

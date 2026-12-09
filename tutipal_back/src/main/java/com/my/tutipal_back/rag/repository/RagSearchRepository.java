@@ -35,11 +35,12 @@ public class RagSearchRepository {
     }
 
     /**
-     * Cheap identity of a session's BM25 document set (the rows {@link #findTokens} would return): count, highest and
-     * summed chunk id. Hiding, restoring, deleting, re-indexing or tokenizing chunks changes it, because chunk ids are
-     * never reused and a chunk's text and tokens for one tokenizer version never change under the same id.
+     * Identity of a session's BM25 document set (the rows {@link #findTokens} would return): the row count and the md5
+     * of {@code "id:tokenizer"} for every such chunk in id order. Hiding, restoring, deleting, re-indexing or
+     * (re)tokenizing chunks changes it: chunk ids are never reused and a chunk's text never changes under its id.
+     * Unlike count/max/sum of ids, two different id sets ({1,4,5} vs {2,3,5}) cannot share it in practice.
      */
-    public record TokenFingerprint(long count, long maxId, long idSum) {
+    public record TokenFingerprint(long count, String digest) {
     }
 
     /** A chunk waiting for tokens (no tokens, or tokens of another tokenizer version). */
@@ -85,12 +86,17 @@ public class RagSearchRepository {
                 sessionId, embeddingModel, tokenizer);
     }
 
-    /** {@link TokenFingerprint} of the rows {@link #findTokens} would return, under the same filters. */
+    /**
+     * {@link TokenFingerprint} of the rows {@link #findTokens} would return, under the same filters. Cost: one pass
+     * over the session's visible chunk ids and versions (no token arrays, no text), O(n) in the session's chunk count,
+     * against loading every token array of the session for each question without the cache.
+     */
     public TokenFingerprint tokenFingerprint(Long sessionId, String embeddingModel, String tokenizer) {
-        return jdbc.queryForObject("SELECT count(*), coalesce(max(c.id), 0), coalesce(sum(c.id), 0)"
+        return jdbc.queryForObject("SELECT count(*), coalesce(md5(string_agg(c.id::text || ':' || c.bm25_tokenizer,"
+                        + " ',' ORDER BY c.id)), '')"
                         + " FROM material_chunks c JOIN materials m ON m.id = c.material_id"
                         + " WHERE " + VISIBLE + " AND c.embedding_model = ? AND c.bm25_tokenizer = ?",
-                (rs, i) -> new TokenFingerprint(rs.getLong(1), rs.getLong(2), rs.getLong(3)),
+                (rs, i) -> new TokenFingerprint(rs.getLong(1), rs.getString(2)),
                 sessionId, embeddingModel, tokenizer);
     }
 
