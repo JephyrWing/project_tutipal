@@ -85,7 +85,14 @@ def new_thread() -> str:
 def forget(thread: str) -> None:
     """Drop a thread's checkpoints (sync, so it also runs while the caller is being cancelled)."""
     _paused.pop(thread, None)
+    _running.discard(thread)
     SAVER.delete_thread(thread)
+
+
+def _expire(thread: str, paused_at: float) -> None:
+    """Timer callback: a pause nobody resumed within THREAD_TTL_SECONDS is dropped, requests or not."""
+    if _paused.get(thread) == paused_at:
+        forget(thread)
 
 
 def _prune(now: float) -> None:
@@ -102,12 +109,29 @@ def paused_count() -> int:
     return len(_paused)
 
 
-async def paused_values(thread: str) -> dict | None:
-    """The state of a thread paused in tools, or None when it is not (unknown, expired, finished)."""
-    if thread not in _paused:
+async def claim_paused(thread: str) -> dict | None:
+    """Take a thread paused in tools for this request and return its state, or None (unknown, expired, taken).
+
+    The claim is atomic (no await before it): of two requests with the same search.state only the first gets
+    the thread; the other runs from START. A claimed thread must be resumed with run_turn or forgotten.
+    """
+    paused_at = _paused.get(thread)
+    if paused_at is None:
         return None
-    snapshot = await shared_graph().aget_state({"configurable": {"thread_id": thread}})
-    return dict(snapshot.values) if snapshot.next == ("tools",) else None
+    if asyncio.get_running_loop().time() - paused_at > THREAD_TTL_SECONDS:
+        forget(thread)
+        return None
+    del _paused[thread]
+    _running.add(thread)
+    try:
+        snapshot = await shared_graph().aget_state({"configurable": {"thread_id": thread}})
+    except BaseException:
+        forget(thread)
+        raise
+    if snapshot.next != ("tools",):
+        forget(thread)
+        return None
+    return dict(snapshot.values)
 
 
 async def run_turn(thread: str, *, state: dict | None, materials: list[dict], deadline_at: float | None,
@@ -131,7 +155,9 @@ async def run_turn(thread: str, *, state: dict | None, materials: list[dict], de
     if not interrupts:
         forget(thread)
         return out, None
-    now = asyncio.get_running_loop().time()
+    loop = asyncio.get_running_loop()
+    now = loop.time()
     _paused[thread] = now
+    loop.call_later(THREAD_TTL_SECONDS, _expire, thread, now)
     _prune(now)
     return out, interrupts[0].value["query"]

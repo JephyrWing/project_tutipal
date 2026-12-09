@@ -25,7 +25,7 @@ from app.models.question_variant import VariantFailure, VariantResult
 from app.services.agent import prompts
 from app.services.agent.classify import PROTECTED_WINDOW
 from app.services.agent.context import BUDGET, FittedContext, fit_context, shorten
-from app.services.agent.graph import forget, new_thread, paused_values, run_turn
+from app.services.agent.graph import claim_paused, forget, new_thread, run_turn
 from app.services.agent.nodes import hint_values
 from app.services.agent.router import router_mode
 from app.services.agent.search_gate import next_state, previous_queries, state_thread
@@ -106,8 +106,10 @@ async def _stop(task: asyncio.Task | None) -> None:
 
 
 def _binding(request: AgentChatRequest) -> str:
-    """Fields a resumed thread must share with this request, hashed (the checkpoint keeps no copy of them)."""
-    key = json.dumps([request.agent, request.context.scope.model_dump(mode="json"), request.question,
+    """Fields a resumed thread must share with this request, hashed: everything the graph state was built from
+    (the protected window included, since hint_node reads it from the checkpoint)."""
+    window = [m.model_dump() for m in request.context.messages[-PROTECTED_WINDOW:]]
+    key = json.dumps([request.agent, request.context.scope.model_dump(mode="json"), request.question, window,
                       list(request.allowedTools), request.policy.topic, request.policy.preferMaterials],
                      ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(key.encode("utf-8")).hexdigest()
@@ -201,7 +203,7 @@ async def _decide(request: AgentChatRequest, deadline: float) -> tuple[dict, str
     binding = _binding(request)
     thread = state_thread(request.search.state)
     if thread is not None and request.search.round > 0:
-        values = await paused_values(thread)
+        values = await claim_paused(thread)
         if (values is not None and values.get("binding") == binding
                 and values.get("search_round") == request.search.round - 1):
             out, query = await run_turn(thread, state=None, materials=materials, deadline_at=deadline,

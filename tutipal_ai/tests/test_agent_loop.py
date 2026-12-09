@@ -167,7 +167,43 @@ async def test_abandoned_pauses_expire(monkeypatch):
     thread = first[-1]["state"]["thread"]
     graph._prune(asyncio.get_running_loop().time() + graph.THREAD_TTL_SECONDS + 1)
     assert graph.paused_count() == 0
-    assert await graph.paused_values(thread) is None
+    assert await graph.claim_paused(thread) is None
+
+
+async def test_a_pause_expires_on_its_own_timer(monkeypatch):
+    monkeypatch.setattr(graph, "THREAD_TTL_SECONDS", 0.05)
+    await run(student_body(materials=[]), monkeypatch)
+    assert graph.paused_count() == 1
+    await asyncio.sleep(0.15)
+    assert graph.paused_count() == 0 and not graph.SAVER.storage
+
+
+async def test_an_expired_pause_is_not_resumed(monkeypatch):
+    body = student_body(materials=[])
+    first, _, _ = await run(body, monkeypatch)
+    thread = first[-1]["state"]["thread"]
+    graph._paused[thread] -= graph.THREAD_TTL_SECONDS + 1  # paused long ago, timer not fired yet
+    _, second, _ = await _spring_round(body, first, monkeypatch)
+    assert meta_of(second)["resumed"] is False
+
+
+async def test_concurrent_resumes_of_one_thread_resume_it_once(monkeypatch):
+    body = student_body(materials=[])
+    first, _, _ = await run(body, monkeypatch)
+    nxt = {**body, "search": {"round": 1, "state": first[-1]["state"]}, "materials": NEW_MATERIALS}
+    (a, _, _), (b, _, _) = await asyncio.gather(run(nxt, monkeypatch), run(nxt, monkeypatch))
+    assert sorted([meta_of(a)["resumed"], meta_of(b)["resumed"]]) == [False, True]
+    assert graph.paused_count() == 0
+
+
+async def test_a_changed_message_window_does_not_resume(monkeypatch):
+    body = student_body(materials=[])
+    first, _, _ = await run(body, monkeypatch)
+    context = {**body["context"], "messages": [{"role": "user", "content": "다른 대화예요"}]}
+    nxt = {**body, "context": context, "search": {"round": 1, "state": first[-1]["state"]},
+           "materials": NEW_MATERIALS}
+    events, _, _ = await run(nxt, monkeypatch)
+    assert meta_of(events)["resumed"] is False
 
 
 async def test_paused_threads_are_capped(monkeypatch):
