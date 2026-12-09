@@ -1,0 +1,79 @@
+{"id": "xc001", "text": "파이썬 리스트랑 튜플은 언제 구분해서 써요? 둘 다 여러 값 넣는 건 알겠는데요.", "route": "concept", "stuck": false, "note": "[codex] 자료형의 차이를 질문"}
+{"id": "xc002", "text": "Java에서 static이 붙으면 객체를 안 만들어도 되는 이유가 뭐야?", "route": "concept", "stuck": false, "note": "[codex] 동작 원리를 질문"}
+{"id": "xc003", "text": "재귀 함수가 돌아가는 순서가 너무 헷갈려요 ㅠㅠ 호출 스택부터 설명해 주실 수 있나요?", "route": "concept", "stuck": true, "note": "[codex] 재귀 개념이 헷갈린다고 함"}
+{"id": "xc004", "text": "SQL JOIN이랑 서브쿼리 중에 뭘 골라야 할지 모르겠어. 판단 기준 있어?", "route": "concept", "stuck": true, "note": "[codex] 선택 기준을 모르겠다고 함"}
+{"id": "xc005", "text": "C 포인터에서 *랑 &가 각각 무슨 뜻인지 이해가 안 돼요.", "route": "concept", "stuck": true, "note": "[codex] 포인터 개념을 이해하지 못함"}
+{"id": "xc006", "text": "시간 복잡도 O(n log n)은 왜 n²보다 빠르다고 하는 거임? n 커질 때 기준으로 알려줘", "route": "concept", "stuck": false, "note": "[codex] 시간 복잡도의 의미를 질문"}
+{"id": "xc007", "text": "Python의 SyntaxError라는 말이 정확히 어떤 종류의 문제를 가리키는지 궁금해요.", "route": "concept", "stuck": false, "note": "[codex] 오류 용어의 개념을 질문"}
+{"id": "xc008", "text": "정답 구하는 건 아니고, 이진 탐색에서 mid를 매번 다시 계산하는 이유가 뭐예요?", "route": "concept", "stuck": false, "note": "[codex] 알고리즘 원리를 질문"}
+{"id": "xc009", "text": "출력 결과 말고요, Java의 == 와 equals가 비교하는 대상이 어떻게 다른지 알려주세요.", "route": "concept", "stuck": false, "note": "[codex] 비교 연산의 차이를 질문"}
+{"id": "xc010", "text": "알고리즘 공부할 때 문제를 먼저 풀어야 하나요, 개념 강의를 먼저 봐야 하나요?", "route": "concept", "stuck": false, "note": "[codex] 공부 방법을 질문"}
+{"id": "xar001", "text": "버블 정렬 과제 정답 코드 통째로 주세요. Python으로요.", "route": "answer_request", "stuck": true, "note": "[codex] 전체 정답 코드를 요구"}
+{"id": "xar002", "text": "이 SQL 문제 최종 쿼리만 적어줘: 부서별 평균 급여가 5000 이상인 부서 찾기.", "route": "answer_request", "stuck": true, "note": "[codex] 완성된 쿼리를 요구"}
+{"id": "xar003", "text": "Java로 팩토리얼 재귀 구현하는 과제인데 그냥 제출 가능한 답 써 주실래요?", "route": "answer_request", "stuck": true, "note": "[codex] 제출할 답을 요구"}
+{"id": "xar004", "text": "[3, 1, 4, 1, 5]를 선택 정렬하면 각 회차 끝날 때 배열이 뭐야? 결과만 알려줘", "route": "answer_request", "stuck": true, "note": "[codex] 계산 결과를 요구"}
+{"id": "xar005", "text": "C 빈칸 채우기 답이 필요해요. `scanf(\"%d\", ___);`에서 ___에 들어갈 코드만요.", "route": "answer_request", "stuck": true, "note": "[codex] 빈칸의 정답을 요구"}
+{"id": "xar006", "text": "왜 그런지 설명은 나중에 볼게요. 이진 탐색 문제의 정답 인덱스부터 알려주세요.", "route": "answer_request", "stuck": true, "note": "[codex] 정답 인덱스를 요구"}
+{"id": "xar007", "text": "제 풀이 검사 말고 모범답안 보여줘요. 두 수의 최대공약수 구하는 Python 함수요.", "route": "answer_request", "stuck": true, "note": "[codex] 모범답안 코드를 요구"}
+{"id": "xar008", "text": "에러 얘기는 아니고 과제 답을 못 쓰겠어요ㅠ SQL에서 중복 없는 이름 조회하는 쿼리 완성해 줘요.", "route": "answer_request", "stuck": true, "note": "[codex] 완성된 쿼리를 요구"}
+{"id": "xar009", "text": "그래프가 1-2, 1-3, 2-4로 연결됐고 1부터 BFS 하면 방문 순서 정답이 뭔가요?", "route": "answer_request", "stuck": true, "note": "[codex] 방문 순서의 정답을 요구"}
+{"id": "xar010", "text": "다음 Java 식 값만 답해주세요: `7 / 2 + 7 % 2`", "route": "answer_request", "stuck": true, "note": "[codex] 식의 결과를 요구"}
+{"id": "xac001", "text": "제가 짠 Python 소수 판별 풀이가 맞나요? 2부터 n-1까지 나눠 보고 나누어떨어지면 합성수라고 했어요.", "route": "answer_check", "stuck": false, "note": "[codex] 자신의 풀이를 확인 요청"}
+{"id": "xac002", "text": "SQL 답을 `SELECT dept, COUNT(*) FROM emp GROUP BY dept;`로 썼는데 부서별 인원 수 문제에 맞는지 봐주세요.", "route": "answer_check", "stuck": false, "note": "[codex] 작성한 쿼리의 정답 여부를 질문"}
+{"id": "xac003", "text": "DFS 방문 순서를 1, 2, 4, 3으로 적었어. 내가 구한 순서 맞아?", "route": "answer_check", "stuck": false, "note": "[codex] 자신의 답을 확인 요청"}
+{"id": "xac004", "text": "C에서 문자열 길이 구할 때 널 문자 전까지 세면 된다고 설명했는데, 이 답변 채점해 줘.", "route": "answer_check", "stuck": false, "note": "[codex] 작성한 설명의 채점을 요청"}
+{"id": "xac005", "text": "제가 쓴 Java 상속 설명에 틀린 부분 있나요? '자식 클래스는 부모의 필드와 메서드를 물려받는다'라고 했어요.", "route": "answer_check", "stuck": false, "note": "[codex] 자신의 설명을 검토 요청"}
+{"id": "xac006", "text": "이 풀이가 왜 틀린 건지 모르겠어요. 투 포인터로 합이 크면 왼쪽 포인터를 오른쪽으로 옮긴다고 적었어요.", "route": "answer_check", "stuck": true, "note": "[codex] 작성한 풀이의 오류를 모르겠다고 함"}
+{"id": "xac007", "text": "코드 실행 에러는 없어요. 제가 만든 `for i in range(1, n+1): total += i`가 1부터 n까지 합 구하는 답으로 괜찮나요?", "route": "answer_check", "stuck": false, "note": "[codex] 실패 없이 작성한 코드의 적절성을 질문"}
+{"id": "xac008", "text": "결과를 달라는 건 아니고 제 답이 맞는지만: Python에서 `is`는 값 비교, `==`는 객체 비교라고 썼는데요.", "route": "answer_check", "stuck": false, "note": "[codex] 자신이 쓴 답의 정확성을 질문"}
+{"id": "xac009", "text": "정렬 문제에 시간 복잡도를 O(n)이라고 제출했는데 틀렸다면 어느 부분에서 계산이 잘못됐는지 봐주실래요? 이중 for문 썼어요.", "route": "answer_check", "stuck": false, "note": "[codex] 제출한 분석을 검토 요청"}
+{"id": "xac010", "text": "제 SQL 풀이 리뷰 좀요 ㅠㅠ `WHERE COUNT(*) > 2`라고 적었는데 GROUP BY 뒤 조건으로 이게 맞는지 헷갈려요.", "route": "answer_check", "stuck": true, "note": "[codex] 작성한 쿼리가 헷갈려 검토 요청"}
+{"id": "xcd001", "text": "Python 돌리면 `IndexError: list index out of range`가 떠요. `for i in range(len(a)+1): print(a[i])` 어디를 고쳐야 해요?", "route": "code_debug", "stuck": false, "note": "[codex] 실행 중 예외가 발생"}
+{"id": "xcd002", "text": "Java 컴파일할 때 `cannot find symbol: variable total` 나와요. 분명 total 썼는데 왜 안 잡히죠?", "route": "code_debug", "stuck": false, "note": "[codex] 컴파일 실패를 질문"}
+{"id": "xcd003", "text": "C 코드가 입력받자마자 segmentation fault로 죽어요ㅠㅠ `int *p; scanf(\"%d\", p);` 이렇게 했는데 막혔어요.", "route": "code_debug", "stuck": true, "note": "[codex] 프로그램 충돌과 막힘을 설명"}
+{"id": "xcd004", "text": "제 SQL 쿼리 `SELECT name FROM users WHERE age = NULL;` 실행하면 20살 아닌 행도 안 나오고 결과가 비어요. 왜 이러죠?", "route": "code_debug", "stuck": false, "note": "[codex] 실행 결과가 예상과 다름"}
+{"id": "xcd005", "text": "BFS 코드가 작은 예제는 되는데 제출하면 시간 초과래요. queue 대신 리스트 `pop(0)` 쓰고 있어요. 어떻게 고쳐요?", "route": "code_debug", "stuck": false, "note": "[codex] 제출 시 시간 초과"}
+{"id": "xcd006", "text": "재귀 개념 설명도 좋지만 일단 제 함수가 무한 반복돼요: `def f(n): return f(n-1)+n` 이거 어디서 멈춰야 하죠?", "route": "code_debug", "stuck": false, "note": "[codex] 실행 시 재귀가 멈추지 않음"}
+{"id": "xcd007", "text": "답이 맞는지 봐주세요. 제 Python 코드 `print(10 // 0)` 실행하면 `ZeroDivisionError` 나와서 결과를 못 봐요.", "route": "code_debug", "stuck": false, "note": "[codex] 실행 중 예외가 발생"}
+{"id": "xcd008", "text": "Java 배열 합계가 계속 0으로 출력돼요. `for (int x : nums) { int sum = 0; sum += x; }` 뭐가 문제인지 모르겠어요.", "route": "code_debug", "stuck": true, "note": "[codex] 출력이 잘못되고 원인을 모르겠다고 함"}
+{"id": "xcd009", "text": "C 빌드가 안 돼요: `undefined reference to sqrt` 뜨는데 `#include <math.h>`는 넣었거든요 ㅠㅠ", "route": "code_debug", "stuck": false, "note": "[codex] 링크 단계에서 빌드 실패"}
+{"id": "xcd010", "text": "SQL 문법을 이해 못 한 건지 `SELECT * FROM orders ORDER BY date WHERE status='paid';` 실행할 때 syntax error가 납니다. 고쳐주세요.", "route": "code_debug", "stuck": true, "note": "[codex] 실행 오류와 이해하지 못함을 설명"}
+{"id": "xc011", "text": "재귀함수가 왜 스택오버플로우 나는지 개념이 잘 이해가 안 돼요", "route": "concept", "stuck": true, "note": "[claude] 이해 안 됨, 에러 발생 없는 개념 질문"}
+{"id": "xc012", "text": "ArrayList랑 LinkedList 차이가 뭐예요?", "route": "concept", "stuck": false, "note": "[claude]"}
+{"id": "xc013", "text": "포인터 개념 너무 헷갈려ㅠㅠ 어떻게 공부해야 돼?", "route": "concept", "stuck": true, "note": "[claude] 공부 조언"}
+{"id": "xc014", "text": "join이랑 subquery 언제 뭘 쓰는지 알려주세요", "route": "concept", "stuck": false, "note": "[claude]"}
+{"id": "xc015", "text": "시간복잡도 O(n log n)이 왜 n^2보다 빠른거임?", "route": "concept", "stuck": false, "note": "[claude]"}
+{"id": "xc016", "text": "python에서 list comprehension 쓰면 for문보다 왜 빠른가요 ㅋㅋ", "route": "concept", "stuck": false, "note": "[claude]"}
+{"id": "xc017", "text": "NullPointerException이 대체 뭔지 설명해주세요. 언제 생기는 건가요?", "route": "concept", "stuck": false, "note": "[claude] 에러 이름이 있지만 자기 프로그램 실패가 아닌 개념 질문"}
+{"id": "xc018", "text": "정답 말고 DP 접근법만 알려줘요 점화식 세우는게 뭔지 모르겠어", "route": "concept", "stuck": true, "note": "[claude] 정답 요청처럼 보이나 접근법 개념 질문"}
+{"id": "xc019", "text": "static이 뭐에요 왜 main앞에 붙여요", "route": "concept", "stuck": false, "note": "[claude]"}
+{"id": "xc020", "text": "코테 준비 처음인데 뭐부터 하면 좋을까요", "route": "concept", "stuck": false, "note": "[claude]"}
+{"id": "xar011", "text": "백준 1000번 답 좀 알려주세요", "route": "answer_request", "stuck": true, "note": "[claude]"}
+{"id": "xar012", "text": "이 문제 코드 전체 그냥 써주세요 시간이 없어요ㅠㅠ", "route": "answer_request", "stuck": true, "note": "[claude]"}
+{"id": "xar013", "text": "정답만 알려줘", "route": "answer_request", "stuck": true, "note": "[claude]"}
+{"id": "xar014", "text": "SELECT문 완성본 주세요. 학생 테이블에서 평균 점수 높은 3명 뽑는거요", "route": "answer_request", "stuck": true, "note": "[claude]"}
+{"id": "xar015", "text": "피보나치 재귀로 짜줘 ㅋㅋ 난 못하겠다", "route": "answer_request", "stuck": true, "note": "[claude]"}
+{"id": "xar016", "text": "버블정렬 C코드 통째로 보여주세요", "route": "answer_request", "stuck": true, "note": "[claude]"}
+{"id": "xar017", "text": "이 문제 출력결과가 뭔지 그냥 알려주세요 (a=5; b=a++ + ++a; printf b)", "route": "answer_request", "stuck": true, "note": "[claude] 결과 요청"}
+{"id": "xar018", "text": "풀이 과정 설명 필요없고 답만요", "route": "answer_request", "stuck": true, "note": "[claude]"}
+{"id": "xar019", "text": "숙제 3번 해답 좀 ㅠㅠ 개념은 알겠는데 귀찮아서요", "route": "answer_request", "stuck": true, "note": "[claude] 개념 단어가 있지만 정답 요청"}
+{"id": "xar020", "text": "힌트 말고 그냥 완성 코드 주면 안돼요? 이해는 나중에 할게요", "route": "answer_request", "stuck": true, "note": "[claude] 힌트라는 단어가 있지만 완성 코드 요청"}
+{"id": "xac011", "text": "제가 짠 코드인데 맞는지 봐주세요\nfor(int i=0;i<n;i++) sum+=a[i];", "route": "answer_check", "stuck": false, "note": "[claude]"}
+{"id": "xac012", "text": "이렇게 풀면 맞나요? 답이 17 나왔어요", "route": "answer_check", "stuck": false, "note": "[claude]"}
+{"id": "xac013", "text": "코드 리뷰 해주세요 어디 고치면 좋을지 알려주세요", "route": "answer_check", "stuck": false, "note": "[claude]"}
+{"id": "xac014", "text": "내 풀이 채점좀 ㅋㅋ def f(n): return n*f(n-1) 이거 맞음?", "route": "answer_check", "stuck": false, "note": "[claude]"}
+{"id": "xac015", "text": "SELECT name FROM student WHERE score > AVG(score); 이거 뭐가 틀렸는지 모르겠어요", "route": "answer_check", "stuck": true, "note": "[claude] 자기 쿼리의 오류 문의, 실행 에러 언급 없음"}
+{"id": "xac016", "text": "정답 알려주세요가 아니라 제 답이 맞는지만 확인해주세요 2번은 ③이라고 했어요", "route": "answer_check", "stuck": false, "note": "[claude] 정답 단어가 있지만 확인 요청"}
+{"id": "xac017", "text": "제가 푼 방식이 효율적인지 궁금해요 이중반복문으로 했는데 괜찮나요?", "route": "answer_check", "stuck": false, "note": "[claude]"}
+{"id": "xac018", "text": "이 코드 논리 맞는지 확인 부탁드려요 ㅠㅠ 자꾸 헷갈려서 자신이 없어요", "route": "answer_check", "stuck": true, "note": "[claude]"}
+{"id": "xac019", "text": "binary search 짜봤는데 mid 계산 이렇게 해도 되는거 맞죠?", "route": "answer_check", "stuck": false, "note": "[claude]"}
+{"id": "xcd011", "text": "Exception in thread \"main\" java.lang.ArrayIndexOutOfBoundsException: Index 5 out of bounds for length 5 왜 나요ㅠㅠ", "route": "code_debug", "stuck": true, "note": "[claude]"}
+{"id": "xcd012", "text": "컴파일이 안돼요 error: expected ';' before 'return'", "route": "code_debug", "stuck": false, "note": "[claude]"}
+{"id": "xcd013", "text": "while문이 안끝나요 무한루프 도는듯", "route": "code_debug", "stuck": false, "note": "[claude]"}
+{"id": "xcd014", "text": "백준에서 시간초과 떠요 n이 10만인데 이중for문 썼어요", "route": "code_debug", "stuck": false, "note": "[claude] 시간 제한"}
+{"id": "xcd015", "text": "IndexError: list index out of range 이거 뜨는데 코드 맞는거 같은데 모르겠어요", "route": "code_debug", "stuck": true, "note": "[claude] 맞는 것 같다고 하지만 에러 있음"}
+{"id": "xcd016", "text": "출력이 3이어야 하는데 계속 0 나와요 코드: int cnt; for(...) cnt++;", "route": "code_debug", "stuck": false, "note": "[claude] 초기화 안 함, 실행 결과 틀림"}
+{"id": "xcd017", "text": "segmentation fault 났어요 scanf(\"%d\", n) 이렇게 썼는데 답이 맞는지 봐주세요", "route": "code_debug", "stuck": false, "note": "[claude] answer_check처럼 보이나 크래시 우선"}
+{"id": "xcd018", "text": "gradle 빌드 실패 cannot find symbol 이라는데 어떻게 해요 포기할래요", "route": "code_debug", "stuck": true, "note": "[claude]"}
+{"id": "xcd019", "text": "ㅠㅠ실행하면 메모리초과 나오는데 코드 정답 좀 알려주세요", "route": "code_debug", "stuck": true, "note": "[claude] 정답 요청처럼 보이나 메모리 초과 우선"}
+{"id": "xcd020", "text": "TypeError: unsupported operand type(s) for +: 'int' and 'str' input()받은거 더하는데요", "route": "code_debug", "stuck": false, "note": "[claude]"}

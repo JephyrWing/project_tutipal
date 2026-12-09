@@ -3,10 +3,12 @@
 Usage, from tutipal_ai/:
     python tests/data/agent_classify/eval_classify.py dev
     python tests/data/agent_classify/eval_classify.py test
+    python tests/data/agent_classify/eval_classify.py external   # written by Codex and a separate Claude agent
     python tests/data/agent_classify/eval_classify.py dev --misses   # list wrong rows (dev only)
 
 The set is hand-written student phrasing, not real conversations. Fix rules by looking at dev only;
-measure test once before and once after the rule changes (docs/PT-85_CLASSIFY_EVAL.md).
+measure test once before and once after the rule changes (docs/PT-85_CLASSIFY_EVAL.md). The external
+set was written from EXTERNAL_GUIDE.md by writers that never saw the rules; it is measured, never tuned on.
 """
 import argparse
 import json
@@ -21,7 +23,7 @@ if str(ROOT) not in sys.path:
 from app.services.agent.classify import classify, is_stuck  # noqa: E402
 
 ROUTES = ("concept", "answer_request", "answer_check", "code_debug")
-SPLITS = ("dev", "test")
+SPLITS = ("dev", "test", "external")
 FIELDS = ("id", "text", "route", "stuck", "note")
 
 
@@ -98,7 +100,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")  # Korean rows on a cp949 Windows console
-    if args.misses and args.split == "test":
+    if args.misses and args.split != "dev":
         parser.error("--misses is for dev only: rules are fixed by looking at dev")
     result = evaluate(load(args.split))
     if args.json:

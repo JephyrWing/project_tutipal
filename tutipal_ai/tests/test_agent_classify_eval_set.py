@@ -38,11 +38,23 @@ def test_split_is_balanced_and_well_formed(split, per_route):
     assert {r: sum(1 for x in rows if x["route"] == r) for r in ROUTES} == dict.fromkeys(ROUTES, per_route)
 
 
-def test_dev_and_test_do_not_overlap():
-    dev, test = _rows("dev"), _rows("test")
-    ids = [r["id"] for r in dev + test]
+def test_splits_do_not_overlap():
+    dev, test, external = _rows("dev"), _rows("test"), _rows("external")
+    ids = [r["id"] for r in dev + test + external]
     assert len(ids) == len(set(ids))
-    assert not {r["text"] for r in dev} & {r["text"] for r in test}
+    texts = [r["text"] for r in dev + test + external]
+    assert len(texts) == len(set(texts))
+
+
+def test_external_set_is_well_formed_and_sourced():
+    rows = _rows("external")
+    assert len(rows) == 79
+    for row in rows:
+        assert set(row) == {"id", "text", "route", "stuck", "note"}, row
+        assert row["route"] in ROUTES and isinstance(row["stuck"], bool)
+        assert row["note"].startswith(("[codex]", "[claude]")), row["id"]
+    assert {r: sum(1 for x in rows if x["route"] == r) for r in ROUTES} == \
+        {"concept": 20, "answer_request": 20, "answer_check": 19, "code_debug": 20}
 
 
 def test_review_examples_stay_in_dev():
@@ -60,6 +72,7 @@ def test_eval_script_reports_every_metric():
         assert label in text
 
 
-def test_eval_script_refuses_misses_on_test(capsys):
+@pytest.mark.parametrize("split", ["test", "external"])
+def test_eval_script_refuses_misses_outside_dev(split):
     with pytest.raises(SystemExit):
-        _eval_module().main(["test", "--misses"])
+        _eval_module().main([split, "--misses"])
