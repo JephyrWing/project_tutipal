@@ -54,6 +54,8 @@ public class RagSearchService {
     private static final int MAX_QUERY_CHARS = 1000;
     private static final int MAX_DOCUMENT_CHARS = 2000;
     private static final long FALLBACK_LOG_INTERVAL_NANOS = Duration.ofMinutes(1).toNanos();
+    private static final int BM25_CACHE_SESSIONS = 32;
+    private static final Duration BM25_CACHE_TTL = Duration.ofMinutes(10);
     private static final String RERANK = "rerank";
     private static final String HYBRID = "hybrid";
 
@@ -65,6 +67,8 @@ public class RagSearchService {
     private final TokenizeClient tokenizer;
     private final RagHybridProperties hybrid;
     private final RagContextProperties context;
+    /** 수업별 BM25 색인 (최대 32개 수업, 10분). 지문(조각 수·최대 id·id 합)이 바뀌면 다시 만든다. */
+    private final Bm25IndexCache bm25Cache = new Bm25IndexCache(BM25_CACHE_SESSIONS, BM25_CACHE_TTL, System::nanoTime);
     /** 단계·사유별 {마지막 기록 시각(ns), 그 뒤 생략한 횟수}. FastAPI가 꺼져 있으면 채팅마다 실패라 로그를 묶는다. */
     private final Map<String, long[]> fallbackLog = new ConcurrentHashMap<>();
 
@@ -154,10 +158,17 @@ public class RagSearchService {
             if (terms.isEmpty()) {
                 return cosine;
             }
-            List<Bm25.Doc> docs = repository.findTokens(sessionId, model, query.tokenizer()).stream()
-                    .map(row -> new Bm25.Doc(row.id(), row.tokens()))
-                    .toList();
-            List<Long> ids = new Bm25(docs).top(terms, hybrid.bm25Candidates()).stream()
+            String version = query.tokenizer();
+            RagSearchRepository.TokenFingerprint fingerprint = repository.tokenFingerprint(sessionId, model, version);
+            if (fingerprint.count() == 0) {
+                return cosine;   // no chunk of this session has current tokens yet (backfill pending)
+            }
+            Bm25 index = bm25Cache.get(new Bm25IndexCache.Key(sessionId, model, version), fingerprint,
+                    () -> new Bm25(repository.findTokens(sessionId, model, version).stream()
+                            .map(row -> new Bm25.Doc(row.id(), row.tokens()))
+                            .toList()));
+            // ids -> hits through findByIds, which re-applies visibility: a stale index cannot leak a hidden chunk
+            List<Long> ids = index.top(terms, hybrid.bm25Candidates()).stream()
                     .map(Bm25.Scored::id)
                     .toList();
             if (ids.isEmpty()) {

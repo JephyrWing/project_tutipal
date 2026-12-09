@@ -34,6 +34,14 @@ public class RagSearchRepository {
         }
     }
 
+    /**
+     * Cheap identity of a session's BM25 document set (the rows {@link #findTokens} would return): count, highest and
+     * summed chunk id. Hiding, restoring, deleting, re-indexing or tokenizing chunks changes it, because chunk ids are
+     * never reused and a chunk's text and tokens for one tokenizer version never change under the same id.
+     */
+    public record TokenFingerprint(long count, long maxId, long idSum) {
+    }
+
     /** A chunk waiting for tokens (no tokens, or tokens of another tokenizer version). */
     public record ChunkText(long id, String content) {
     }
@@ -74,6 +82,15 @@ public class RagSearchRepository {
         return jdbc.query("SELECT c.id, c.bm25_tokens FROM material_chunks c JOIN materials m ON m.id = c.material_id"
                         + " WHERE " + VISIBLE + " AND c.embedding_model = ? AND c.bm25_tokenizer = ? ORDER BY c.id",
                 (rs, i) -> new ChunkTokens(rs.getLong(1), strings(rs.getArray(2))),
+                sessionId, embeddingModel, tokenizer);
+    }
+
+    /** {@link TokenFingerprint} of the rows {@link #findTokens} would return, under the same filters. */
+    public TokenFingerprint tokenFingerprint(Long sessionId, String embeddingModel, String tokenizer) {
+        return jdbc.queryForObject("SELECT count(*), coalesce(max(c.id), 0), coalesce(sum(c.id), 0)"
+                        + " FROM material_chunks c JOIN materials m ON m.id = c.material_id"
+                        + " WHERE " + VISIBLE + " AND c.embedding_model = ? AND c.bm25_tokenizer = ?",
+                (rs, i) -> new TokenFingerprint(rs.getLong(1), rs.getLong(2), rs.getLong(3)),
                 sessionId, embeddingModel, tokenizer);
     }
 

@@ -307,10 +307,67 @@ class RagSearchRepositoryPostgresTest {
             assertThat(repository.findUntokenizedChunks(visible)).extracting(RagSearchRepository.ChunkText::content)
                     .containsExactly("no tokens 5");
 
+            // fingerprint = count / max id / id sum of exactly the findTokens rows; hiding moves it
+            RagSearchRepository.TokenFingerprint before = repository.tokenFingerprint(session, MODEL_A, "kiwi-r1");
+            assertThat(before).isEqualTo(new RagSearchRepository.TokenFingerprint(2, Math.max(c1, c2), c1 + c2));
+            jdbc.update("UPDATE materials SET hidden_at = now() WHERE id = ?", visible);
+            assertThat(repository.tokenFingerprint(session, MODEL_A, "kiwi-r1"))
+                    .isEqualTo(new RagSearchRepository.TokenFingerprint(0, 0, 0));
+            assertThat(repository.findByIds(session, MODEL_A, vector, List.of(c1, c2))).isEmpty();
+            jdbc.update("UPDATE materials SET hidden_at = NULL WHERE id = ?", visible);
+            assertThat(repository.tokenFingerprint(session, MODEL_A, "kiwi-r1")).isEqualTo(before);
+
             // the CHECK keeps tokens and version together
             org.assertj.core.api.Assertions.assertThatThrownBy(() -> jdbc.update(
                     "UPDATE material_chunks SET bm25_tokenizer = NULL WHERE id = ?", c1))
                     .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+        } finally {
+            jdbc.update("DELETE FROM materials WHERE session_id = ?", session);
+            jdbc.update("DELETE FROM study_sessions WHERE id = ?", session);
+        }
+    }
+
+    /**
+     * Codex r1: the token write that runs from the indexing transaction's afterCommit callback (where
+     * {@code @TransactionalEventListener(AFTER_COMMIT)} runs) must land in the database, read from another connection.
+     */
+    @Test
+    void tokensWrittenFromAnAfterCommitCallbackArePersisted() {
+        long session = 3005L;
+        jdbc.update("INSERT INTO study_sessions(id,created_at,updated_at,title,topic,invite_code,owner_id) "
+                + "VALUES (?,now(),now(),'after commit synthetic','코딩','RAGE01',?)", session, OWNER);
+        long material = insertMaterial(session, "after-commit.md", true);
+        var tm = new org.springframework.jdbc.datasource.DataSourceTransactionManager(jdbc.getDataSource());
+        var fake = new com.my.tutipal_back.ai.client.TokenizeClient("http://127.0.0.1:9", "k",
+                com.my.tutipal_back.ai.client.AiAccessHeaders.none()) {
+            @Override
+            public Result tokenize(List<String> texts, java.time.Duration timeout) {
+                return new Result("kiwi-r1", texts.stream().map(t -> List.of("토큰", t.substring(0, 2))).toList());
+            }
+        };
+        var indexer = new com.my.tutipal_back.rag.service.ChunkTokenIndexer(repository, fake,
+                new com.my.tutipal_back.rag.config.RagHybridProperties(true, 20, null, null, null), tm);
+        long[] chunk = new long[1];
+        try {
+            new org.springframework.transaction.support.TransactionTemplate(tm).executeWithoutResult(status -> {
+                chunk[0] = chunk(material, session, "ab after commit", MODEL_A);
+                org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                        new org.springframework.transaction.support.TransactionSynchronization() {
+                            @Override
+                            public void afterCommit() {
+                                com.my.tutipal_back.rag.service.ChunkTokenIndexerAccess.indexed(indexer, session,
+                                        material);
+                            }
+                        });
+            });
+
+            var other = new JdbcTemplate(new DriverManagerDataSource(System.getenv("RAG_TEST_DB_URL"),
+                    System.getenv("RAG_TEST_DB_URL").substring(System.getenv("RAG_TEST_DB_URL").lastIndexOf('/') + 1),
+                    System.getenv("RAG_TEST_DB_PASSWORD")));
+            assertThat(other.queryForObject("SELECT bm25_tokenizer FROM material_chunks WHERE id = ?", String.class,
+                    chunk[0])).isEqualTo("kiwi-r1");
+            assertThat(repository.findTokens(session, MODEL_A, "kiwi-r1")).containsExactly(
+                    new RagSearchRepository.ChunkTokens(chunk[0], List.of("토큰", "ab")));
         } finally {
             jdbc.update("DELETE FROM materials WHERE session_id = ?", session);
             jdbc.update("DELETE FROM study_sessions WHERE id = ?", session);

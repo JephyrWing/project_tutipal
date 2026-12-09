@@ -35,6 +35,7 @@ import com.my.tutipal_back.rag.config.RagRerankProperties;
 import com.my.tutipal_back.rag.dto.RagHit;
 import com.my.tutipal_back.rag.repository.RagSearchRepository;
 import com.my.tutipal_back.rag.repository.RagSearchRepository.ChunkTokens;
+import com.my.tutipal_back.rag.repository.RagSearchRepository.TokenFingerprint;
 
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
@@ -117,8 +118,14 @@ class RagSearchServiceHybridTest {
             docs.add(new ChunkTokens(ids.get(i), List.of("큐", "x" + i)));
         }
         docs.add(new ChunkTokens(9999L, List.of("관계없음")));
+        when(repository.tokenFingerprint(SESSION, MODEL, TOKENIZER)).thenReturn(fingerprint(docs));
         when(repository.findTokens(SESSION, MODEL, TOKENIZER)).thenReturn(docs);
         when(repository.findByIds(SESSION, MODEL, vector, ids)).thenReturn(hits);
+    }
+
+    private static TokenFingerprint fingerprint(List<ChunkTokens> docs) {
+        return new TokenFingerprint(docs.size(), docs.stream().mapToLong(ChunkTokens::id).max().orElse(0),
+                docs.stream().mapToLong(ChunkTokens::id).sum());
     }
 
     @SuppressWarnings("unchecked")
@@ -189,6 +196,7 @@ class RagSearchServiceHybridTest {
     void bm25StorageFailureFallsBackToCosineCandidatesOnly() {
         cosineReturns(cosines(3));
         queryTokens(List.of("큐"));
+        when(repository.tokenFingerprint(SESSION, MODEL, TOKENIZER)).thenReturn(new TokenFingerprint(3, 3, 6));
         when(repository.findTokens(SESSION, MODEL, TOKENIZER)).thenThrow(new IllegalStateException("db down"));
         when(reranker.rerank(eq(QUERY), anyList())).thenReturn(new double[] {0.3, 0.2, 0.1});
 
@@ -203,11 +211,13 @@ class RagSearchServiceHybridTest {
         cosineReturns(cosines(2));
         when(tokenizer.tokenize(anyList(), any())).thenReturn(
                 new TokenizeClient.Result("kiwi-new-r2", List.of(List.of("큐"))));
-        when(repository.findTokens(SESSION, MODEL, "kiwi-new-r2")).thenReturn(List.of());
+        when(repository.tokenFingerprint(SESSION, MODEL, "kiwi-new-r2")).thenReturn(new TokenFingerprint(0, 0, 0));
         when(reranker.rerank(eq(QUERY), anyList())).thenReturn(new double[] {0.2, 0.1});
 
         assertThat(service(true, true).search(SESSION, QUERY, K)).hasSize(2);
-        verify(repository).findTokens(SESSION, MODEL, "kiwi-new-r2");
+        verify(repository).tokenFingerprint(SESSION, MODEL, "kiwi-new-r2");
+        // no chunk has tokens of this version yet: nothing to load
+        verify(repository, never()).findTokens(anyLong(), anyString(), anyString());
         verify(repository, never()).findByIds(anyLong(), anyString(), anyString(), anyList());
     }
 
@@ -335,5 +345,96 @@ class RagSearchServiceHybridTest {
         RagHit otherPage = new RagHit("a.pdf", 2, "same", 0.4);
 
         assertThat(RagSearchService.union(List.of(a), List.of(sameText, otherPage))).containsExactly(a, otherPage);
+    }
+
+    // ---- per-session BM25 index cache ----
+
+    @Test
+    void unchangedFingerprintReusesTheIndexWithoutReloadingTokens() {
+        cosineReturns(cosines(2));
+        queryTokens(List.of("큐"));
+        bm25Returns(List.of(101L), List.of(bm(1)));
+        when(reranker.rerank(eq(QUERY), anyList())).thenReturn(new double[] {0.1, 0.2, 0.3});
+        RagSearchService service = service(true, true);
+
+        service.search(SESSION, QUERY, K);
+        List<RagHit> second = service.search(SESSION, QUERY, K);
+
+        assertThat(second.getFirst()).isEqualTo(bm(1));
+        verify(repository, times(2)).tokenFingerprint(SESSION, MODEL, TOKENIZER);
+        verify(repository, times(1)).findTokens(SESSION, MODEL, TOKENIZER);
+    }
+
+    @Test
+    void changedFingerprintRebuildsTheIndex() {
+        cosineReturns(cosines(2));
+        queryTokens(List.of("큐"));
+        bm25Returns(List.of(101L), List.of(bm(1)));
+        when(reranker.rerank(eq(QUERY), anyList())).thenReturn(new double[] {0.1, 0.2, 0.3});
+        RagSearchService service = service(true, true);
+        service.search(SESSION, QUERY, K);
+
+        // a material was indexed: chunk 102 now has tokens too
+        bm25Returns(List.of(101L, 102L), List.of(bm(1), bm(2)));
+        when(reranker.rerank(eq(QUERY), anyList())).thenReturn(new double[] {0.1, 0.2, 0.3, 0.4});
+        List<RagHit> after = service.search(SESSION, QUERY, K);
+
+        verify(repository, times(2)).findTokens(SESSION, MODEL, TOKENIZER);
+        assertThat(after.getFirst()).isEqualTo(bm(2));
+    }
+
+    @Test
+    void indexesAreKeptPerSessionModelAndTokenizer() {
+        cosineReturns(cosines(2));
+        queryTokens(List.of("큐"));
+        bm25Returns(List.of(101L), List.of(bm(1)));
+        when(reranker.rerank(eq(QUERY), anyList())).thenReturn(new double[] {0.1, 0.2, 0.3});
+        RagSearchService service = service(true, true);
+        service.search(SESSION, QUERY, K);
+
+        when(tokenizer.tokenize(eq(List.of(QUERY)), any())).thenReturn(
+                new TokenizeClient.Result("kiwi-r2", List.of(List.of("큐"))));
+        when(repository.tokenFingerprint(SESSION, MODEL, "kiwi-r2")).thenReturn(new TokenFingerprint(2, 101, 9999 + 101));
+        when(repository.findTokens(SESSION, MODEL, "kiwi-r2")).thenReturn(List.of(new ChunkTokens(101, List.of("큐"))));
+        service.search(SESSION, QUERY, K);
+
+        verify(repository).findTokens(SESSION, MODEL, "kiwi-r2");
+    }
+
+    @Test
+    void hiddenMaterialNeverLeaksEvenFromAStaleIndex() {
+        cosineReturns(cosines(2));
+        queryTokens(List.of("큐"));
+        bm25Returns(List.of(101L, 102L), List.of(bm(1), bm(2)));
+        when(reranker.rerank(eq(QUERY), anyList())).thenReturn(new double[] {0.1, 0.2, 0.9, 0.3});
+        RagSearchService service = service(true, true);
+        assertThat(service.search(SESSION, QUERY, K).getFirst()).isEqualTo(bm(1));
+
+        // b1's material is hidden. Worst case: the fingerprint has not moved yet, so the cached index still yields
+        // 101; findByIds (visibility filter) no longer returns it, so it cannot reach the results.
+        when(repository.findByIds(SESSION, MODEL, vector, List.of(101L, 102L))).thenReturn(List.of(bm(2)));
+        when(reranker.rerank(eq(QUERY), anyList())).thenReturn(new double[] {0.1, 0.2, 0.9});
+        List<RagHit> stale = service.search(SESSION, QUERY, K);
+
+        assertThat(stale).doesNotContain(bm(1)).first().isEqualTo(bm(2));
+        verify(repository, times(1)).findTokens(SESSION, MODEL, TOKENIZER);
+    }
+
+    @Test
+    void hidingAMaterialChangesTheFingerprintAndRebuilds() {
+        cosineReturns(cosines(2));
+        queryTokens(List.of("큐"));
+        bm25Returns(List.of(101L, 102L), List.of(bm(1), bm(2)));
+        when(reranker.rerank(eq(QUERY), anyList())).thenReturn(new double[] {0.1, 0.2, 0.9, 0.3});
+        RagSearchService service = service(true, true);
+        service.search(SESSION, QUERY, K);
+
+        bm25Returns(List.of(102L), List.of(bm(2)));   // 101 left the visible set
+        when(reranker.rerank(eq(QUERY), anyList())).thenReturn(new double[] {0.1, 0.2, 0.9});
+        List<RagHit> after = service.search(SESSION, QUERY, K);
+
+        verify(repository, times(2)).findTokens(SESSION, MODEL, TOKENIZER);
+        assertThat(after).doesNotContain(bm(1));
+        verify(repository).findByIds(SESSION, MODEL, vector, List.of(102L));
     }
 }
