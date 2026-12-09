@@ -123,6 +123,47 @@ test('PT152 resizes the received video while preserving its ratio and playback',
   await expect(slider).toHaveCount(0)
 })
 
+test('student watches the live screen in fullscreen and leaves it by button, Esc or share end', async () => {
+  const { teacher, student } = await pair()
+  const enter = student.page.getByRole('button', { name: '전체화면', exact: true })
+  await expect(enter).toHaveCount(0)
+  await start(teacher)
+  await expect.poll(() => frames(student)).toBeGreaterThan(2)
+  const viewport = student.page.getByRole('region', { name: '공유 화면', exact: true })
+  const exit = student.page.getByRole('button', { name: '전체화면 끝내기 (Esc)', exact: true })
+  const state = () => viewport.evaluate((region) => {
+    const frame = region.querySelector('.screen-frame').getBoundingClientRect()
+    return {
+      isFullscreen: document.fullscreenElement === region,
+      fillsWidth: Math.abs(frame.width - window.innerWidth) <= 2,
+      fillsHeight: Math.abs(frame.height - window.innerHeight) <= 2,
+    }
+  })
+
+  // 슬라이더를 줄여 둬도 전체화면에서는 화면을 꽉 채운다
+  await student.page.getByRole('slider', { name: '화면 크기', exact: true }).press('Home')
+  await enter.click()
+  await expect.poll(async () => (await state()).isFullscreen).toBe(true)
+  await expect.poll(async () => { const s = await state(); return s.fillsWidth && s.fillsHeight }).toBe(true)
+  const before = await frames(student)
+  await expect.poll(() => frames(student)).toBeGreaterThan(before + 2)
+  await exit.click()
+  await expect.poll(async () => (await state()).isFullscreen).toBe(false)
+  await expect(exit).toHaveCount(0)
+
+  await viewport.dblclick()
+  await expect.poll(async () => (await state()).isFullscreen).toBe(true)
+  await student.page.keyboard.press('Escape')
+  await expect.poll(async () => (await state()).isFullscreen).toBe(false)
+
+  await enter.click()
+  await expect.poll(async () => (await state()).isFullscreen).toBe(true)
+  await panel(teacher).getByRole('button', { name: '공유 중지', exact: true }).click()
+  await expect(student.page.getByText('대기 중', { exact: true })).toBeVisible()
+  await expect.poll(() => student.page.evaluate(() => document.fullscreenElement === null)).toBe(true)
+  await expect(enter).toHaveCount(0)
+})
+
 test('PT116 teacher shares across quiz/help tabs and stops from either tab', async ({}, info) => {
   const { teacher, student } = await pair()
   await start(teacher)

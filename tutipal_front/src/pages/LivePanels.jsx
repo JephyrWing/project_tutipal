@@ -232,6 +232,28 @@ export function StudentLiveTab({ sessionId }) {
   const getInfo = useCallback(() => screenshare.classToken(sessionId), [sessionId])
   const connection = useRoom(getInfo, setTrack)
   const { room, error } = connection
+  const stageRef = useRef(null)
+  const [fullscreen, setFullscreen] = useState(false)
+  const [fullscreenError, setFullscreenError] = useState('')
+
+  // Esc · 공유 종료(영상 영역이 사라짐) 등 어떤 이유로 전체화면이 풀려도 버튼 상태를 맞춘다
+  useEffect(() => {
+    const sync = () => setFullscreen(!!stageRef.current && document.fullscreenElement === stageRef.current)
+    document.addEventListener('fullscreenchange', sync)
+    return () => document.removeEventListener('fullscreenchange', sync)
+  }, [])
+  useEffect(() => { if (!track) setFullscreen(false) }, [track])
+
+  const toggleFullscreen = async () => {
+    setFullscreenError('')
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen()
+      else await stageRef.current?.requestFullscreen()
+    } catch {
+      setFullscreenError('전체화면으로 바꾸지 못했어요')
+    }
+  }
+
   return (
     <section className="card session-body live-body">
       <div className="row-between">
@@ -241,16 +263,29 @@ export function StudentLiveTab({ sessionId }) {
       <ConnectionNotice {...connection} />
       {track ? (
         <>
-          <label className="live-screen-scale">
-            <span>화면 크기</span>
-            <input type="range" min={50} max={150} step={5} value={screenScale}
-              aria-valuetext={`${screenScale}%`} onChange={(event) => setScreenScale(event.target.valueAsNumber)} />
-            <span aria-hidden="true">{screenScale}%</span>
-          </label>
-          <div className="live-screen-viewport" role="region" aria-label="공유 화면" tabIndex={0}>
-            <div className="live-screen-size" style={{ width: `${screenScale}%` }}>
+          <div className="live-screen-tools">
+            <label className="live-screen-scale">
+              <span>화면 크기</span>
+              <input type="range" min={50} max={150} step={5} value={screenScale}
+                aria-valuetext={`${screenScale}%`} onChange={(event) => setScreenScale(event.target.valueAsNumber)} />
+              <span aria-hidden="true">{screenScale}%</span>
+            </label>
+            <button type="button" className="btn btn-sm" onClick={() => void toggleFullscreen()}>
+              <Icon name="expand" size={16} /> 전체화면
+            </button>
+          </div>
+          {fullscreenError && <span className="error-text small" role="alert">{fullscreenError}</span>}
+          <div className="live-screen-viewport" ref={stageRef} role="region" aria-label="공유 화면" tabIndex={0}
+            title="두 번 클릭하면 전체화면" onDoubleClick={() => void toggleFullscreen()}>
+            <div className="live-screen-size" style={fullscreen ? undefined : { width: `${screenScale}%` }}>
               <RemoteScreen track={track} />
             </div>
+            {fullscreen && (
+              <button type="button" className="btn btn-sm live-fullscreen-exit"
+                onClick={() => void toggleFullscreen()} onDoubleClick={(event) => event.stopPropagation()}>
+                <Icon name="shrink" size={16} /> 전체화면 끝내기 (Esc)
+              </button>
+            )}
           </div>
         </>
       ) : (

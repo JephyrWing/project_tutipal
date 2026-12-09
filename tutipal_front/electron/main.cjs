@@ -325,12 +325,13 @@ if (!app.requestSingleInstanceLock()) {
         bridge.invalidateAuth()
       }
     })
-    // 권한은 화면 공유(display-capture, 우리 페이지에서만)만 허용. 카메라 · 마이크 · 알림 등은 모두 거절.
-    // 실제로 어떤 창을 공유할지는 share.ts 의 setDisplayMediaRequestHandler 가 정한다
+    // 권한은 화면 공유(display-capture)와 학생 라이브 화면 전체화면(fullscreen)만, 우리 페이지에서만 허용.
+    // 카메라 · 마이크 · 알림 등은 모두 거절. 실제로 어떤 창을 공유할지는 share.ts 의 setDisplayMediaRequestHandler 가 정한다
+    const ALLOWED_PERMISSIONS = new Set(['display-capture', 'fullscreen'])
     session.defaultSession.setPermissionRequestHandler((wc, permission, callback) =>
-      callback(permission === 'display-capture' && isOurPage(wc.getURL())))
+      callback(ALLOWED_PERMISSIONS.has(permission) && isOurPage(wc.getURL())))
     session.defaultSession.setPermissionCheckHandler((wc, permission, requestingOrigin) =>
-      permission === 'display-capture' && isOurPage(requestingOrigin || wc?.getURL() || ''))
+      ALLOWED_PERMISSIONS.has(permission) && isOurPage(requestingOrigin || wc?.getURL() || ''))
 
     ipcMain.on('open-chat', (event, topic) => {
       if (!fromOurPage(event)) return
