@@ -170,6 +170,7 @@ async def test_disconnect_during_agent_decision_cancels_it_and_drops_the_thread(
     monkeypatch.setenv("AGENT_ROUTER_TIMEOUT_SECONDS", "5")
     monkeypatch.setattr(router, "ask_router", concept)
     monkeypatch.setattr(action, "ask_action", hanging_action)
+    monkeypatch.setattr(graph, "SWEEP_SECONDS", 0.05)
     queue = asyncio.Queue()
     await queue.put({"type": "http.request", "body": json.dumps(student_body()).encode(), "more_body": False})
     sent = []
@@ -191,8 +192,8 @@ async def test_disconnect_during_agent_decision_cancels_it_and_drops_the_thread(
     # The cancelled decision task unwinds in the background (service._background): let it finish first.
     await asyncio.gather(*list(service._background), return_exceptions=True)
     assert graph.paused_count() == 0 and not graph._running
-    # A checkpoint the cancelled run wrote late is an orphan: the next turn's prune sweeps it.
-    graph._prune(asyncio.get_running_loop().time())
+    # A checkpoint the cancelled run wrote late is an orphan: the sweep drops it without another request.
+    await asyncio.sleep(0.3)
     assert not graph.SAVER.storage
 
 

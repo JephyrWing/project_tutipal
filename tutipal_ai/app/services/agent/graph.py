@@ -35,10 +35,14 @@ from app.services.agent.nodes import (
 # Longer than Spring's re-search plus a full first-delta deadline; abandoned pauses are dropped after it.
 THREAD_TTL_SECONDS = 600.0
 MAX_PAUSED_THREADS = 256
+# While anything is stored, a sweep runs this often: expired pauses and orphan checkpoints (written late by a
+# cancelled run) live at most THREAD_TTL_SECONDS + SWEEP_SECONDS, with or without new requests.
+SWEEP_SECONDS = 30.0
 
 SAVER = InMemorySaver()
 _paused: dict[str, float] = {}  # thread id -> event-loop time it paused, oldest first
 _running: set[str] = set()  # threads of runs in progress
+_sweeper: tuple[asyncio.AbstractEventLoop, asyncio.TimerHandle] | None = None
 
 
 def tools_node(state: AgentState) -> dict:
@@ -89,10 +93,21 @@ def forget(thread: str) -> None:
     SAVER.delete_thread(thread)
 
 
-def _expire(thread: str, paused_at: float) -> None:
-    """Timer callback: a pause nobody resumed within THREAD_TTL_SECONDS is dropped, requests or not."""
-    if _paused.get(thread) == paused_at:
-        forget(thread)
+def _schedule_sweep() -> None:
+    """One pending sweep per event loop, only while something is stored."""
+    global _sweeper
+    loop = asyncio.get_running_loop()
+    if _sweeper is not None and _sweeper[0] is loop and not _sweeper[1].cancelled():
+        return
+    _sweeper = (loop, loop.call_later(SWEEP_SECONDS, _sweep))
+
+
+def _sweep() -> None:
+    global _sweeper
+    _sweeper = None
+    _prune(asyncio.get_running_loop().time())
+    if _paused or SAVER.storage:
+        _schedule_sweep()
 
 
 def _prune(now: float) -> None:
@@ -127,6 +142,7 @@ async def claim_paused(thread: str) -> dict | None:
         snapshot = await shared_graph().aget_state({"configurable": {"thread_id": thread}})
     except BaseException:
         forget(thread)
+        _schedule_sweep()
         raise
     if snapshot.next != ("tools",):
         forget(thread)
@@ -148,6 +164,7 @@ async def run_turn(thread: str, *, state: dict | None, materials: list[dict], de
         out = await shared_graph().ainvoke(Command(resume=resume) if resume is not None else state, config)
     except BaseException:
         forget(thread)
+        _schedule_sweep()  # a cancelled run may still write a checkpoint after this
         raise
     finally:
         _running.discard(thread)
@@ -155,9 +172,8 @@ async def run_turn(thread: str, *, state: dict | None, materials: list[dict], de
     if not interrupts:
         forget(thread)
         return out, None
-    loop = asyncio.get_running_loop()
-    now = loop.time()
+    now = asyncio.get_running_loop().time()
     _paused[thread] = now
-    loop.call_later(THREAD_TTL_SECONDS, _expire, thread, now)
     _prune(now)
+    _schedule_sweep()
     return out, interrupts[0].value["query"]

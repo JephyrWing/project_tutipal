@@ -170,11 +170,12 @@ async def test_abandoned_pauses_expire(monkeypatch):
     assert await graph.claim_paused(thread) is None
 
 
-async def test_a_pause_expires_on_its_own_timer(monkeypatch):
+async def test_a_pause_expires_without_new_requests(monkeypatch):
     monkeypatch.setattr(graph, "THREAD_TTL_SECONDS", 0.05)
+    monkeypatch.setattr(graph, "SWEEP_SECONDS", 0.05)
     await run(student_body(materials=[]), monkeypatch)
     assert graph.paused_count() == 1
-    await asyncio.sleep(0.15)
+    await asyncio.sleep(0.3)
     assert graph.paused_count() == 0 and not graph.SAVER.storage
 
 
