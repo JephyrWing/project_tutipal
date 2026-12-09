@@ -43,5 +43,18 @@ check "shell true, file false"        'RERANK_ENABLED=false'  true  RERANK_ENABL
 check "shell false, file true"        'RERANK_ENABLED=true'   false RERANK_ENABLED=false
 check "shell empty, file true"        'RERANK_ENABLED=true'   false RERANK_ENABLED=
 check "explicit Spring override kept" 'RERANK_ENABLED=false'  true  TUTIPAL_RAG_RERANK_ENABLED=true
+# env-file parsing as compose does it, and the FastAPI rule (only "true", any letter case, counts as on)
+check "inline comment after true"     'RERANK_ENABLED=true # GPU node'    true
+check "inline comment after false"    'RERANK_ENABLED=false  # off here'  false
+check "tab before # is not a comment" "$(printf 'RERANK_ENABLED=true\t# note')" false
+check "quoted value keeps its #"      'RERANK_ENABLED="true # x"'         false
+check "single-quoted true"            "RERANK_ENABLED='true'"             true
+check "quoted with comment after"     'RERANK_ENABLED="true" # note'      true
+check "hash without space is value"   'RERANK_ENABLED=true#x'             false
+check "trailing spaces"               'RERANK_ENABLED=true   '            true
+check "upper case TRUE"               'RERANK_ENABLED=TRUE'               true
+check "1 is not true for FastAPI"     'RERANK_ENABLED=1'                  false
+check "yes is not true for FastAPI"   'RERANK_ENABLED=yes'                false
+check "shell value with spaces"       'RERANK_ENABLED=false'              true  'RERANK_ENABLED= True '
 
 [ "$failures" -eq 0 ] && echo "all passed" || { echo "$failures failed"; exit 1; }

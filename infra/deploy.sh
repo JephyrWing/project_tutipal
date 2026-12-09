@@ -27,11 +27,29 @@ if [ "${ENABLE_EC2_AI:-false}" = 'true' ]; then
   # here, so every search would pay a tokenize + rerank call that ends in 503). Resolved the way compose resolves
   # it: a shell value (even empty) wins over infra/.env.prod, an empty or missing value is false.
   if [ "${RERANK_ENABLED+set}" = 'set' ]; then
-    ec2_rerank=$RERANK_ENABLED
+    ec2_raw=$RERANK_ENABLED
   else
-    ec2_rerank=$(sed -n 's/^RERANK_ENABLED=//p' infra/.env.prod | tail -n 1 | tr -d '\r"'"'"'')
+    # env-file value as compose reads it: a quoted value is what is inside the quotes (a '#' stays); an unquoted one
+    # loses a ' #...' inline comment (a space, not a tab, before '#': checked against docker compose config) and
+    # the surrounding whitespace.
+    ec2_raw=$(sed -n 's/^RERANK_ENABLED=//p' infra/.env.prod | tail -n 1 | tr -d '\r' | sed 's/^[[:space:]]*//')
+    case $ec2_raw in
+      \"*) ec2_raw=${ec2_raw#\"}; ec2_raw=${ec2_raw%%\"*} ;;
+      \'*) ec2_raw=${ec2_raw#\'}; ec2_raw=${ec2_raw%%\'*} ;;
+      *) ec2_raw=$(printf '%s' "$ec2_raw" | sed 's/ #.*$//; s/[[:space:]]*$//') ;;
+    esac
   fi
-  ec2_rerank=${ec2_rerank:-false}
+  # Same rule as the FastAPI (load_rerank_settings: enabled only when the value lowercased is "true"), so the two
+  # sides cannot disagree. 1/yes/on would turn Spring on while FastAPI stays off, so they count as false here too.
+  # (FastAPI also strips surrounding whitespace first)
+  case $(printf '%s' "$ec2_raw" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | tr '[:upper:]' '[:lower:]') in
+    true) ec2_rerank=true ;;
+    ''|false) ec2_rerank=false ;;
+    *)
+      ec2_rerank=false
+      echo "Warning: RERANK_ENABLED='$ec2_raw' is not true/false; the FastAPI treats it as false, so Spring rerank is off." >&2
+      ;;
+  esac
   # An operator who exports TUTIPAL_RAG_RERANK_ENABLED in the shell keeps it (explicit override), with a warning
   # when it disagrees; the value in infra/.env.prod (true for the PC node) is not used here.
   if [ -n "${TUTIPAL_RAG_RERANK_ENABLED:-}" ]; then
