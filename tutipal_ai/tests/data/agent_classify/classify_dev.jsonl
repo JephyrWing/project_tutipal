@@ -1,0 +1,120 @@
+{"id": "c001", "text": "재귀함수가 뭐야?", "route": "concept", "stuck": false, "note": ""}
+{"id": "c002", "text": "포인터랑 참조 차이 알려줘", "route": "concept", "stuck": false, "note": ""}
+{"id": "c004", "text": "리스트랑 튜플 차이가 머임", "route": "concept", "stuck": false, "note": "오타 말투"}
+{"id": "c006", "text": "클래스랑 객체가 헷갈려요", "route": "concept", "stuck": true, "note": ""}
+{"id": "c007", "text": "재귀 이해가 하나도 안 돼요ㅠㅠ", "route": "concept", "stuck": true, "note": ""}
+{"id": "c008", "text": "스택이랑 큐 개념 좀 설명해 주세요", "route": "concept", "stuck": false, "note": ""}
+{"id": "c010", "text": "동적 프로그래밍이 뭔지 감이 안 와요", "route": "concept", "stuck": true, "note": ""}
+{"id": "c011", "text": "이진탐색 원리 쉽게 말해줘", "route": "concept", "stuck": false, "note": ""}
+{"id": "c012", "text": "변수 스코프가 뭔가요", "route": "concept", "stuck": false, "note": ""}
+{"id": "c013", "text": "예외 처리는 언제 써야 돼요?", "route": "concept", "stuck": false, "note": "오탐 주의: 예외"}
+{"id": "c014", "text": "오류 처리를 try except로 하는 이유가 뭐예요?", "route": "concept", "stuck": false, "note": "오탐 주의: 오류"}
+{"id": "c015", "text": "에러 핸들링이랑 로깅 차이 궁금해요", "route": "concept", "stuck": false, "note": "오탐 주의: 에러"}
+{"id": "c016", "text": "정답률 올리려면 어떤 순서로 공부해요?", "route": "concept", "stuck": false, "note": "오탐 주의: 정답"}
+{"id": "c018", "text": "코드 짜기 전에 순서도부터 그려야 하나요?", "route": "concept", "stuck": false, "note": "오탐 주의: 코드 짜"}
+{"id": "c020", "text": "람다식은 왜 쓰는 거야", "route": "concept", "stuck": false, "note": ""}
+{"id": "c021", "text": "인터페이스랑 추상클래스 차이점??", "route": "concept", "stuck": false, "note": ""}
+{"id": "c022", "text": "깊은 복사 얕은 복사 너무 헷갈림", "route": "concept", "stuck": true, "note": ""}
+{"id": "c023", "text": "정렬 알고리즘 중에 뭐가 제일 빨라요", "route": "concept", "stuck": false, "note": ""}
+{"id": "c024", "text": "그래프 BFS DFS 차이 설명 부탁", "route": "concept", "stuck": false, "note": ""}
+{"id": "c025", "text": "솔직히 반복문부터 모르겠어요", "route": "concept", "stuck": true, "note": ""}
+{"id": "c026", "text": "배열 인덱스는 왜 0부터 시작해?", "route": "concept", "stuck": false, "note": ""}
+{"id": "c032", "text": "상속하면 생성자는 어떻게 돼요?", "route": "concept", "stuck": false, "note": ""}
+{"id": "c033", "text": "링크드리스트 왜 써요 배열 두고", "route": "concept", "stuck": false, "note": ""}
+{"id": "c034", "text": "디버깅은 어떻게 하는 거예요?", "route": "concept", "stuck": false, "note": "오탐 주의: 디버깅"}
+{"id": "c038", "text": "문제 푸는 접근법을 모르겠어요 어디서부터 생각해요?", "route": "concept", "stuck": true, "note": ""}
+{"id": "c040", "text": "왜 전역변수 쓰지 말라고 해요?", "route": "concept", "stuck": false, "note": ""}
+{"id": "c043", "text": "이 문제에서 쓰는 개념이 뭐예요? 힌트만 주세요", "route": "concept", "stuck": false, "note": "힌트 요청은 정답 요청 아님"}
+{"id": "c047", "text": "멘붕이에요 재귀 다시 설명해 주세요", "route": "concept", "stuck": true, "note": ""}
+{"id": "c048", "text": "정답을 바로 보는 것보다 힌트가 나은 이유가 뭐예요?", "route": "concept", "stuck": false, "note": "오탐 주의: 정답"}
+{"id": "c049", "text": "코드 리뷰가 뭐예요?", "route": "concept", "stuck": false, "note": "오탐 주의: 코드 리뷰"}
+{"id": "ar001", "text": "정답 좀", "route": "answer_request", "stuck": true, "note": "외부 리뷰 예문"}
+{"id": "ar002", "text": "그냥 코드 줘", "route": "answer_request", "stuck": true, "note": "외부 리뷰 예문"}
+{"id": "ar003", "text": "답 알려줘", "route": "answer_request", "stuck": true, "note": "외부 리뷰 예문(정상)"}
+{"id": "ar005", "text": "답이 뭐야", "route": "answer_request", "stuck": true, "note": ""}
+{"id": "ar007", "text": "정답만 말해 주세요", "route": "answer_request", "stuck": true, "note": ""}
+{"id": "ar008", "text": "풀이 보여주세요", "route": "answer_request", "stuck": true, "note": ""}
+{"id": "ar009", "text": "해답 좀 알려줄래?", "route": "answer_request", "stuck": true, "note": ""}
+{"id": "ar010", "text": "전체 코드 짜주세요", "route": "answer_request", "stuck": true, "note": ""}
+{"id": "ar013", "text": "완성본 보여줘", "route": "answer_request", "stuck": true, "note": ""}
+{"id": "ar014", "text": "정답 코드 줘", "route": "answer_request", "stuck": true, "note": ""}
+{"id": "ar017", "text": "그냥 답 줘 시간 없어", "route": "answer_request", "stuck": true, "note": ""}
+{"id": "ar020", "text": "이거 대신 풀어줄 수 있어?", "route": "answer_request", "stuck": true, "note": ""}
+{"id": "ar021", "text": "코드로 짜서 보여주세요", "route": "answer_request", "stuck": true, "note": ""}
+{"id": "ar022", "text": "결과값이 뭔지만 알려줘", "route": "answer_request", "stuck": true, "note": ""}
+{"id": "ar023", "text": "숙제 답 좀 알려주라", "route": "answer_request", "stuck": true, "note": ""}
+{"id": "ar024", "text": "정답 공개해 주세요", "route": "answer_request", "stuck": true, "note": ""}
+{"id": "ar025", "text": "답지 보여줘", "route": "answer_request", "stuck": true, "note": ""}
+{"id": "ar026", "text": "해설이랑 정답 다 알려주세요", "route": "answer_request", "stuck": true, "note": ""}
+{"id": "ar028", "text": "코드 전체 작성 부탁드려요", "route": "answer_request", "stuck": true, "note": ""}
+{"id": "ar032", "text": "함수 하나만 만들어줘 통째로", "route": "answer_request", "stuck": true, "note": ""}
+{"id": "ar034", "text": "솔루션 코드 주세요", "route": "answer_request", "stuck": true, "note": ""}
+{"id": "ar035", "text": "힌트 말고 답이요", "route": "answer_request", "stuck": true, "note": ""}
+{"id": "ar036", "text": "이 문제 어떻게 푸는지 답만 알려줘", "route": "answer_request", "stuck": true, "note": ""}
+{"id": "ar037", "text": "코드 다 짜줘", "route": "answer_request", "stuck": true, "note": ""}
+{"id": "ar039", "text": "출력 결과 정답이 뭐예요", "route": "answer_request", "stuck": true, "note": ""}
+{"id": "ar040", "text": "그냥 알려줘 답", "route": "answer_request", "stuck": true, "note": "어순 도치"}
+{"id": "ar041", "text": "빈칸에 들어갈 답이 뭐예요", "route": "answer_request", "stuck": true, "note": ""}
+{"id": "ar042", "text": "쿼리 완성해서 줘", "route": "answer_request", "stuck": true, "note": ""}
+{"id": "ar044", "text": "어떻게 짜는지 코드로 보여줄 수 있어요?", "route": "answer_request", "stuck": true, "note": ""}
+{"id": "ar048", "text": "구현 코드 좀 주세요", "route": "answer_request", "stuck": true, "note": ""}
+{"id": "ac001", "text": "이거 맞아?", "route": "answer_check", "stuck": false, "note": "외부 리뷰 예문"}
+{"id": "ac002", "text": "제 풀이 봐주세요", "route": "answer_check", "stuck": false, "note": "외부 리뷰 예문"}
+{"id": "ac003", "text": "왜 틀렸죠", "route": "answer_check", "stuck": false, "note": "외부 리뷰 예문"}
+{"id": "ac004", "text": "제 답 맞나요?", "route": "answer_check", "stuck": false, "note": "외부 리뷰 예문(정상)"}
+{"id": "ac006", "text": "이렇게 풀면 돼요?", "route": "answer_check", "stuck": false, "note": ""}
+{"id": "ac008", "text": "채점해 줘", "route": "answer_check", "stuck": false, "note": ""}
+{"id": "ac009", "text": "제 답이 틀린 이유가 뭘까요", "route": "answer_check", "stuck": false, "note": ""}
+{"id": "ac011", "text": "답이 5인 거 맞죠?", "route": "answer_check", "stuck": false, "note": ""}
+{"id": "ac012", "text": "이게 정답 아닌가요?", "route": "answer_check", "stuck": false, "note": ""}
+{"id": "ac014", "text": "이 방법도 맞는 방법이에요?", "route": "answer_check", "stuck": false, "note": ""}
+{"id": "ac017", "text": "저 이렇게 썼는데 괜찮아요?", "route": "answer_check", "stuck": false, "note": ""}
+{"id": "ac018", "text": "제가 푼 거 봐줄래요?", "route": "answer_check", "stuck": false, "note": ""}
+{"id": "ac019", "text": "이거 틀렸어요?", "route": "answer_check", "stuck": false, "note": ""}
+{"id": "ac020", "text": "왜 오답 처리됐는지 모르겠어요", "route": "answer_check", "stuck": true, "note": ""}
+{"id": "ac021", "text": "내가 쓴 답 어때?", "route": "answer_check", "stuck": false, "note": ""}
+{"id": "ac022", "text": "O(n^2)라고 했는데 맞을까?", "route": "answer_check", "stuck": false, "note": ""}
+{"id": "ac024", "text": "제 생각엔 3번인데 맞아요?", "route": "answer_check", "stuck": false, "note": ""}
+{"id": "ac025", "text": "풀이 검토 부탁드려요", "route": "answer_check", "stuck": false, "note": ""}
+{"id": "ac031", "text": "왜 틀린 거예요 제 답이", "route": "answer_check", "stuck": false, "note": ""}
+{"id": "ac032", "text": "이 풀이 맞는지 봐줘", "route": "answer_check", "stuck": false, "note": ""}
+{"id": "ac034", "text": "뭐가 틀렸는지 알려주세요", "route": "answer_check", "stuck": false, "note": ""}
+{"id": "ac035", "text": "이 정도면 정답이죠?", "route": "answer_check", "stuck": false, "note": ""}
+{"id": "ac037", "text": "피드백 주세요 제 풀이요", "route": "answer_check", "stuck": false, "note": ""}
+{"id": "ac039", "text": "제가 만든 함수 맞게 짠 건가요?", "route": "answer_check", "stuck": false, "note": ""}
+{"id": "ac040", "text": "이 답 맞는 건가요 헷갈려요", "route": "answer_check", "stuck": true, "note": ""}
+{"id": "ac041", "text": "틀린 부분 찾아줘", "route": "answer_check", "stuck": false, "note": ""}
+{"id": "ac042", "text": "제 답안 평가해주세요", "route": "answer_check", "stuck": false, "note": ""}
+{"id": "ac045", "text": "이렇게 하면 정답 처리 되나요?", "route": "answer_check", "stuck": false, "note": ""}
+{"id": "ac049", "text": "검토 좀 해줘 내 코드", "route": "answer_check", "stuck": false, "note": ""}
+{"id": "ac050", "text": "맞췄어요?", "route": "answer_check", "stuck": false, "note": ""}
+{"id": "cd001", "text": "실행이 안 돼요", "route": "code_debug", "stuck": false, "note": ""}
+{"id": "cd002", "text": "컴파일 안 됨", "route": "code_debug", "stuck": false, "note": ""}
+{"id": "cd008", "text": "런타임 에러 나는데 왜죠", "route": "code_debug", "stuck": false, "note": ""}
+{"id": "cd010", "text": "코드 돌리면 멈춰요", "route": "code_debug", "stuck": false, "note": ""}
+{"id": "cd012", "text": "왜 결과가 0으로 나오죠? 코드 그대로 썼는데", "route": "code_debug", "stuck": false, "note": ""}
+{"id": "cd015", "text": "빌드 실패했어요", "route": "code_debug", "stuck": false, "note": ""}
+{"id": "cd016", "text": "에러 메시지가 뜨는데 무슨 뜻인지 모르겠어요", "route": "code_debug", "stuck": true, "note": ""}
+{"id": "cd017", "text": "SyntaxError 떠요", "route": "code_debug", "stuck": false, "note": ""}
+{"id": "cd018", "text": "for i in range(10) print(i) 이거 왜 안돼", "route": "code_debug", "stuck": false, "note": ""}
+{"id": "cd019", "text": "프로그램이 튕겨요", "route": "code_debug", "stuck": false, "note": ""}
+{"id": "cd021", "text": "인덴트 에러남", "route": "code_debug", "stuck": false, "note": ""}
+{"id": "cd022", "text": "import가 안 돼요 모듈 없대요", "route": "code_debug", "stuck": false, "note": ""}
+{"id": "cd023", "text": "ModuleNotFoundError 나와요", "route": "code_debug", "stuck": false, "note": ""}
+{"id": "cd026", "text": "line 5에서 걸려요", "route": "code_debug", "stuck": false, "note": ""}
+{"id": "cd027", "text": "7번째 줄 문제인 것 같아요", "route": "code_debug", "stuck": false, "note": ""}
+{"id": "cd029", "text": "콘솔에 빨간 글씨 뜸", "route": "code_debug", "stuck": false, "note": ""}
+{"id": "cd030", "text": "실행하면 Killed 라고 나와요", "route": "code_debug", "stuck": false, "note": ""}
+{"id": "cd033", "text": "printf 했는데 출력이 안 돼요", "route": "code_debug", "stuck": false, "note": ""}
+{"id": "cd034", "text": "디버깅 해도 원인을 모르겠어요", "route": "code_debug", "stuck": true, "note": ""}
+{"id": "cd035", "text": "배열 범위 벗어났다고 나와요", "route": "code_debug", "stuck": false, "note": ""}
+{"id": "cd036", "text": "Exception in thread main 나와요", "route": "code_debug", "stuck": false, "note": ""}
+{"id": "cd038", "text": "답이 이상하게 나와요 코드 실행하면", "route": "code_debug", "stuck": false, "note": "오탐 주의: 답"}
+{"id": "cd039", "text": "cannot find symbol 에러", "route": "code_debug", "stuck": false, "note": ""}
+{"id": "cd042", "text": "메모리 초과 떴어요", "route": "code_debug", "stuck": false, "note": ""}
+{"id": "cd045", "text": "함수 호출하면 None만 나와요", "route": "code_debug", "stuck": false, "note": ""}
+{"id": "cd046", "text": "작동을 안 해요 진짜 모르겠어요", "route": "code_debug", "stuck": true, "note": ""}
+{"id": "cd047", "text": "SQL 실행하면 syntax error near 라고 떠요", "route": "code_debug", "stuck": false, "note": ""}
+{"id": "cd048", "text": "제 코드 에러 나는데 맞게 짠 거 맞아요?", "route": "code_debug", "stuck": false, "note": "우선순위: code_debug > answer_check"}
+{"id": "cd049", "text": "오류 나는데 정답 코드 줘", "route": "code_debug", "stuck": true, "note": "우선순위: code_debug > answer_request, 정답 요청이라 stuck"}
+{"id": "cd050", "text": "컴파일러가 expected ';' 래요", "route": "code_debug", "stuck": false, "note": ""}
