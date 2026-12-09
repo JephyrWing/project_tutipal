@@ -51,7 +51,7 @@
 /* 06 챗봇 */
 .chat-page { height: 100%; display: flex; flex-direction: column; padding: 24px 28px; border-radius: var(--radius-lg); }
 .chat-head { display: flex; align-items: center; gap: 14px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
-.chat-head h1 { margin: 0; font-size: 30px; letter-spacing: -0.5px; }
+.chat-head h1 { margin: 0; font-size: 30px; letter-spacing: -0.5px; white-space: nowrap; flex-shrink: 0; }
 .topic-select { display: flex; align-items: center; gap: 10px; margin-left: auto; }
 .topic-select .subject-picker { flex-direction: row; width: auto; }
 .topic-select .subject-picker select, .topic-select .subject-picker input { height: 42px; font-size: 15px; width: 200px; }
@@ -108,7 +108,11 @@
 .btn-danger:hover:not(:disabled) { background: var(--red-hover); }
 .row-between { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 
-.session-create { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; padding-top: 24px; }
+/* 창 폭이 아니라 본문 폭 기준으로 2단 ↔ 1단. (Electron 최소 창 900px 에서는 사이드바를 빼면 본문이 ~725px) */
+.session-create { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 24px; padding-top: 24px; }
+.session-create > .session-card { min-width: 0; }
+.ai-retention-input { display: flex; flex-direction: column; gap: 6px; }
+.ai-retention-input .row-gap { display: flex; flex-wrap: wrap; align-items: center; }
 .session-card { display: flex; flex-direction: column; align-items: center; gap: 18px; padding: 32px; border-radius: var(--radius-lg); text-align: center; }
 .code-card { justify-content: center; }
 .field { display: flex; flex-direction: column; gap: 8px; width: 100%; text-align: left; font-size: 20px; }
@@ -122,8 +126,8 @@
 }
 .radio-card.on { background: var(--primary-weak); border-color: var(--primary); }
 .radio-card input { accent-color: var(--primary); width: 18px; height: 18px; }
-.code-row { display: flex; align-items: center; gap: 16px; }
-.invite-code { font-size: 56px; font-weight: 900; letter-spacing: 4px; }
+.code-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 16px; }
+.invite-code { font-size: clamp(40px, 4.5vw, 56px); font-weight: 900; letter-spacing: 4px; }
 .join-card { width: min(480px, 100%); }
 .join-card h1 { margin: 0; font-size: 34px; }
 .code-input { width: 100%; text-align: center; font-size: 34px; font-weight: 800; letter-spacing: 14px; text-indent: 14px; text-transform: uppercase; }
@@ -131,7 +135,7 @@
 .session-page { height: 100%; display: flex; flex-direction: column; gap: 14px; }
 .session-page .chat-page { flex: 1; min-height: 0; width: 100%; }
 .session-head h1 { margin: 0; font-size: 28px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
-.session-title { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.session-title { min-width: 0; max-width: 100%; overflow-wrap: anywhere; word-break: keep-all; }
 .session-head h1 .badge { flex-shrink: 0; white-space: nowrap; }
 .session-head p { margin: 4px 0 0; overflow-wrap: anywhere; }
 .tabs { display: flex; align-items: center; gap: 4px; border-bottom: 1px solid var(--line); }
@@ -142,7 +146,8 @@
 .tabs [role='tab'][aria-selected='true'] { color: var(--primary); border-bottom-color: var(--primary); }
 .tabs [role='tab']:disabled { opacity: 0.4; cursor: default; }
 .tabs-end { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; }
-.session-page .tabs { flex-shrink: 0; overflow-x: auto; }
+/* 탭이 많은 선생님 화면: 좁은 창에서 가로 스크롤 뒤로 숨기지 않고 다음 줄로 넘긴다 */
+.session-page .tabs { flex-shrink: 0; flex-wrap: wrap; row-gap: 0; }
 .session-page .tabs [role='tab'], .session-page .tabs-end { flex-shrink: 0; white-space: nowrap; }
 .session-body { padding: 24px 28px; border-radius: var(--radius-lg); display: flex; flex-direction: column; gap: 16px; }
 .session-empty { flex: 1; display: grid; place-items: center; align-content: center; gap: 8px; border-radius: var(--radius-lg); }
@@ -158,9 +163,6 @@
 .switch:checked::after { transform: translateX(22px); }
 .switch:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .settings .row-between .btn-lg { width: auto; padding: 0 28px; }
-@media (max-width: 860px) {
-  .session-create { grid-template-columns: 1fr; }
-}
 
 /* 2단계: 이해도 질문 (목업 15 · 16 · 22 · 23 · 24) */
 .badge-gray { background: var(--surface-2); color: var(--text-2); }
@@ -286,6 +288,7 @@
 .tabs [role='tab'] { position: relative; }
 .tab-dot { position: absolute; top: 8px; right: 6px; width: 8px; height: 8px; border-radius: 50%; background: var(--red); }
 .live-body { flex: 1; min-height: 0; overflow: auto; }
+.live-body > .btn { align-self: flex-start; }
 .live-badges { display: flex; gap: 8px; }
 .live-screen-scale { display: flex; align-items: center; gap: 12px; font-weight: 700; }
 .live-screen-scale input { width: min(180px, 45%); accent-color: var(--primary); }
