@@ -65,16 +65,40 @@ tutipal:
     s3:
       region: ${AWS_REGION:ap-northeast-2}
       bucket: ${S3_BUCKET:}
-  # PT-86: 검색 후보 재순위화 (FastAPI /v1/rerank, 주소·내부 키는 app.ai.*). 계약: docs/AI_WORKFLOW_CONTRACT.md 3.1
-  # 환경 변수로 바꿀 때: TUTIPAL_RAG_RERANK_ENABLED=true 등 (relaxed binding)
+  # 자료 RAG 검색 (docs/AI_WORKFLOW_CONTRACT.md 3.1). 채택안 = docs/PT-86_RAG_EVAL.md 34·35절 (PM 2026-12-09):
+  # 코사인 후보 C ∪ Kiwi 형태소 BM25 후보 B → cross-encoder 재순위화 (AI 노드 GPU) → 상위 5.
+  # 주소·내부 키는 app.ai.*. 환경 변수로 바꿀 때: TUTIPAL_RAG_RERANK_ENABLED=false 등 (relaxed binding)
   rag:
     rerank:
-      enabled: false
-      # 켰을 때 가져올 후보 수 (1..32 로 보정). 측정·동결값 10 (docs/PT-86_RAG_EVAL.md 3)
-      candidates: 10
-      timeout: 2s
-      # 0.5 필터 뒤 후보가 이보다 적으면 재순위화하지 않음
+      # 끄면 하이브리드도 쓰지 않고 예전처럼 코사인 상위 k
+      enabled: true
+      # C: 코사인 후보 수 (1..32 로 보정, 유사도 0.5 이상만). 평가 34절 6항 = 20
+      candidates: 20
+      # /v1/rerank 전체 대기 (연결 1s 포함). 넘으면 C 의 코사인 순서. U 최대 40 개 GPU 평가 p50 0.64s / p95 0.85s
+      # + Tunnel ② 왕복 + 앞 요청 대기를 더해 3s. AI 노드 RERANK_QUEUE_TIMEOUT_MS 는 이보다 충분히 작게 (예: 1500)
+      timeout: 3s
+      # 0.5 필터 뒤 후보(U)가 이보다 적으면 재순위화하지 않음
       min-candidates: 2
+    hybrid:
+      # B: BM25 후보 확장. rerank.enabled 일 때만 쓴다. 실패하면 C 만으로 재순위화
+      enabled: true
+      # B 크기 (1..32, 점수 > 0 만). 평가 = 20. C + B 는 /v1/rerank 한 번(최대 64)에 들어간다
+      bm25-candidates: 20
+      # 채팅 경로에서 질문 하나 토큰화 전체 대기. 넘으면 C 만
+      tokenize-timeout: 1s
+      # 인덱싱 · 백필에서 조각 64개 묶음 하나 토큰화 전체 대기
+      index-timeout: 30s
+      # 토큰 없는 조각 · 다른 토크나이저 버전 조각 채우기 (docs/RAG_REINDEX.md 6절)
+      backfill:
+        enabled: true
+        interval: 30s
+        batch-size: 64
+        # 한 번 돌 때 최대 묶음 수 (64 x 8 = 조각 512개)
+        max-batches: 8
+    context:
+      # 최종 k (1..5, FastAPI /v1/agent/chat materials[] 상한 5). 패킹은 평가 계약 고정값: 항목당 1,500자, 합계 5,300자
+      # (RagContextPacker). k 를 줄여도 합계 상한은 그대로다
+      max-items: 5
   materials:
     # char800-v1 (기존 문단·800자) | section-v1 (제목 경로·문장 단위) | slide-v1 (강의 슬라이드: 같은 제목 슬라이드 묶기,
     # 제목만 있는 쪽 버림, docs/RAG_LECTURE_EVAL.md 8절). 바꾸면 docs/RAG_REINDEX.md

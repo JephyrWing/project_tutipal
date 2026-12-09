@@ -236,7 +236,7 @@ class TutorServiceAgentTest {
                 new AgentDtos.ContextMessage("assistant", "0부터 세요"));
         assertThat(body.materials()).extracting(AgentDtos.Material::content)
                 .containsExactly("첫 자료", "둘째 자료", "셋째 자료");
-        verify(rag).search(SESSION, QUESTION, 3);
+        verify(rag).search(SESSION, QUESTION, 5);
         verify(ai, never()).chatStream(anyString(), anyList(), any());
         assertThat(agentEvents).singleElement().satisfies(e -> {
             assertThat(e.answerHidden()).isTrue();
@@ -354,8 +354,8 @@ class TutorServiceAgentTest {
     void twoResearchRoundsReplaceMaterialsRecheckAccessAndStillCountOneChat() {
         quota = AiQuotaFixtures.quota(2, Duration.ofHours(1), clock);
         rebuild(true);
-        when(rag.search(SESSION, "q1", 3)).thenReturn(List.of(new RagHit("q1.pdf", 1, "q1 자료", 0.9)));
-        when(rag.search(SESSION, "q2", 3)).thenReturn(List.of(new RagHit("q2a.pdf", 1, "q2 자료 A", 0.9),
+        when(rag.search(SESSION, "q1", 5)).thenReturn(List.of(new RagHit("q1.pdf", 1, "q1 자료", 0.9)));
+        when(rag.search(SESSION, "q2", 5)).thenReturn(List.of(new RagHit("q2a.pdf", 1, "q2 자료 A", 0.9),
                 new RagHit("q2b.pdf", 2, "q2 자료 B", 0.8)));
         Map<String, Object> state1 = Map.of("v", 1, "step", "a");
         Map<String, Object> state2 = Map.of("v", 1, "step", "b");
@@ -374,13 +374,13 @@ class TutorServiceAgentTest {
         assertThat(deltas).startsWith("답");
 
         InOrder order = inOrder(sessions, rag, ai);
-        order.verify(rag).search(SESSION, QUESTION, 3);
+        order.verify(rag).search(SESSION, QUESTION, 5);
         order.verify(ai).agentStream(any(), any());
         order.verify(sessions).requireActiveRole(USER, SESSION);
-        order.verify(rag).search(SESSION, "q1", 3);
+        order.verify(rag).search(SESSION, "q1", 5);
         order.verify(ai).agentStream(any(), any());
         order.verify(sessions).requireActiveRole(USER, SESSION);
-        order.verify(rag).search(SESSION, "q2", 3);
+        order.verify(rag).search(SESSION, "q2", 5);
         order.verify(ai).agentStream(any(), any());
 
         assertThat(invocations(slots)).isEqualTo(1);
@@ -396,7 +396,7 @@ class TutorServiceAgentTest {
         assertThatThrownBy(() -> run(student(QUESTION))).isInstanceOf(RuntimeException.class);
 
         verify(ai, times(3)).agentStream(any(), any());
-        verify(rag, never()).search(SESSION, "q3", 3);
+        verify(rag, never()).search(SESSION, "q3", 5);
         assertThat(deltas).isEmpty();
         assertThat(agentEvents).isEmpty();
     }
@@ -413,7 +413,7 @@ class TutorServiceAgentTest {
         assertThatThrownBy(() -> run(student(QUESTION))).isInstanceOf(RuntimeException.class);
 
         verify(ai, times(1)).agentStream(any(), any());
-        verify(rag, never()).search(SESSION, "q1", 3);
+        verify(rag, never()).search(SESSION, "q1", 5);
     }
 
     @Test
@@ -423,7 +423,7 @@ class TutorServiceAgentTest {
         assertThatThrownBy(() -> run(student(QUESTION))).isInstanceOf(RuntimeException.class);
 
         verify(ai, times(1)).agentStream(any(), any());
-        verify(rag, never()).search(SESSION, "q1", 3);
+        verify(rag, never()).search(SESSION, "q1", 5);
     }
 
     @ParameterizedTest
@@ -454,7 +454,7 @@ class TutorServiceAgentTest {
 
         run(student(QUESTION));
 
-        verify(rag).search(SESSION, query, 3);
+        verify(rag).search(SESSION, query, 5);
     }
 
     @Test
@@ -465,7 +465,7 @@ class TutorServiceAgentTest {
 
         assertThatThrownBy(() -> run(student(QUESTION))).isInstanceOf(RuntimeException.class);
 
-        verify(rag, never()).search(SESSION, "q1", 3);
+        verify(rag, never()).search(SESSION, "q1", 5);
         verify(ai, times(1)).agentStream(any(), any());
     }
 

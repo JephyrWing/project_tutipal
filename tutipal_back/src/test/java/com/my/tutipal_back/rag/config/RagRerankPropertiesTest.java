@@ -27,10 +27,42 @@ class RagRerankPropertiesTest {
     void applicationYamlBindsRerankDefaults() throws Exception {
         RagRerankProperties props = Binder.get(applicationYaml()).bind("tutipal.rag.rerank", RagRerankProperties.class).get();
 
-        assertThat(props.enabled()).isFalse();
-        assertThat(props.candidates()).isEqualTo(10);
-        assertThat(props.timeout()).isEqualTo(Duration.ofSeconds(2));
+        // adopted hybrid rerank (docs/PT-86_RAG_EVAL.md 35, PM 2026-12-09): on, C = 20, timeout re-set for GPU + tunnel
+        assertThat(props.enabled()).isTrue();
+        assertThat(props.candidates()).isEqualTo(20);
+        assertThat(props.timeout()).isEqualTo(Duration.ofSeconds(3));
         assertThat(props.minCandidates()).isEqualTo(2);
+    }
+
+    @Test
+    void applicationYamlBindsHybridAndContextDefaults() throws Exception {
+        Binder binder = Binder.get(applicationYaml());
+        RagHybridProperties hybrid = binder.bind("tutipal.rag.hybrid", RagHybridProperties.class).get();
+        RagContextProperties context = binder.bind("tutipal.rag.context", RagContextProperties.class).get();
+
+        assertThat(hybrid.enabled()).isTrue();
+        assertThat(hybrid.bm25Candidates()).isEqualTo(20);
+        assertThat(hybrid.tokenizeTimeout()).isEqualTo(Duration.ofSeconds(1));
+        assertThat(hybrid.indexTimeout()).isEqualTo(Duration.ofSeconds(30));
+        assertThat(hybrid.backfill()).isEqualTo(new RagHybridProperties.Backfill(true, 64, 8));
+        assertThat(applicationYaml().getProperty("tutipal.rag.hybrid.backfill.interval")).isEqualTo("30s");
+        assertThat(context.maxItems()).isEqualTo(5);
+    }
+
+    @Test
+    void hybridAndContextValuesAreClamped() {
+        RagHybridProperties hybrid = new RagHybridProperties(true, 100, Duration.ZERO, null,
+                new RagHybridProperties.Backfill(true, 500, 0));
+        assertThat(hybrid.bm25Candidates()).isEqualTo(32);
+        assertThat(hybrid.tokenizeTimeout()).isEqualTo(Duration.ofSeconds(1));
+        assertThat(hybrid.indexTimeout()).isEqualTo(Duration.ofSeconds(30));
+        assertThat(hybrid.backfill().batchSize()).isEqualTo(64);
+        assertThat(hybrid.backfill().maxBatches()).isEqualTo(1);
+        assertThat(new RagHybridProperties(true, 0, null, null, null).bm25Candidates()).isEqualTo(1);
+        // C (<= 32) + B (<= 32) always fits one /v1/rerank request (<= 64 documents)
+        assertThat(RagRerankProperties.MAX_CANDIDATES + RagHybridProperties.MAX_BM25_CANDIDATES).isEqualTo(64);
+        assertThat(new RagContextProperties(9).maxItems()).isEqualTo(5);
+        assertThat(new RagContextProperties(0).maxItems()).isEqualTo(1);
     }
 
     @Test
