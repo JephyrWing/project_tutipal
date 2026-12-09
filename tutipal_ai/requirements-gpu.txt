@@ -1,0 +1,6 @@
+# PT-86 35 GPU reranker (RERANK_BACKEND=torch, dragonkue/bge-reranker-v2-m3-ko on CUDA fp16). Installed on top of
+# requirements.lock.txt only when the image is built with WITH_RERANKER_GPU=true (docs/AI_WORKFLOW_CONTRACT.md 3.4).
+# torch from https://download.pytorch.org/whl/cu126 (CUDA 12.6 wheels: needs NVIDIA driver >= 560 on the host).
+# transformers 5.27.0 is the first line compatible with the pinned tokenizers 0.23.3 / huggingface_hub 2.4.0.
+torch==2.14.1+cu126
+transformers==5.27.0

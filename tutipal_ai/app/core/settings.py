@@ -22,6 +22,10 @@ class ModelSettings:
     anthropic_max_tokens: int = 16000
     # Ollama `think` for every non-grading call (chat, agent answer, variants, summaries). Grading always sends false.
     think: bool = False
+    # Ollama num_ctx for every call on MODEL_NAME (chat, agent, variants, summaries, OCR). None = not sent (Ollama
+    # default, 4096 on the AI node). All of them send the same value so Ollama never reloads the shared model for a
+    # different context size. Grading never sends it (its Modelfile fixes num_ctx 4096, the training condition).
+    num_ctx: int | None = None
     api_key: str = field(default="", repr=False)
     openai_api_key: str = field(default="", repr=False)
     anthropic_api_key: str = field(default="", repr=False)
@@ -49,9 +53,28 @@ def parse_think(raw: str) -> bool:
     return value == "true"
 
 
+NUM_CTX_RANGE = (2048, 65536)
+
+
+def parse_num_ctx(raw: str) -> int | None:
+    """MODEL_NUM_CTX: empty = not sent; otherwise an integer in NUM_CTX_RANGE (a configuration error otherwise)."""
+    value = raw.strip()
+    if not value:
+        return None
+    low, high = NUM_CTX_RANGE
+    try:
+        number = int(value)
+    except ValueError:
+        raise ValueError(f"MODEL_NUM_CTX must be an integer between {low} and {high}") from None
+    if not low <= number <= high:
+        raise ValueError(f"MODEL_NUM_CTX must be an integer between {low} and {high}")
+    return number
+
+
 def validate_think_setting() -> None:
-    """Startup check of MODEL_THINK only; the other model settings stay checked per request."""
+    """Startup check of MODEL_THINK and MODEL_NUM_CTX; the other model settings stay checked per request."""
     parse_think(_setting("MODEL_THINK", default="false"))
+    parse_num_ctx(_setting("MODEL_NUM_CTX"))
 
 
 def load_model_settings() -> ModelSettings:
@@ -75,6 +98,7 @@ def load_model_settings() -> ModelSettings:
         anthropic_model=_setting("ANTHROPIC_MODEL", default="claude-haiku-5-5"),
         anthropic_max_tokens=output_limit,
         think=parse_think(_setting("MODEL_THINK", default="false")),
+        num_ctx=parse_num_ctx(_setting("MODEL_NUM_CTX")),
         api_key=_setting("MODEL_API_KEY"),
         openai_api_key=_setting("OPENAI_API_KEY"),
         anthropic_api_key=_setting("ANTHROPIC_API_KEY"),
@@ -83,19 +107,30 @@ def load_model_settings() -> ModelSettings:
 
 
 DEFAULT_RERANK_MODEL = "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1"
+# docs/PT-86_RAG_EVAL.md 35: GPU cross-encoder adopted with the hybrid retrieval. The response model name is the HF id.
+DEFAULT_TORCH_RERANK_MODEL = "dragonkue/bge-reranker-v2-m3-ko"
+RERANK_BACKENDS = ("onnx", "torch")
 
 
 @dataclass(frozen=True)
 class RerankSettings:
-    """PT-86 /v1/rerank. 모델이 없거나 꺼져 있어도 앱은 뜨고 /v1/rerank 만 503을 돌려준다."""
+    """PT-86 /v1/rerank. 모델이 없거나 꺼져 있어도 앱은 뜨고 /v1/rerank 만 503을 돌려준다.
+
+    backend "onnx": CPU ONNX cross-encoder (RERANK_MODEL_DIR, RERANK_MODEL_NAME, RERANK_MAX_LENGTH, RERANK_THREADS).
+    backend "torch": CUDA fp16 transformers cross-encoder (RERANK_TORCH_*). Separate variable names keep the ONNX
+    values that the Docker image and compose already set from leaking into the GPU model.
+    """
 
     enabled: bool = False
+    backend: str = "onnx"
     model_dir: str = "/models/reranker"
     model_name: str = DEFAULT_RERANK_MODEL
     max_length: int = 256
     threads: int = 2
     # Spring 재순위화 timeout(2s)보다 짧게: 앞 요청을 기다리다 Spring이 이미 포기한 요청까지 추론하지 않는다.
     queue_timeout_ms: int = 1000
+    # torch only: (query, document) pairs per forward pass
+    batch_size: int = 16
 
 
 def _bounded_int(name: str, default: int, low: int, high: int) -> int:
@@ -108,28 +143,74 @@ def _bounded_int(name: str, default: int, low: int, high: int) -> int:
     return value
 
 
+def _rerank_model(backend: str) -> tuple[str, str]:
+    if backend == "torch":
+        return (_setting("RERANK_TORCH_MODEL_DIR", default="/models/reranker-torch"),
+                _setting("RERANK_TORCH_MODEL_NAME", default=DEFAULT_TORCH_RERANK_MODEL))
+    return (_setting("RERANK_MODEL_DIR", default="/models/reranker"),
+            _setting("RERANK_MODEL_NAME", default=DEFAULT_RERANK_MODEL))
+
+
 def load_rerank_settings() -> RerankSettings:
     """재순위화 설정. 꺼져 있으면 숫자 설정을 검사하지 않고, 켜져 있는데 값이 잘못되면 재순위화만 끈다.
 
     어느 경우에도 예외를 올리지 않는다: 부가 기능 설정 때문에 채팅·임베딩 앱 기동이 막히지 않게 한다.
     """
-    model_dir = _setting("RERANK_MODEL_DIR", default="/models/reranker")
-    model_name = _setting("RERANK_MODEL_NAME", default=DEFAULT_RERANK_MODEL)
+    backend = _setting("RERANK_BACKEND", default="onnx").lower()
+    model_dir, model_name = _rerank_model(backend)
     if _setting("RERANK_ENABLED", default="false").lower() != "true":
-        return RerankSettings(enabled=False, model_dir=model_dir, model_name=model_name)
+        return RerankSettings(enabled=False, backend=backend, model_dir=model_dir, model_name=model_name)
     try:
+        if backend not in RERANK_BACKENDS:
+            raise ValueError("RERANK_BACKEND must be onnx or torch")
+        if backend == "torch":
+            # 1024 = the eval condition of docs/PT-86_RAG_EVAL.md 35 (bge_rerank_server.py MAX_LENGTH)
+            max_length = _bounded_int("RERANK_TORCH_MAX_LENGTH", 1024, 16, 8192)
+            batch_size = _bounded_int("RERANK_TORCH_BATCH_SIZE", 16, 1, 64)
+        else:
+            max_length = _bounded_int("RERANK_MAX_LENGTH", 256, 16, 8192)
+            batch_size = RerankSettings.batch_size
         return RerankSettings(
             enabled=True,
+            backend=backend,
             model_dir=model_dir,
             model_name=model_name,
-            max_length=_bounded_int("RERANK_MAX_LENGTH", 256, 16, 8192),
+            max_length=max_length,
             threads=_bounded_int("RERANK_THREADS", 2, 1, 64),
             queue_timeout_ms=_bounded_int("RERANK_QUEUE_TIMEOUT_MS", 1000, 0, 60000),
+            batch_size=batch_size,
         )
     except ValueError as error:
         # 값 자체는 남기지 않고 어떤 설정이 잘못됐는지만 남긴다.
         _log.warning("rerank disabled: invalid setting (%s)", str(error).split(" must ")[0])
-        return RerankSettings(enabled=False, model_dir=model_dir, model_name=model_name)
+        return RerankSettings(enabled=False, backend=backend, model_dir=model_dir, model_name=model_name)
+
+
+@dataclass(frozen=True)
+class TokenizeSettings:
+    """POST /v1/tokenize (Kiwi morphemes for the Spring BM25 index). Off or broken = only that path is 503."""
+
+    enabled: bool = False
+    # Kiwi runs in worker threads; at most this many requests at once (one shared Kiwi instance).
+    concurrency: int = 2
+    # A request waits at most this long for a free slot before 503 "tokenize busy".
+    queue_timeout_ms: int = 1000
+
+
+def load_tokenize_settings() -> TokenizeSettings:
+    """Never raises: an invalid number turns tokenize off (the warning names the setting, not the value)."""
+    if _setting("TOKENIZE_ENABLED", default="false").lower() != "true":
+        return TokenizeSettings(enabled=False)
+    try:
+        return TokenizeSettings(
+            enabled=True,
+            concurrency=_bounded_int("TOKENIZE_CONCURRENCY", 2, 1, 8),
+            queue_timeout_ms=_bounded_int("TOKENIZE_QUEUE_TIMEOUT_MS", 1000, 0, 60000),
+        )
+    except ValueError as error:
+        _log.warning("tokenize disabled: invalid setting (%s)", str(error).split(" must ")[0])
+        return TokenizeSettings(enabled=False)
+
 
 @dataclass(frozen=True)
 class FocusSettings:

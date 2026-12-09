@@ -1,8 +1,10 @@
 """PT-86: Spring이 넘긴 검색 후보를 cross-encoder로 점수화한다 (요청 단위, 무상태).
 
 - 모델은 앱 시작(lifespan) 때 한 번 읽는다. 모델이 없거나 RERANK_ENABLED가 true가 아니면 앱은 뜨고 /v1/rerank만 503.
-- onnxruntime·tokenizers·numpy는 실제 모델을 읽을 때만 import한다 (테스트·모델 없는 환경에서 앱이 떠야 함).
-- 추론은 CPU를 오래 쓰므로 이벤트 루프 밖 스레드에서, 한 번에 하나씩(Semaphore 1) 실행한다.
+- RERANK_BACKEND: onnx(기본, CPU ONNX) 또는 torch(CUDA fp16 transformers, docs/PT-86_RAG_EVAL.md 35 채택 모델).
+  torch는 CUDA가 없으면 CPU로 돌리지 않고 503이다 (568M 모델을 몰래 CPU에서 돌리지 않음).
+- onnxruntime·tokenizers·numpy·torch·transformers는 실제 모델을 읽을 때만 import한다 (테스트·모델 없는 환경에서 앱이 떠야 함).
+- 추론은 이벤트 루프 밖 스레드에서, 한 번에 하나씩(Semaphore 1) 실행한다.
 - 로그에는 모델 이름·후보 수·소요 ms·예외 종류만 남긴다. 질문과 조각 원문은 남기지 않는다.
 """
 import asyncio
@@ -10,6 +12,7 @@ import logging
 import math
 import time
 from collections.abc import Awaitable, Callable
+from contextlib import AbstractContextManager as ContextManager
 from pathlib import Path
 from typing import Protocol
 
@@ -105,22 +108,123 @@ class OnnxCrossEncoder:
         return [float(value) for value in logits]
 
 
+TORCH_REQUIRED_FILES = ("config.json", "model.safetensors", "tokenizer.json")
+
+
+class TorchCrossEncoder:
+    """CUDA fp16 transformers cross-encoder (dragonkue/bge-reranker-v2-m3-ko, docs/PT-86_RAG_EVAL.md 35).
+
+    Same scoring as the eval server bge_rerank_server.py: tokenizer([[query, doc], ...], padding=True, truncation=True,
+    max_length) -> model(**enc).logits.view(-1) as float. Pairs are sorted by length and scored batch_size at a time
+    (less padding, bounded activation memory), then put back in request order. After each request the CUDA cache is
+    released so the GPU memory left for Ollama stays the weights plus nothing.
+
+    Built by load_torch_cross_encoder(); tests pass fake tokenizer/model/torch parts directly.
+    """
+
+    def __init__(self, tokenizer, model, *, model_name: str, max_length: int, batch_size: int, device: str,
+                 inference_mode: Callable[[], ContextManager], empty_cache: Callable[[], None]) -> None:
+        self._tokenizer = tokenizer
+        self._model = model
+        self._max_length = max_length
+        self._batch_size = batch_size
+        self._device = device
+        self._inference_mode = inference_mode
+        self._empty_cache = empty_cache
+        self.model_name = model_name
+
+    def _forward(self, query: str, documents: list[str]) -> list[float]:
+        encoded = self._tokenizer([[query, document] for document in documents], padding=True, truncation=True,
+                                  max_length=self._max_length, return_tensors="pt").to(self._device)
+        return [float(value) for value in self._model(**encoded).logits.view(-1).float().cpu().tolist()]
+
+    def score(self, query: str, documents: list[str]) -> list[float]:
+        order = sorted(range(len(documents)), key=lambda index: len(documents[index]), reverse=True)
+        scores: list[float | None] = [None] * len(documents)
+        try:
+            with self._inference_mode():
+                for start in range(0, len(order), self._batch_size):
+                    batch = order[start:start + self._batch_size]
+                    values = self._forward(query, [documents[index] for index in batch])
+                    if len(values) != len(batch):
+                        raise ValueError("unexpected reranker output shape")
+                    for index, value in zip(batch, values):
+                        scores[index] = value
+        finally:
+            self._empty_cache()
+        return [float(value) for value in scores]
+
+
+class CudaUnavailable(Exception):
+    pass
+
+
+def load_torch_cross_encoder(settings: RerankSettings) -> TorchCrossEncoder:
+    """Imports torch/transformers only here. Never falls back to CPU: no CUDA -> CudaUnavailable (then 503)."""
+    import torch
+
+    if not torch.cuda.is_available():
+        raise CudaUnavailable()
+    from transformers import AutoModelForSequenceClassification, AutoTokenizer
+
+    model_dir = str(settings.model_dir)
+    # local files only (no hub access at runtime), safetensors only (no pickle), no remote code
+    tokenizer = AutoTokenizer.from_pretrained(model_dir, local_files_only=True)
+    model = AutoModelForSequenceClassification.from_pretrained(
+        model_dir, dtype=torch.float16, local_files_only=True, use_safetensors=True, trust_remote_code=False)
+    model = model.to("cuda").eval()
+    scorer = TorchCrossEncoder(tokenizer, model, model_name=settings.model_name, max_length=settings.max_length,
+                               batch_size=settings.batch_size, device="cuda", inference_mode=torch.inference_mode,
+                               empty_cache=torch.cuda.empty_cache)
+    # warm-up with one full batch of ~400-token pairs: CUDA context, cuBLAS and the kernels for real shapes are set up
+    # here, not in the first request (measured: the first 40-document request took 3.9s without it; Spring waits 3s)
+    scorer.score("warm up", ["warm up " * 128] * settings.batch_size)
+    return scorer
+
+
+def _load_onnx(settings: RerankSettings) -> RerankScorer | None:
+    model_dir = Path(settings.model_dir)
+    if not (model_dir / MODEL_FILE).is_file() or not (model_dir / TOKENIZER_FILE).is_file():
+        log.warning("rerank model missing; /v1/rerank returns 503")
+        return None
+    return OnnxCrossEncoder(model_dir, settings.model_name, settings.max_length, settings.threads)
+
+
+def _load_torch(settings: RerankSettings) -> RerankScorer | None:
+    model_dir = Path(settings.model_dir)
+    if not all((model_dir / name).is_file() for name in TORCH_REQUIRED_FILES):
+        log.warning("rerank torch model missing; /v1/rerank returns 503")
+        return None
+    try:
+        return torch_loader(settings)
+    except CudaUnavailable:
+        log.warning("rerank torch backend: CUDA unavailable; /v1/rerank returns 503 (no CPU fallback)")
+        return None
+    except ImportError:
+        log.warning("rerank torch backend: torch/transformers not installed (image built without "
+                    "WITH_RERANKER_GPU); /v1/rerank returns 503")
+        return None
+
+
+# replaced in tests by a fake loader
+torch_loader: Callable[[RerankSettings], RerankScorer] = load_torch_cross_encoder
+
+
 def load_scorer(settings: RerankSettings) -> RerankScorer | None:
     """시작할 때 한 번. 꺼져 있거나 모델 파일이 없거나 읽기에 실패하면 None (앱은 계속 뜬다)."""
     if not settings.enabled:
         log.info("rerank disabled")
         return None
-    model_dir = Path(settings.model_dir)
-    if not (model_dir / MODEL_FILE).is_file() or not (model_dir / TOKENIZER_FILE).is_file():
-        log.warning("rerank model missing; /v1/rerank returns 503")
-        return None
     started = time.perf_counter()
     try:
-        scorer = OnnxCrossEncoder(model_dir, settings.model_name, settings.max_length, settings.threads)
+        scorer = _load_torch(settings) if settings.backend == "torch" else _load_onnx(settings)
     except Exception as error:  # noqa: BLE001 - 어떤 실패든 재순위화만 끄고 앱은 계속 뜬다
-        log.warning("rerank model load failed: %s", type(error).__name__)
+        log.warning("rerank model load failed: backend=%s %s", settings.backend, type(error).__name__)
         return None
-    log.info("rerank model loaded: model=%s ms=%d", settings.model_name, (time.perf_counter() - started) * 1000)
+    if scorer is None:
+        return None
+    log.info("rerank model loaded: backend=%s model=%s ms=%d", settings.backend, settings.model_name,
+             (time.perf_counter() - started) * 1000)
     return scorer
 
 

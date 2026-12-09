@@ -49,7 +49,7 @@ def _base_url(settings: ModelSettings) -> str:
 
 # PT-88: the grading model was trained and measured with thinking off, greedy decoding (eval seed 0) and the
 # eval --grade-num-predict 512 output cap.
-# num_ctx is left to the server/Modelfile: a different num_ctx would make Ollama reload a shared model.
+# num_ctx is left to the grading Modelfile (4096, the training condition); MODEL_NUM_CTX never applies to grading.
 GRADE_OPTIONS = {"temperature": 0, "seed": 0, "num_predict": 512}
 
 
@@ -80,6 +80,8 @@ async def chat_stream(settings: ModelSettings, messages: list[dict], json_mode: 
         # Ollama turns thinking on by default for thinking-capable models (qwen3.5 etc.) when `think` is absent, and
         # the hidden thinking can use the whole context before any answer text. Always send it explicitly.
         payload["think"] = settings.think
+        if settings.num_ctx is not None:
+            payload["options"] = {"num_ctx": settings.num_ctx}
     output_size = 0
     # 한 번의 모델 호출은 최대 5분. 클라이언트 중단 시 HTTP 스트림도 닫힌다.
     async with asyncio.timeout(300), httpx.AsyncClient(timeout=TIMEOUT, trust_env=False) as client:
@@ -185,9 +187,11 @@ async def vision_once(settings: ModelSettings, model: str, prompt: str, image: s
                       options: dict) -> tuple[str, bool]:
     """Returns (text, cut_off). cut_off is True when the model stopped at num_predict instead of finishing.
 
-    No num_ctx in options: a different context size would make Ollama reload the model chat is using.
+    num_ctx = MODEL_NUM_CTX when set, the same value chat sends, so Ollama does not reload the shared model.
     think is always false (a hidden thinking pass would spend the output budget before any text).
     """
+    if settings.num_ctx is not None:
+        options = {**options, "num_ctx": settings.num_ctx}
     payload = {"model": model, "stream": False, "think": False, "options": options,
                "messages": [{"role": "user", "content": prompt, "images": [image]}]}
     async with httpx.AsyncClient(timeout=TIMEOUT, trust_env=False) as client:

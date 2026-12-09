@@ -12,9 +12,10 @@ from app.controllers.inference_controller import router as inference_router
 from app.controllers.insights_controller import router as insights_router
 from app.controllers.ocr_controller import router as ocr_router
 from app.controllers.rerank_controller import router as rerank_router
+from app.controllers.tokenize_controller import router as tokenize_router
 from app.core.body_limit import InferenceBodyLimit
 from app.core.settings import require_tracing_disabled, validate_think_setting
-from app.services import focus_service, rerank_service
+from app.services import focus_service, rerank_service, tokenize_service
 
 
 @asynccontextmanager
@@ -25,12 +26,15 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     validate_think_setting()
     # PT-86: 재순위화 모델을 시작할 때 한 번 읽는다. 없거나 꺼져 있어도 앱은 뜬다 (/v1/rerank만 503).
     await rerank_service.startup()
+    # PT-86 35: Kiwi tokenizer for the Spring BM25 index, loaded once with a version check. Off/failed = /v1/tokenize 503.
+    await tokenize_service.startup()
     # PT-90: 집중도 모델(LightGBM 텍스트)을 해시 확인 뒤 한 번 읽는다. 없거나 검사에 실패해도 앱은 뜬다 (/v1/focus/predict만 503).
     await focus_service.startup()
     try:
         yield
     finally:
         focus_service.shutdown()
+        tokenize_service.shutdown()
         rerank_service.shutdown()
 
 
@@ -47,6 +51,7 @@ app.include_router(health_router, prefix="/internal/ai")
 app.include_router(health_router)
 app.include_router(inference_router)
 app.include_router(rerank_router)
+app.include_router(tokenize_router)
 app.include_router(agent_router)
 app.include_router(focus_router)
 app.include_router(insights_router)

@@ -23,6 +23,8 @@ from app.models.question_variant import OriginalQuestion
 SEARCH_STATE_MAX_BYTES = 65536
 SEARCH_STATE_VERSION = 1
 MAX_SEARCH_ROUND = 2
+# PT-86 35 hybrid rerank top 5 (docs/AI_WORKFLOW_CONTRACT.md 7.1)
+MAX_MATERIALS = 5
 QUERY_MAX_CHARS = 500
 
 OpaqueId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
@@ -112,7 +114,8 @@ class AgentChatRequest(_Strict):
     policy: Policy
     allowedTools: list[ToolName] = Field(max_length=3)
     context: AgentContext
-    materials: list[Material] = Field(default_factory=list, max_length=3)
+    # PT-86 35: Spring packs up to 5 reranked chunks (1500 chars each, 5300 in total; RagContextPacker)
+    materials: list[Material] = Field(default_factory=list, max_length=MAX_MATERIALS)
     variantSource: OriginalQuestion | None = None
     search: Search
 
