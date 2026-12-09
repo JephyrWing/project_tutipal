@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -15,6 +16,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.IntStream;
 
@@ -23,6 +25,12 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.slf4j.LoggerFactory;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.AbstractPlatformTransactionManager;
+import org.springframework.transaction.support.DefaultTransactionStatus;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.my.tutipal_back.ai.client.TokenizeClient;
 import com.my.tutipal_back.ai.client.TokenizeUnavailableException;
@@ -60,9 +68,42 @@ class ChunkTokenIndexerTest {
         logger.detachAppender(logs);
     }
 
+    private final List<String> events = new ArrayList<>();
+    private final RecordingTransactionManager tx = new RecordingTransactionManager(events);
+
+    /** Transaction manager without a database: records begin (with propagation) / commit / rollback in order. */
+    static final class RecordingTransactionManager extends AbstractPlatformTransactionManager {
+        private final List<String> events;
+
+        RecordingTransactionManager(List<String> events) {
+            this.events = events;
+        }
+
+        @Override
+        protected Object doGetTransaction() {
+            return new Object();
+        }
+
+        @Override
+        protected void doBegin(Object transaction, TransactionDefinition definition) {
+            events.add("begin:" + (definition.getPropagationBehavior() == TransactionDefinition.PROPAGATION_REQUIRES_NEW
+                    ? "requires_new" : "required"));
+        }
+
+        @Override
+        protected void doCommit(DefaultTransactionStatus status) {
+            events.add("commit");
+        }
+
+        @Override
+        protected void doRollback(DefaultTransactionStatus status) {
+            events.add("rollback");
+        }
+    }
+
     private ChunkTokenIndexer indexer(boolean hybrid, int batch, int maxBatches) {
         return new ChunkTokenIndexer(repository, client, new RagHybridProperties(hybrid, 20, Duration.ofSeconds(1),
-                Duration.ofSeconds(30), new RagHybridProperties.Backfill(true, batch, maxBatches)));
+                Duration.ofSeconds(30), new RagHybridProperties.Backfill(true, batch, maxBatches)), tx);
     }
 
     private static List<ChunkText> chunks(int from, int n) {
@@ -73,10 +114,14 @@ class ChunkTokenIndexerTest {
     private void tokenizerAnswers(String version) {
         when(client.tokenize(anyList(), any())).thenAnswer(inv -> {
             List<String> texts = inv.getArgument(0);
+            events.add("tokenize");
             return new TokenizeClient.Result(version,
                     IntStream.range(0, texts.size()).mapToObj(i -> List.of("t" + i)).toList());
         });
-        when(repository.updateTokens(anyList(), anyString())).thenAnswer(inv -> ((List<?>) inv.getArgument(0)).size());
+        when(repository.updateTokens(anyList(), anyString())).thenAnswer(inv -> {
+            events.add("update");
+            return ((List<?>) inv.getArgument(0)).size();
+        });
     }
 
     @Test
@@ -133,24 +178,54 @@ class ChunkTokenIndexerTest {
     @Test
     void backfillDisabledDoesNothing() {
         new ChunkTokenIndexer(repository, client, new RagHybridProperties(true, 20, null, null,
-                new RagHybridProperties.Backfill(false, 64, 8))).scheduledBackfill();
+                new RagHybridProperties.Backfill(false, 64, 8)), tx).scheduledBackfill();
 
         verifyNoInteractions(repository);
     }
 
     @Test
-    void backfillFirstAsksForMissingTokensThenForStaleVersions() {
+    void afterRestartTheBackfillProbesTheVersionThenFindsMissingAndStaleTokens() {
         tokenizerAnswers(V1);
-        when(repository.findChunksNeedingTokens(isNull(), eq(2))).thenReturn(chunks(1, 2));
         when(repository.findChunksNeedingTokens(eq(V1), eq(2))).thenReturn(chunks(3, 2), List.of());
         ChunkTokenIndexer indexer = indexer(true, 2, 8);
 
-        assertThat(indexer.backfill()).isEqualTo(4);
+        assertThat(indexer.backfill()).isEqualTo(2);
 
+        verify(client).tokenize(List.of(ChunkTokenIndexer.VERSION_PROBE), Duration.ofSeconds(30));
         assertThat(indexer.currentTokenizer()).isEqualTo(V1);
-        verify(repository).findChunksNeedingTokens(null, 2);
+        // never the NULL-only query: stale tokens of an older version are found from the first run on
+        verify(repository, never()).findChunksNeedingTokens(isNull(), anyInt());
         verify(repository, times(2)).findChunksNeedingTokens(V1, 2);
-        verify(repository, times(2)).updateTokens(anyList(), eq(V1));
+    }
+
+    @Test
+    void everyChunkWithOldVersionTokensAfterRestartIsRefreshed() {
+        // all chunks carry kiwi-r0 tokens, none is NULL; the AI node now answers V1
+        tokenizerAnswers(V1);
+        when(repository.findChunksNeedingTokens(isNull(), anyInt())).thenReturn(List.of());
+        when(repository.findChunksNeedingTokens(eq(V1), anyInt())).thenReturn(chunks(1, 3), List.of());
+
+        assertThat(indexer(true, 64, 8).backfill()).isEqualTo(3);
+        verify(repository).updateTokens(anyList(), eq(V1));
+    }
+
+    @Test
+    void failedVersionProbeEndsTheRunAndTheNextRunProbesAgain() {
+        when(client.tokenize(eq(List.of(ChunkTokenIndexer.VERSION_PROBE)), any()))
+                .thenThrow(new TokenizeUnavailableException("connect"))
+                .thenReturn(new TokenizeClient.Result(V1, List.of(List.of("버전", "확인"))));
+        when(repository.findChunksNeedingTokens(any(), anyInt())).thenReturn(List.of());
+        ChunkTokenIndexer indexer = indexer(true, 64, 8);
+
+        indexer.scheduledBackfill();
+        verify(repository, never()).findChunksNeedingTokens(any(), anyInt());
+        assertThat(indexer.currentTokenizer()).isNull();
+
+        indexer.scheduledBackfill();
+        assertThat(indexer.currentTokenizer()).isEqualTo(V1);
+        verify(repository).findChunksNeedingTokens(V1, 64);
+        assertThat(logs.list).extracting(ILoggingEvent::getFormattedMessage)
+                .containsExactly("chunk tokens backfill failed: connect");
     }
 
     @Test
@@ -159,7 +234,7 @@ class ChunkTokenIndexerTest {
         when(repository.findChunksNeedingTokens(any(), anyInt())).thenReturn(chunks(1, 2));
 
         assertThat(indexer(true, 2, 3).backfill()).isEqualTo(6);
-        verify(client, times(3)).tokenize(anyList(), any());
+        verify(client, times(4)).tokenize(anyList(), any());   // probe + 3 batches
     }
 
     @Test
@@ -167,15 +242,58 @@ class ChunkTokenIndexerTest {
         when(repository.updateTokens(anyList(), anyString())).thenReturn(1);
         when(client.tokenize(anyList(), any()))
                 .thenReturn(new TokenizeClient.Result(V1, List.of(List.of("a"))))
+                .thenReturn(new TokenizeClient.Result(V1, List.of(List.of("a"))))
                 .thenReturn(new TokenizeClient.Result("kiwi-r2", List.of(List.of("a"))));
         when(repository.findChunksNeedingTokens(any(), anyInt())).thenReturn(chunks(1, 1));
         ChunkTokenIndexer indexer = indexer(true, 1, 2);
 
         indexer.backfill();
 
-        verify(repository).findChunksNeedingTokens(V1, 1);
+        verify(repository, times(2)).findChunksNeedingTokens(V1, 1);
         assertThat(indexer.currentTokenizer()).isEqualTo("kiwi-r2");
         verify(repository).updateTokens(anyList(), eq("kiwi-r2"));
+    }
+
+    @Test
+    void eachBatchWriteRunsInItsOwnNewTransactionAndTheAiCallOutsideAny() {
+        tokenizerAnswers(V1);
+
+        indexer(true, 2, 8).tokenize(chunks(1, 3));
+
+        assertThat(events).containsExactly(
+                "tokenize", "begin:requires_new", "update", "commit",
+                "tokenize", "begin:requires_new", "update", "commit");
+    }
+
+    @Test
+    void afterCommitListenerWritesInAFreshTransactionNotTheEndedIndexingOne() {
+        when(repository.findUntokenizedChunks(42L)).thenReturn(chunks(1, 2));
+        tokenizerAnswers(V1);
+        ChunkTokenIndexer indexer = indexer(true, 64, 8);
+
+        // the indexing transaction: the listener runs from its afterCommit callback, like @TransactionalEventListener
+        new TransactionTemplate(tx).executeWithoutResult(status -> {
+            events.add("index");
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    indexer.onMaterialIndexed(new MaterialIndexed(7L, 42L));
+                }
+            });
+        });
+
+        assertThat(events).containsExactly("begin:required", "index", "commit",
+                "tokenize", "begin:requires_new", "update", "commit");
+    }
+
+    @Test
+    void failedWriteRollsBackOnlyItsBatch() {
+        tokenizerAnswers(V1);
+        doThrow(new IllegalStateException("db")).when(repository).updateTokens(anyList(), anyString());
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> indexer(true, 64, 8).tokenize(chunks(1, 2)))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(events).containsExactly("tokenize", "begin:requires_new", "rollback");
     }
 
     @Test
