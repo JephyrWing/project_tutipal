@@ -361,21 +361,26 @@ export default function WidgetPage() {
     <div className="widget">
       {policySessionId && <ScreenPolicyEvents sessionId={policySessionId} invalidate={() => analysis.current.reset()} />}
       <div className="widget-bubble">
-        {suggestion && !asking ? (
-          <div className="widget-suggest">
-            <p className="widget-text"><b>이 내용 자주 보셨네요, 자세히 설명해 드릴까요?</b></p>
-            <div className="widget-row">
-              <button className="btn btn-primary btn-sm" onClick={() => { desktop?.openReview(suggestion.id); setSuggestion(null) }}>설명 듣기</button>
-              <button className="btn btn-sm" onClick={() => setSuggestion(null)}>나중에</button>
+        {/* Shrinks and scrolls inside the bubble so the status row below always stays in the window. */}
+        <div className="widget-body">
+          {suggestion && !asking ? (
+            <div className="widget-suggest">
+              <p className="widget-text"><b>이 내용 자주 보셨네요, 자세히 설명해 드릴까요?</b></p>
+              <div className="widget-row">
+                <button className="btn btn-primary btn-sm" onClick={() => { desktop?.openReview(suggestion.id); setSuggestion(null) }}>설명 듣기</button>
+                <button className="btn btn-sm" onClick={() => setSuggestion(null)}>나중에</button>
+              </div>
             </div>
+          ) : asking ? (
+            questionForm
+          ) : (
+            <p className="widget-text" aria-live="polite">{message}</p>
+          )}
+          <div className="widget-actions">
+            {!detailOpen && chatActions}
+            {watching && analysisResult && <button className="btn btn-sm" onClick={() => void openDetail()}>자세히 보기</button>}
           </div>
-        ) : asking ? (
-          questionForm
-        ) : (
-          <p className="widget-text" aria-live="polite">{message}</p>
-        )}
-        {!detailOpen && chatActions}
-        {watching && analysisResult && <button className="btn btn-sm" onClick={() => void openDetail()}>자세히 보기</button>}
+        </div>
         <div className="widget-row">
           <span className="widget-status">
             <span className={off || paused || gone ? 'dot off' : 'dot'} /> {off ? '꺼짐' : gone ? '창 종료' : paused ? '일시정지' : 'AI 보는 중'}
