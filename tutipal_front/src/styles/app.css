@@ -80,19 +80,28 @@
 .chat-input .btn { height: auto; min-width: 104px; font-size: 16px; }
 
 /* 07 캐릭터 위젯 (투명 창, 오른쪽 아래) */
-.widget { height: 100%; display: flex; flex-direction: column; align-items: flex-end; justify-content: flex-end; padding: 10px; gap: 6px; }
+/* 말풍선은 margin-top:auto 로 아래에 붙인다. justify-content:flex-end 는 넘친 위쪽을 스크롤로도 못 보게 잘라 버린다. */
+.widget { height: 100%; display: flex; flex-direction: column; align-items: flex-end; padding: 10px; gap: 6px; overflow: hidden auto; }
 .widget-bubble {
   position: relative; width: 100%; background: var(--surface); border-radius: 18px; padding: 14px 16px 12px;
   box-shadow: var(--shadow-float); border: 1px solid var(--line);
+  margin-top: auto; flex: 0 1 auto; min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow-wrap: anywhere;
 }
+/* 본문(요약 · 질문 · 답변 버튼)만 줄어들며 안에서 스크롤, 아래 상태 줄은 항상 창 안에 남는다 */
+.widget-body { flex: 0 1 auto; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; display: flex; flex-direction: column; }
+.widget-body > * { flex: none; }
+.widget-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 10px; }
+.widget-actions:empty { display: none; }
+.widget-bubble .widget-actions p, .widget-actions small { flex-basis: 100%; margin: 0; }
+.widget-actions small { order: 1; }
 .widget-bubble::after {
   content: ''; position: absolute; right: 52px; bottom: -9px; width: 18px; height: 18px;
   background: var(--surface); border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); transform: rotate(45deg);
 }
 .widget-bubble p { margin: 0 0 10px; font-size: 14px; }
-.widget-row { display: flex; align-items: center; gap: 8px; }
+.widget-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; flex: none; }
 .widget-status { margin-right: auto; display: inline-flex; align-items: center; gap: 6px; font-weight: 700; font-size: 13px; }
-.widget-mascot { -webkit-app-region: drag; cursor: grab; }
+.widget-mascot { flex: none; -webkit-app-region: drag; cursor: grab; }
 .widget-bubble, .widget-bubble * { -webkit-app-region: no-drag; }
 
 @media (max-width: 820px) {
@@ -250,7 +259,11 @@
 }
 
 /* 3단계: 화면 분석 동의(04) · 위젯 요약/질문(07 · 08) · 앱 로그인 대기(02) */
-.widget-text { max-height: 150px; overflow: auto; white-space: pre-wrap; }
+/* 긴 요약 · 답변은 이 상자 안에서 스크롤. 창이 낮으면 먼저 줄어들되 두 줄 정도는 남긴다 (나머지는 .widget-body 가 스크롤) */
+.widget-text {
+  max-height: 150px; overflow: hidden auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  flex: 0 1 auto; min-height: 0; min-height: calc-size(max-content, min(size, 3.2em));
+}
 .widget-ask { display: flex; gap: 6px; margin-bottom: 10px; }
 .widget-ask input { flex: 1; min-width: 0; height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); outline: none; }
 .widget-ask input:focus { border-color: var(--primary); }

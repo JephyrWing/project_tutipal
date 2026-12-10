@@ -14,6 +14,7 @@ const { canProbe, startFocusProbe } = require('./focusProbe.cjs')
 const { createFocusTransport } = require('./focusTransport.cjs')
 const { widgetChatContext } = require('./widgetChatContext.cjs')
 const { registerConversationNavigation } = require('./conversationNavigation.cjs')
+const { SCREEN_RETURN_DEFAULT, screenReturnPathFor } = require('./screenReturn.cjs')
 
 /**
  * Spring 업무 서버 주소. React 화면은 설치 패키지의 dist에 내장한다.
@@ -30,7 +31,7 @@ const PROTOCOL = 'tutipal'
 let mainWindow = null
 let widgetWindow = null
 let tray = null
-let screenReturnPath = '/'
+let screenReturnPath = SCREEN_RETURN_DEFAULT
 const helpShareTray = createHelpShareTray({
   isTarget: ownsHelpShareTarget,
   onChange: () => refreshTray(),
@@ -42,7 +43,7 @@ const helpShareTray = createHelpShareTray({
 })
 
 function stopScreenAnalysis() {
-  screenReturnPath = '/'
+  screenReturnPath = SCREEN_RETURN_DEFAULT
   try { stopAnalysis() } finally {
     for (const win of BrowserWindow.getAllWindows()) win.webContents.send('screen-settings-changed')
   }
@@ -52,7 +53,7 @@ function openScreenConsent() {
   const current = mainWindow?.webContents.getURL()
   if (current && isOurPage(current)) {
     const route = new URL(current)
-    if (route.pathname !== '/screen-consent') screenReturnPath = /^\/sessions\/[1-9]\d*\/?$/.test(route.pathname) ? route.pathname : '/'
+    if (route.pathname !== '/screen-consent') screenReturnPath = screenReturnPathFor(route.pathname)
   }
   showMain('/screen-consent')
 }
@@ -350,12 +351,15 @@ if (!app.requestSingleInstanceLock()) {
     ipcMain.handle('screen-analysis-stop', event => {
       if (fromOurPage(event)) bridge.invalidateAuth()
     })
-    ipcMain.handle('screen-consent-complete', event => {
+    // Complete and cancel both leave the picker the same way; cancel changes no settings.
+    const leaveScreenConsent = event => {
       if (!fromOurPage(event) || new URL(event.sender.getURL()).pathname !== '/screen-consent') return
       const target = screenReturnPath
-      screenReturnPath = '/'
+      screenReturnPath = SCREEN_RETURN_DEFAULT
       showMain(target)
-    })
+    }
+    ipcMain.handle('screen-consent-complete', leaveScreenConsent)
+    ipcMain.handle('screen-consent-cancel', leaveScreenConsent)
     ipcMain.on('open-review', (event, id) => {
       if (fromOurPage(event) && Number.isSafeInteger(id) && (id) > 0) showMain(`/review?explain=${id}`)
     })
