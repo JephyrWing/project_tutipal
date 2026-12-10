@@ -38,7 +38,27 @@ try {
   expect(await enabled()).toBe(false)
   await page.getByRole('button', { name: '분석 시작', exact: true }).click()
   await expect.poll(enabled).toBe(true)
-  console.log('Synthetic analysis fixture: collected=3 executed=3 passed=3 failed=0 skipped=0 (no-preview API rejection, start without preview button, start after preview button)')
+  // Back while a start still waits for its one-shot preview: leaving must not enable analysis afterwards.
+  await page.evaluate(() => window.desktop.getScreenSettings().then(s => window.desktop.setScreenSettings({ ...s, enabled: false })))
+  expect(await enabled()).toBe(false)
+  // The preview finishes (300 ms) while the page is still shown, because leaving is held back (1.5 s) in Main.
+  await application.evaluate(({ ipcMain }) => {
+    globalThis.syntheticCaptureDelayMs = 300
+    const leave = ipcMain._invokeHandlers.get('screen-consent-cancel')
+    ipcMain.removeHandler('screen-consent-cancel')
+    ipcMain.handle('screen-consent-cancel', async (event, ...args) => {
+      await new Promise((done) => setTimeout(done, 1500))
+      return leave(event, ...args)
+    })
+  })
+  await page.goto(new URL('/screen-consent', page.url()).href)
+  await page.locator('.source-card').filter({ hasText: '합성 학습 창' }).click()
+  await page.getByRole('button', { name: '분석 시작', exact: true }).click()
+  await page.getByRole('button', { name: '← 뒤로', exact: true }).click()
+  await page.waitForURL(u => new URL(u).pathname === '/settings', { timeout: 10000 })
+  await application.evaluate(() => { globalThis.syntheticCaptureDelayMs = 0 })
+  expect(await enabled()).toBe(false)
+  console.log('Synthetic analysis fixture: collected=4 executed=4 passed=4 failed=0 skipped=0 (no-preview API rejection, start without preview button, start after preview button, back cancels a pending start)')
 } finally {
   await application?.close()
   await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })

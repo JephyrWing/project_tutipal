@@ -40,6 +40,9 @@ export default function ScreenConsentPage() {
 
   // Leave without changing settings. Main picks the return target (the class it came from, else Settings).
   function leave() {
+    // Invalidate a start still waiting for its one-shot preview, so it never enables analysis after we left.
+    revision.current++
+    void desktop?.cancelScreenPreview()
     if (desktop?.cancelScreenConsent) void desktop.cancelScreenConsent()
     else navigate('/settings')
   }
@@ -71,7 +74,10 @@ export default function ScreenConsentPage() {
         setPreview(next)
         token = next.previewToken
       }
-      setSettings(await desktop.setScreenSettings({ enabled: true, sourceId: src.id, sourceName: src.name, previewToken: token }))
+      if (revision.current !== own) return
+      const saved = await desktop.setScreenSettings({ enabled: true, sourceId: src.id, sourceName: src.name, previewToken: token })
+      if (revision.current !== own) return
+      setSettings(saved)
       if (desktop.completeScreenConsent) await desktop.completeScreenConsent()
       else navigate('/settings')
     } catch (e) {
