@@ -15,7 +15,9 @@ export async function installSyntheticAnalysis(app) {
         getSources: async () => [{ id: 'window:synthetic', name: '합성 학습 창' }],
       } }
       if (name === './selectedWindowCapture.cjs') return {
-        captureWindow: async () => 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5xkAAAAASUVORK5CYII=', cancelCapture: () => {},
+        // A test may set globalThis.syntheticCaptureDelayMs in Main to hold a preview open (race checks).
+        captureWindow: async () => (globalThis.syntheticCaptureDelayMs > 0
+          && await new Promise((done) => setTimeout(done, globalThis.syntheticCaptureDelayMs)), 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5xkAAAAASUVORK5CYII='), cancelCapture: () => {},
       }
       return realRequire(name)
     } }
