@@ -48,6 +48,9 @@ try {
   await page.getByRole('button', { name: '분석 시작', exact: true }).click()
   await expect(page.getByRole('button', { name: '← 뒤로', exact: true })).toBeDisabled()
   await expect(page.getByRole('button', { name: '나중에', exact: true })).toBeDisabled()
+  // Refresh and re-picking would reset the start (clearPreview), so they are locked too.
+  await expect(page.getByRole('button', { name: '새로고침', exact: true })).toBeDisabled()
+  await expect(page.getByRole('radio', { name: '합성 학습 창' })).toBeDisabled()
   await page.waitForURL(u => new URL(u).pathname === '/settings', { timeout: 10000 })
   await application.evaluate(() => { globalThis.syntheticCaptureDelayMs = 0 })
   expect(await enabled()).toBe(true)

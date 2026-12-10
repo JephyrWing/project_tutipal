@@ -121,14 +121,14 @@ export default function ScreenConsentPage() {
         {settings?.enabled && <p className="muted">미리보기를 누르면 지금 하던 분석은 멈추고, 분석을 다시 시작해야 켜져요.</p>}
         <div className="row-between">
           <strong>볼 창 고르기</strong>
-          <button className="btn btn-sm" onClick={loadSources}>새로고침</button>
+          <button className="btn btn-sm" disabled={starting} onClick={loadSources}>새로고침</button>
         </div>
         <div className="source-grid" role="radiogroup" aria-label="분석할 창">
           {sources === null && <p className="muted">창 목록을 불러오는 중…</p>}
           {sources?.length === 0 && <p className="muted">고를 수 있는 창이 없어요</p>}
           {sources?.map((s) => (
             <label key={s.id} className={`source-card${picked === s.id ? ' on' : ''}`}>
-              <input type="radio" name="source" checked={picked === s.id} onChange={() => { clearPreview(); setPicked(s.id) }} />
+              <input type="radio" name="source" checked={picked === s.id} disabled={starting} onChange={() => { clearPreview(); setPicked(s.id) }} />
               <span>{s.name}</span>
             </label>
           ))}
