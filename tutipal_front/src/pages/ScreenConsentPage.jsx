@@ -38,10 +38,17 @@ export default function ScreenConsentPage() {
     return () => { revision.current++; void desktop.cancelScreenPreview() }
   }, [])
 
+  // Leave without changing settings. Main picks the return target (the class it came from, else Settings).
+  function leave() {
+    if (desktop?.cancelScreenConsent) void desktop.cancelScreenConsent()
+    else navigate('/settings')
+  }
+
   if (!desktop) {
     return (
       <div className="center-page">
         <div className="card session-card">
+          <button type="button" className="btn btn-sm" style={{ alignSelf: 'flex-start' }} onClick={leave}>← 뒤로</button>
           <Mascot mood="curious" size={110} />
           <p>화면 분석은 TUTIPAL 데스크톱 앱에서만 쓸 수 있어요.</p>
         </div>
@@ -81,6 +88,7 @@ export default function ScreenConsentPage() {
   return (
     <div className="center-page">
       <div className="card modal consent">
+        <button type="button" className="btn btn-sm" style={{ alignSelf: 'flex-start' }} onClick={leave}>← 뒤로</button>
         <Mascot mood="happy" size={72} float />
         <h1>분석할 창 선택</h1>
         <p className="muted">고른 창만 분석하며 화면 이미지는 저장하지 않아요.</p>
@@ -107,7 +115,7 @@ export default function ScreenConsentPage() {
         <div className="consent-actions">
           {settings?.enabled
             ? <button className="btn" onClick={() => void turnOff()}>화면 분석 끄기</button>
-            : <button className="btn" onClick={() => navigate(-1)}>나중에</button>}
+            : <button className="btn" onClick={leave}>나중에</button>}
           <button className="btn btn-primary" disabled={busy || preview?.sourceId !== picked || !sources?.some((s) => s.id === picked)} onClick={() => void turnOn()}>
             {settings?.enabled ? '이 창으로 바꾸기' : '분석 시작'}
           </button>
