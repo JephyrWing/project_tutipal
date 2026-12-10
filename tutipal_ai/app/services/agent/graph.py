@@ -12,6 +12,8 @@ from app.services.agent.nodes import (
     compose_node,
     hint_node,
     next_after_classify,
+    next_after_router,
+    router_node,
     search_node,
     variant_node,
 )
@@ -22,10 +24,12 @@ def build_graph():
     graph.add_node("classify", classify_node)
     graph.add_node("variant", variant_node)
     graph.add_node("search", search_node)
+    graph.add_node("router", router_node)
     graph.add_node("hint", hint_node)
     graph.add_node("compose", compose_node)
     graph.add_edge(START, "classify")
-    graph.add_conditional_edges("classify", next_after_classify, ["variant", "search", "hint", "compose"])
+    graph.add_conditional_edges("classify", next_after_classify, ["variant", "search", "router", "hint", "compose"])
+    graph.add_conditional_edges("router", next_after_router, ["hint", "compose"])
     graph.add_edge("hint", "compose")
     graph.add_edge("variant", END)
     graph.add_edge("search", END)
