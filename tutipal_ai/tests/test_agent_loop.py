@@ -240,6 +240,36 @@ async def test_decision_past_the_deadline_is_agent_timeout(monkeypatch, models):
     assert graph.paused_count() == 0
 
 
+def _decision_after(seconds, decision):
+    async def slow(content):
+        await asyncio.sleep(seconds)
+        return decision
+    return slow
+
+
+async def test_answer_decision_inside_the_deadline_slack_is_agent_timeout(monkeypatch, models):
+    # asyncio may wake the clipped decision timer up to the clock resolution early; a wide slack makes it certain.
+    models()
+    monkeypatch.setattr(action, "ask_action", _decision_after(0.3, ("answer", "")))
+    monkeypatch.setattr(service, "DEADLINE_SLACK_SECONDS", 0.5)
+    monkeypatch.setenv("AGENT_ROUTER_TIMEOUT_SECONDS", "5")
+    monkeypatch.setenv("AGENT_DEADLINE_SECONDS", "0.6")
+    events, llm, _ = await run(student_body(), monkeypatch)
+    assert events[-1] == {"error": "agent_timeout"} and llm.calls == []
+    assert graph.paused_count() == 0
+
+
+async def test_search_decision_inside_the_deadline_slack_still_asks_spring(monkeypatch, models):
+    models()
+    monkeypatch.setattr(action, "ask_action", _decision_after(0.3, ("search", "재귀 종료 조건")))
+    monkeypatch.setattr(service, "DEADLINE_SLACK_SECONDS", 0.5)
+    monkeypatch.setenv("AGENT_ROUTER_TIMEOUT_SECONDS", "5")
+    monkeypatch.setenv("AGENT_DEADLINE_SECONDS", "0.6")
+    events, llm, _ = await run(student_body(), monkeypatch)
+    assert events[-1]["status"] == "need_search" and events[-1]["query"] == "재귀 종료 조건"
+    assert llm.calls == [] and graph.paused_count() == 1
+
+
 async def test_logs_carry_loop_fields_without_text(monkeypatch, models, caplog):
     models(("search", "재귀 함수 종료 조건"), ("answer", ""))
     body = student_body()

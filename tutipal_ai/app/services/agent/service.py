@@ -15,6 +15,7 @@ import json
 import logging
 import math
 import os
+import time
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 from typing import Any
@@ -38,6 +39,11 @@ log = logging.getLogger(__name__)
 PING_INTERVAL_SECONDS = 10
 FALLBACK_MIN_REMAINING_SECONDS = 30
 DEFAULT_DEADLINE_SECONDS = 120.0
+# asyncio runs a timer up to the monotonic clock resolution early (about 15.6 ms on Windows). The router and agent
+# decision timeouts are clipped to the same deadline, so they may wake first and fall back to rules a few ms before
+# it. Inside this slack the deadline counts as reached, so the answer's first-delta wait ends such a run in
+# agent_timeout before the answer call is sent. need_search needs no answer time and is not affected.
+DEADLINE_SLACK_SECONDS = time.get_clock_info("monotonic").resolution
 # Share of the policy part for the original quiz text in a variant fallback answer (Round 1 P10).
 ORIGINAL_QUESTION_LIMIT = 200
 # Failure reasons that never get the general-answer fallback (D3).
@@ -82,15 +88,18 @@ def _now() -> float:
     return asyncio.get_running_loop().time()
 
 
+def _out_of_time(deadline: float) -> bool:
+    return deadline - _now() <= DEADLINE_SLACK_SECONDS
+
+
 async def _tick(waitable: asyncio.Future, deadline: float) -> bool:
     """Wait until `waitable` is done (True) or a ping is due (False). Raises _DeadlineReached past the deadline."""
-    remaining = deadline - _now()
-    if remaining <= 0:
+    if _out_of_time(deadline):
         raise _DeadlineReached
-    done, _ = await asyncio.wait({waitable}, timeout=min(PING_INTERVAL_SECONDS, remaining))
+    done, _ = await asyncio.wait({waitable}, timeout=min(PING_INTERVAL_SECONDS, deadline - _now()))
     if done:
         return True
-    if deadline - _now() <= 0:
+    if _out_of_time(deadline):
         raise _DeadlineReached
     return False
 
