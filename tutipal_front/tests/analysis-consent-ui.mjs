@@ -50,6 +50,8 @@ try{
  // Start without pressing preview: the page takes the one-shot preview and sends its token.
  await expect(page.getByRole('button',{name:'분석 시작',exact:true})).toBeEnabled()
  await page.getByRole('button',{name:'분석 시작',exact:true}).click()
+ // Opened directly (not from a live session), so finishing returns to settings; wait for it before evaluating.
+ await page.waitForURL((u)=>new URL(u).pathname==='/settings',{timeout:12000})
  await expect.poll(()=>page.evaluate(()=>window.desktop.getScreenSettings().then(s=>s.enabled))).toBe(true)
  await expect.poll(()=>screenPosts>0,{timeout:12000}).toBe(true)
  console.log('PASS explicit start enables widget analysis using mock API only')
