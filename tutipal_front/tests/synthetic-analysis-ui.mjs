@@ -38,27 +38,20 @@ try {
   expect(await enabled()).toBe(false)
   await page.getByRole('button', { name: '분석 시작', exact: true }).click()
   await expect.poll(enabled).toBe(true)
-  // Back while a start still waits for its one-shot preview: leaving must not enable analysis afterwards.
+  // A start may already be saving in Main, so back/나중에 stay disabled until it finishes (no half-cancelled start).
   await page.evaluate(() => window.desktop.getScreenSettings().then(s => window.desktop.setScreenSettings({ ...s, enabled: false })))
   expect(await enabled()).toBe(false)
-  // The preview finishes (300 ms) while the page is still shown, because leaving is held back (1.5 s) in Main.
-  await application.evaluate(({ ipcMain }) => {
-    globalThis.syntheticCaptureDelayMs = 300
-    const leave = ipcMain._invokeHandlers.get('screen-consent-cancel')
-    ipcMain.removeHandler('screen-consent-cancel')
-    ipcMain.handle('screen-consent-cancel', async (event, ...args) => {
-      await new Promise((done) => setTimeout(done, 1500))
-      return leave(event, ...args)
-    })
-  })
+  await application.evaluate(() => { globalThis.syntheticCaptureDelayMs = 1000 })
   await page.goto(new URL('/screen-consent', page.url()).href)
   await page.locator('.source-card').filter({ hasText: '합성 학습 창' }).click()
+  await expect(page.getByRole('button', { name: '← 뒤로', exact: true })).toBeEnabled()
   await page.getByRole('button', { name: '분석 시작', exact: true }).click()
-  await page.getByRole('button', { name: '← 뒤로', exact: true }).click()
+  await expect(page.getByRole('button', { name: '← 뒤로', exact: true })).toBeDisabled()
+  await expect(page.getByRole('button', { name: '나중에', exact: true })).toBeDisabled()
   await page.waitForURL(u => new URL(u).pathname === '/settings', { timeout: 10000 })
   await application.evaluate(() => { globalThis.syntheticCaptureDelayMs = 0 })
-  expect(await enabled()).toBe(false)
-  console.log('Synthetic analysis fixture: collected=4 executed=4 passed=4 failed=0 skipped=0 (no-preview API rejection, start without preview button, start after preview button, back cancels a pending start)')
+  expect(await enabled()).toBe(true)
+  console.log('Synthetic analysis fixture: collected=4 executed=4 passed=4 failed=0 skipped=0 (no-preview API rejection, start without preview button, start after preview button, leaving disabled during a start)')
 } finally {
   await application?.close()
   await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })

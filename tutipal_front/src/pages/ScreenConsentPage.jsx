@@ -11,6 +11,8 @@ export default function ScreenConsentPage() {
   const [picked, setPicked] = useState('')
   const [preview, setPreview] = useState(null)
   const [busy, setBusy] = useState(false)
+  // A start can save settings in Main before it answers, so leaving is held until it finishes.
+  const [starting, setStarting] = useState(false)
   const [error, setError] = useState('')
   const revision = useRef(0)
 
@@ -18,6 +20,7 @@ export default function ScreenConsentPage() {
     revision.current++
     setPreview(null)
     setBusy(false)
+    setStarting(false)
     setError('')
     void desktop?.cancelScreenPreview()
   }
@@ -63,7 +66,7 @@ export default function ScreenConsentPage() {
     const src = sources?.find((s) => s.id === picked)
     if (!src || !desktop || busy) return
     const own = ++revision.current
-    setBusy(true); setError('')
+    setBusy(true); setStarting(true); setError('')
     try {
       // Main only accepts a start that carries the token of a one-shot preview of this
       // exact window, so take that preview here when the user skipped the button.
@@ -82,7 +85,7 @@ export default function ScreenConsentPage() {
       else navigate('/settings')
     } catch (e) {
       if (revision.current !== own) return
-      setError(e.message); setBusy(false)
+      setError(e.message); setBusy(false); setStarting(false)
       // A preview stops the previous analysis, so refresh the "지금 보는 창" badge.
       desktop.getScreenSettings().then(setSettings, () => undefined)
     }
@@ -109,12 +112,13 @@ export default function ScreenConsentPage() {
   return (
     <div className="center-page">
       <div className="card modal consent">
-        <button type="button" className="btn btn-sm" style={{ alignSelf: 'flex-start' }} onClick={leave}>← 뒤로</button>
+        <button type="button" className="btn btn-sm" style={{ alignSelf: 'flex-start' }} disabled={starting} onClick={leave}>← 뒤로</button>
         <Mascot mood="happy" size={72} float />
         <h1>분석할 창 선택</h1>
         <p className="muted">고른 창만 분석하며 화면 이미지는 저장하지 않아요.</p>
         <p className="muted">목록에서는 이미지를 읽지 않아요. 미리보기나 분석 시작을 누르면 고른 창 한 장만 확인해요. 분석 시작 전에는 AI에 보내지 않아요.</p>
         {settings?.enabled && <p className="badge badge-live consent-now"><span className="dot" /> 지금 보는 창: {settings.sourceName}</p>}
+        {settings?.enabled && <p className="muted">미리보기를 누르면 지금 하던 분석은 멈추고, 분석을 다시 시작해야 켜져요.</p>}
         <div className="row-between">
           <strong>볼 창 고르기</strong>
           <button className="btn btn-sm" onClick={loadSources}>새로고침</button>
@@ -136,7 +140,7 @@ export default function ScreenConsentPage() {
         <div className="consent-actions">
           {settings?.enabled
             ? <button className="btn" onClick={() => void turnOff()}>화면 분석 끄기</button>
-            : <button className="btn" onClick={leave}>나중에</button>}
+            : <button className="btn" disabled={starting} onClick={leave}>나중에</button>}
           <button className="btn btn-primary" disabled={busy || !sources?.some((s) => s.id === picked)} onClick={() => void turnOn()}>
             {settings?.enabled ? '이 창으로 바꾸기' : '분석 시작'}
           </button>
