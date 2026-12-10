@@ -51,13 +51,28 @@ export default function ScreenConsentPage() {
 
   async function turnOn() {
     const src = sources?.find((s) => s.id === picked)
-    if (!src || !desktop || preview?.sourceId !== picked || busy) return
+    if (!src || !desktop || busy) return
+    const own = ++revision.current
     setBusy(true); setError('')
     try {
-      setSettings(await desktop.setScreenSettings({ enabled: true, sourceId: src.id, sourceName: src.name, previewToken: preview.previewToken }))
+      // Main only accepts a start that carries the token of a one-shot preview of this
+      // exact window, so take that preview here when the user skipped the button.
+      let token = preview?.sourceId === src.id ? preview.previewToken : ''
+      if (!token) {
+        const next = await desktop.previewScreenSource(src.id)
+        if (revision.current !== own) return
+        setPreview(next)
+        token = next.previewToken
+      }
+      setSettings(await desktop.setScreenSettings({ enabled: true, sourceId: src.id, sourceName: src.name, previewToken: token }))
       if (desktop.completeScreenConsent) await desktop.completeScreenConsent()
-      else navigate('/')
-    } catch (e) { setError(e.message); setBusy(false) }
+      else navigate('/settings')
+    } catch (e) {
+      if (revision.current !== own) return
+      setError(e.message); setBusy(false)
+      // A preview stops the previous analysis, so refresh the "지금 보는 창" badge.
+      desktop.getScreenSettings().then(setSettings, () => undefined)
+    }
   }
 
   async function showPreview() {
@@ -84,7 +99,7 @@ export default function ScreenConsentPage() {
         <Mascot mood="happy" size={72} float />
         <h1>분석할 창 선택</h1>
         <p className="muted">고른 창만 분석하며 화면 이미지는 저장하지 않아요.</p>
-        <p className="muted">목록에서는 이미지를 읽지 않아요. 창을 고르고 미리보기를 누르면 그 창 한 장만 확인해요. 분석 시작 전에는 AI에 보내지 않아요.</p>
+        <p className="muted">목록에서는 이미지를 읽지 않아요. 미리보기나 분석 시작을 누르면 고른 창 한 장만 확인해요. 분석 시작 전에는 AI에 보내지 않아요.</p>
         {settings?.enabled && <p className="badge badge-live consent-now"><span className="dot" /> 지금 보는 창: {settings.sourceName}</p>}
         <div className="row-between">
           <strong>볼 창 고르기</strong>
@@ -108,7 +123,7 @@ export default function ScreenConsentPage() {
           {settings?.enabled
             ? <button className="btn" onClick={() => void turnOff()}>화면 분석 끄기</button>
             : <button className="btn" onClick={() => navigate(-1)}>나중에</button>}
-          <button className="btn btn-primary" disabled={busy || preview?.sourceId !== picked || !sources?.some((s) => s.id === picked)} onClick={() => void turnOn()}>
+          <button className="btn btn-primary" disabled={busy || !sources?.some((s) => s.id === picked)} onClick={() => void turnOn()}>
             {settings?.enabled ? '이 창으로 바꾸기' : '분석 시작'}
           </button>
         </div>
