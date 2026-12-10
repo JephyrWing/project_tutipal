@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld('desktop', {
   openScreenConsent: () => ipcRenderer.send('open-screen-consent'),
   stopScreenAnalysis: () => ipcRenderer.invoke('screen-analysis-stop'),
   completeScreenConsent: () => ipcRenderer.invoke('screen-consent-complete'),
+  cancelScreenConsent: () => ipcRenderer.invoke('screen-consent-cancel'),
   openReview: (id) => ipcRenderer.send('open-review', id),
   screenSources: () => ipcRenderer.invoke('screen-sources'),
   previewScreenSource: id => ipcRenderer.invoke('screen-preview', id),
