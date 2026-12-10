@@ -5,7 +5,7 @@ import json
 import httpx
 import pytest
 
-from agent_support import FakeVariant, personal_body, variant_body
+from agent_support import FakeVariant, personal_body, student_body, variant_body
 from app.main import app
 from app.services.agent import service
 from claude_support import install, pending_response
@@ -104,6 +104,97 @@ async def test_disconnect_during_variant_cancels_the_tool(monkeypatch):
     bodies = b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")
     assert b'"variant"' not in bodies
     assert b'"meta"' not in bodies
+
+
+async def test_disconnect_during_router_cancels_the_call(monkeypatch):
+    # The LLM router runs before any output line; a client that leaves must not keep the model call alive.
+    from app.services.agent import router
+
+    started, cancelled = asyncio.Event(), asyncio.Event()
+
+    async def hanging_router(question):
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    async def no_llm(request):
+        raise AssertionError("no answer LLM while the router waits")
+        yield  # pragma: no cover
+
+    monkeypatch.setenv("AGENT_ROUTER", "llm")
+    monkeypatch.setenv("AGENT_ROUTER_TIMEOUT_SECONDS", "5")
+    monkeypatch.setattr(router, "ask_router", hanging_router)
+    monkeypatch.setattr(service, "stream_chat", no_llm)
+    queue = asyncio.Queue()
+    await queue.put({"type": "http.request", "body": json.dumps(student_body()).encode(), "more_body": False})
+    sent = []
+
+    async def send(message):
+        sent.append(message)
+
+    async with asyncio.timeout(3):
+        task = asyncio.create_task(app(scope_for(), queue.get, send))
+        try:
+            await started.wait()
+            await queue.put({"type": "http.disconnect"})
+            await task
+            await cancelled.wait()
+        finally:
+            if not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+    bodies = b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")
+    assert b'"meta"' not in bodies
+
+
+async def test_disconnect_during_agent_decision_cancels_it_and_drops_the_thread(monkeypatch):
+    from app.services.agent import action, graph, router
+
+    started, cancelled = asyncio.Event(), asyncio.Event()
+
+    async def concept(question):
+        return "concept"
+
+    async def hanging_action(content):
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    monkeypatch.setenv("AGENT_ROUTER", "llm")
+    monkeypatch.setenv("AGENT_ROUTER_TIMEOUT_SECONDS", "5")
+    monkeypatch.setattr(router, "ask_router", concept)
+    monkeypatch.setattr(action, "ask_action", hanging_action)
+    monkeypatch.setattr(graph, "SWEEP_SECONDS", 0.05)
+    queue = asyncio.Queue()
+    await queue.put({"type": "http.request", "body": json.dumps(student_body()).encode(), "more_body": False})
+    sent = []
+
+    async def send(message):
+        sent.append(message)
+
+    async with asyncio.timeout(3):
+        task = asyncio.create_task(app(scope_for(), queue.get, send))
+        try:
+            await started.wait()
+            await queue.put({"type": "http.disconnect"})
+            await task
+            await cancelled.wait()
+        finally:
+            if not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+    # The cancelled decision task unwinds in the background (service._background): let it finish first.
+    await asyncio.gather(*list(service._background), return_exceptions=True)
+    assert graph.paused_count() == 0 and not graph._running
+    # A checkpoint the cancelled run wrote late is an orphan: the sweep drops it without another request.
+    await asyncio.sleep(0.3)
+    assert not graph.SAVER.storage
 
 
 async def test_pings_keep_the_connection_alive_before_output(monkeypatch):

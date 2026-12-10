@@ -179,6 +179,49 @@ def model_present(names: set[str], name: str) -> bool:
     return name in names or f"{name}:latest" in names
 
 
+# Agent router (contract 7.8): a JSON object of two fields, so 64 KB is far beyond any real reply.
+JSON_RESPONSE_LIMIT = 65_536
+
+
+async def chat_json_once(settings: ModelSettings, messages: list[dict], schema: dict, options: dict,
+                         *, client: httpx.AsyncClient | None = None) -> dict:
+    """One non-streaming Ollama call on MODEL_NAME whose reply must be a JSON object matching `schema`.
+
+    think is always false and num_ctx = MODEL_NUM_CTX when set (the same value chat sends, so the shared model
+    is not reloaded). Any non-200, unfinished, oversized or non-object reply raises ModelUnavailable.
+    """
+    if settings.num_ctx is not None:
+        options = {**options, "num_ctx": settings.num_ctx}
+    payload = {"model": settings.name, "stream": False, "think": False, "format": schema, "options": options,
+               "messages": messages}
+    owned = client is None
+    client = client or httpx.AsyncClient(timeout=TIMEOUT, trust_env=False)
+    try:
+        async with client.stream("POST", f"{_base_url(settings)}/api/chat", json=payload) as response:
+            if response.status_code != 200:
+                raise ModelUnavailable("model rejected request")
+            raw = bytearray()
+            async for part in response.aiter_bytes():
+                raw.extend(part)
+                if len(raw) > JSON_RESPONSE_LIMIT:
+                    raise ModelUnavailable("model response too large")
+    finally:
+        if owned:
+            await client.aclose()
+    try:
+        body = json.loads(raw)
+        if not isinstance(body, dict) or body.get("done") is not True:
+            raise ValueError("unfinished response")
+        message = body.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+        out = json.loads(content) if isinstance(content, str) else None
+        if not isinstance(out, dict):
+            raise ValueError("not a JSON object")
+    except (ValueError, TypeError) as error:
+        raise ModelUnavailable("invalid model response") from error
+    return out
+
+
 # /v1/ocr: one non-streaming vision call. The answer is one page of text, so 2 MB is far beyond any real reply.
 VISION_RESPONSE_LIMIT = 2_000_000
 

@@ -102,6 +102,8 @@ class SearchState(BaseModel):
     v: StrictInt = Field(ge=SEARCH_STATE_VERSION, le=SEARCH_STATE_VERSION)
     queries: list[Annotated[str, StringConstraints(min_length=1, max_length=QUERY_MAX_CHARS)]] = Field(
         max_length=MAX_SEARCH_ROUND)
+    # Tool loop (contract 7.8): the paused graph thread to resume. An opaque random id, no request text.
+    thread: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")] | None = None
 
 
 def state_size(state: dict[str, Any]) -> int:

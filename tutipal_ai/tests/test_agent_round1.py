@@ -18,7 +18,7 @@ from agent_support import (
 from app.main import app
 from app.models.agent import AgentChatRequest
 from app.services.agent import classify, context, prompts, search_gate, service, tools
-from app.services.agent.nodes import next_after_classify, search_node
+from app.services.agent.nodes import agent_node
 
 SECRET = "PRIVATE-INPUT"
 SESSION = {"kind": "session", "sessionId": 42}
@@ -136,12 +136,14 @@ def test_queries_are_capped_at_500_characters():
     assert len(query) == 500 and query.startswith("파이썬 ")
 
 
-def test_graph_answers_instead_of_repeating_a_search():
+@pytest.mark.anyio
+async def test_agent_answers_instead_of_repeating_a_search():
+    no_materials = {"configurable": {"materials": []}}
     state = _state(search_round=1, previous_queries=["파이썬 반복문"])
-    assert next_after_classify(state) == "hint"
+    assert (await agent_node(state, no_materials))["next_step"] == "answer"
     fresh = _state(search_round=1, previous_queries=["파이썬 반복문 for문이 뭐예요?"])
-    assert next_after_classify(fresh) == "search"
-    assert search_node(fresh)["query"] == "파이썬 반복문"
+    decided = await agent_node(fresh, no_materials)
+    assert (decided["next_step"], decided["query"]) == ("search", "파이썬 반복문")
 
 
 @pytest.mark.anyio

@@ -1,0 +1,80 @@
+{"id": "c003", "text": "for문이랑 while문 언제 각각 써요?", "route": "concept", "stuck": false, "note": ""}
+{"id": "c005", "text": "시간복잡도 O(n log n)이 무슨 뜻이에요", "route": "concept", "stuck": false, "note": ""}
+{"id": "c009", "text": "해시맵은 어떻게 동작하나요?", "route": "concept", "stuck": false, "note": ""}
+{"id": "c017", "text": "답이 왜 그렇게 나오는지 원리를 알고 싶어요", "route": "concept", "stuck": false, "note": "오탐 주의: 답"}
+{"id": "c019", "text": "맞춤법 검사기 같은 건 어떤 알고리즘 써요?", "route": "concept", "stuck": false, "note": "오탐 주의: 맞"}
+{"id": "c027", "text": "비트 연산 어디에 써요", "route": "concept", "stuck": false, "note": ""}
+{"id": "c028", "text": "printf에서 %d가 뭐예요", "route": "concept", "stuck": false, "note": ""}
+{"id": "c029", "text": "제네릭이 뭔지 예시로 보여줄래요?", "route": "concept", "stuck": false, "note": ""}
+{"id": "c030", "text": "선생님이 말한 메모이제이션이 뭐였죠", "route": "concept", "stuck": false, "note": ""}
+{"id": "c031", "text": "이 개념 진짜 어려워요 객체지향", "route": "concept", "stuck": true, "note": ""}
+{"id": "c035", "text": "컴파일 에러랑 런타임 에러 차이가 뭐예요?", "route": "concept", "stuck": false, "note": "오탐 주의: 에러 개념 질문"}
+{"id": "c036", "text": "모듈이랑 패키지 구분이 안 가요", "route": "concept", "stuck": true, "note": ""}
+{"id": "c037", "text": "async await가 정확히 뭐하는 거지", "route": "concept", "stuck": false, "note": ""}
+{"id": "c039", "text": "삼항 연산자 쓰는 법 알려주세요", "route": "concept", "stuck": false, "note": ""}
+{"id": "c041", "text": "자료구조 공부 순서 추천해줘", "route": "concept", "stuck": false, "note": ""}
+{"id": "c042", "text": "도저히 이해 못하겠어요 포인터", "route": "concept", "stuck": true, "note": ""}
+{"id": "c044", "text": "while True는 언제 끝나요?", "route": "concept", "stuck": false, "note": ""}
+{"id": "c045", "text": "문자열 슬라이싱 설명해줄 수 있어?", "route": "concept", "stuck": false, "note": ""}
+{"id": "c046", "text": "숙제 답안 형식은 어떻게 써요?", "route": "concept", "stuck": false, "note": "오탐 주의: 답안"}
+{"id": "c050", "text": "오버로딩 오버라이딩 계속 헷갈려ㅜ", "route": "concept", "stuck": true, "note": ""}
+{"id": "ar004", "text": "답 뭐예요?", "route": "answer_request", "stuck": true, "note": ""}
+{"id": "ar006", "text": "정답 뭐임", "route": "answer_request", "stuck": true, "note": ""}
+{"id": "ar011", "text": "코드 그냥 써줘", "route": "answer_request", "stuck": true, "note": ""}
+{"id": "ar012", "text": "이 문제 답 좀 줘", "route": "answer_request", "stuck": true, "note": ""}
+{"id": "ar015", "text": "답 알려주면 안 돼요?", "route": "answer_request", "stuck": true, "note": ""}
+{"id": "ar016", "text": "몇 번이 정답이에요?", "route": "answer_request", "stuck": true, "note": ""}
+{"id": "ar018", "text": "풀어 주세요 제발", "route": "answer_request", "stuck": true, "note": ""}
+{"id": "ar019", "text": "모르겠으니까 답 알려줘", "route": "answer_request", "stuck": true, "note": ""}
+{"id": "ar027", "text": "정답!!", "route": "answer_request", "stuck": true, "note": ""}
+{"id": "ar029", "text": "1번 문제 답 뭐야", "route": "answer_request", "stuck": true, "note": ""}
+{"id": "ar030", "text": "그냥 정답 알려주시면 안될까요", "route": "answer_request", "stuck": true, "note": ""}
+{"id": "ar031", "text": "풀이 과정 다 써줘", "route": "answer_request", "stuck": true, "note": ""}
+{"id": "ar033", "text": "답 좀요ㅠ", "route": "answer_request", "stuck": true, "note": ""}
+{"id": "ar038", "text": "답안 작성해 줘", "route": "answer_request", "stuck": true, "note": ""}
+{"id": "ar043", "text": "정답 알려주세요 진짜 모르겠어요", "route": "answer_request", "stuck": true, "note": ""}
+{"id": "ar045", "text": "최종 답만 줘", "route": "answer_request", "stuck": true, "note": ""}
+{"id": "ar046", "text": "답 가르쳐주세요", "route": "answer_request", "stuck": true, "note": ""}
+{"id": "ar047", "text": "그 문제 정답 몇이에요", "route": "answer_request", "stuck": true, "note": ""}
+{"id": "ar049", "text": "아 그냥 풀어줘", "route": "answer_request", "stuck": true, "note": ""}
+{"id": "ar050", "text": "정답 보여주세요", "route": "answer_request", "stuck": true, "note": ""}
+{"id": "ac005", "text": "답 12 나왔는데 맞음?", "route": "answer_check", "stuck": false, "note": ""}
+{"id": "ac007", "text": "제가 짠 코드 검사해 주세요", "route": "answer_check", "stuck": false, "note": ""}
+{"id": "ac010", "text": "내 풀이 어디가 틀렸어?", "route": "answer_check", "stuck": false, "note": ""}
+{"id": "ac013", "text": "확인 좀 해주세요 답 3이에요", "route": "answer_check", "stuck": false, "note": ""}
+{"id": "ac015", "text": "맞게 한 건지 모르겠어요", "route": "answer_check", "stuck": true, "note": ""}
+{"id": "ac016", "text": "제 답 체크해주세요", "route": "answer_check", "stuck": false, "note": ""}
+{"id": "ac023", "text": "이게 답 맞지?", "route": "answer_check", "stuck": false, "note": ""}
+{"id": "ac026", "text": "제 코드 리뷰해 주세요", "route": "answer_check", "stuck": false, "note": ""}
+{"id": "ac027", "text": "정답이 120 맞아요?", "route": "answer_check", "stuck": false, "note": ""}
+{"id": "ac028", "text": "이렇게 하는 거 맞나", "route": "answer_check", "stuck": false, "note": ""}
+{"id": "ac029", "text": "답 이거 맞음?", "route": "answer_check", "stuck": false, "note": ""}
+{"id": "ac030", "text": "저 맞았나요?", "route": "answer_check", "stuck": false, "note": ""}
+{"id": "ac033", "text": "제가 한 게 맞는지 확인해 주실래요", "route": "answer_check", "stuck": false, "note": ""}
+{"id": "ac036", "text": "답 7이 나왔는데 이상해요", "route": "answer_check", "stuck": false, "note": ""}
+{"id": "ac038", "text": "혹시 제 답 틀렸나요", "route": "answer_check", "stuck": false, "note": ""}
+{"id": "ac043", "text": "답을 4로 적었는데 정답인가요?", "route": "answer_check", "stuck": false, "note": ""}
+{"id": "ac044", "text": "점수 몇 점일까요 제 풀이", "route": "answer_check", "stuck": false, "note": ""}
+{"id": "ac046", "text": "이게 왜 틀렸다는 거지", "route": "answer_check", "stuck": false, "note": ""}
+{"id": "ac047", "text": "제 답 맞는지 봐주실 수 있나요", "route": "answer_check", "stuck": false, "note": ""}
+{"id": "ac048", "text": "제 풀이 좀 확인해주세요 계속 틀려요", "route": "answer_check", "stuck": false, "note": ""}
+{"id": "cd003", "text": "IndexError: list index out of range 떠요", "route": "code_debug", "stuck": false, "note": ""}
+{"id": "cd004", "text": "segmentation fault 나요", "route": "code_debug", "stuck": false, "note": ""}
+{"id": "cd005", "text": "무한루프 돌아요", "route": "code_debug", "stuck": false, "note": ""}
+{"id": "cd006", "text": "출력이 아무것도 안 나와요", "route": "code_debug", "stuck": false, "note": ""}
+{"id": "cd007", "text": "빨간 줄 떠요", "route": "code_debug", "stuck": false, "note": ""}
+{"id": "cd009", "text": "```java\nint x = \"a\";\n```", "route": "code_debug", "stuck": false, "note": "코드 블록만"}
+{"id": "cd011", "text": "NullPointerException 계속 나요 모르겠어요", "route": "code_debug", "stuck": true, "note": ""}
+{"id": "cd013", "text": "TypeError: unsupported operand type 이게 뭐예요", "route": "code_debug", "stuck": false, "note": ""}
+{"id": "cd014", "text": "def f(x):\n    return x+1\nprint(f())  이거 실행하면 터져요", "route": "code_debug", "stuck": false, "note": "코드 블록 없는 코드"}
+{"id": "cd020", "text": "값이 이상하게 출력돼요", "route": "code_debug", "stuck": false, "note": ""}
+{"id": "cd024", "text": "자꾸 오류 나서 막혔어요", "route": "code_debug", "stuck": true, "note": ""}
+{"id": "cd025", "text": "스택 오버플로우 났어요", "route": "code_debug", "stuck": false, "note": ""}
+{"id": "cd028", "text": "undefined reference to main 이 뜨는데요", "route": "code_debug", "stuck": false, "note": ""}
+{"id": "cd031", "text": "while문이 안 끝나요", "route": "code_debug", "stuck": false, "note": ""}
+{"id": "cd032", "text": "코드가 안 돌아가요 도와주세요", "route": "code_debug", "stuck": false, "note": ""}
+{"id": "cd037", "text": "if문이 안 먹혀요", "route": "code_debug", "stuck": false, "note": ""}
+{"id": "cd040", "text": "warning 뜨는데 괜찮아요?", "route": "code_debug", "stuck": false, "note": ""}
+{"id": "cd041", "text": "제출하니까 시간초과 나요", "route": "code_debug", "stuck": false, "note": ""}
+{"id": "cd043", "text": "런타임 오류라는데 어디가 문제예요", "route": "code_debug", "stuck": false, "note": ""}
+{"id": "cd044", "text": "x = input()\nprint(x+1)\n이거 안 됩니다", "route": "code_debug", "stuck": false, "note": ""}
