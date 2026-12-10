@@ -19,6 +19,7 @@ true이면 Spring이 검증한 저장 대화만 전달하며 이전 요약은 �
 - 2026-11-25 PT-85 §6·§7 추가 (Agent 컨텍스트 계약, `/v1/agent/chat` 요청·응답)
 - 2026-11-29 PT-88 §9 추가 (주관식 채점 전용 모델, `/v1/chat` `purpose`)
 - 2026-12-09 PT-85 LLM 라우터 (PM 결정: LLM이 질문 종류를 정하고 규칙은 대체·이력용)
+- 2026-12-09 PT-85 도구 루프 (PM 결정: 정석 LangGraph 루프 `agent ⇄ tools`. LLM이 재검색·답변을 정하고 규칙은 대체용. 재검색을 기다리는 동안 멈춘 thread를 FastAPI 메모리에 둔다. §1·§3·§6.3·§6.8·§7.1·§7.3·§7.5·§7.8·§7.9·§10)
 - 이 결정을 따르는 카드: PT-84 기존 문항 변형·자동 검증(맹동영), PT-53 오답 복습 진입(김동현), PT-85 수업 학생·개인 학습 Agent와 학생 변형 도구 연동(전설민), PT-86 기능별 RAG·자료 청킹(전설민), PT-16 대화 저장(전설민), PT-45 화면 텍스트 추출(김동현), PT-29 임베딩 입력(김동현)
 - 계약을 바꿀 때는 이 문서를 먼저 고치고, 관련 카드에 댓글로 알린 뒤 구현한다.
 
@@ -31,13 +32,13 @@ true이면 Spring이 검증한 저장 대화만 전달하며 이전 요약은 �
 | 어떤 자료 조각을 쓸지 고르기 | 한다 (권한 범위 안에서) | 받은 조각만 쓴다 |
 | AI 채팅 요청의 Agent·도구 범위 | 수업 학생 또는 개인 학습 맥락과 허용 도구를 결정 | 지정된 Agent에서 허용 도구의 사용 순서와 반복을 결정 |
 | 생성 → 검증 → 재시도 같은 여러 단계 LLM 흐름 | 결과를 받아 저장 | 한다 (그래프 1회 실행) |
-| 선생님 승인(사람 확인) | DB 상태 `PENDING → APPROVED / REJECTED` | 하지 않는다 (LangGraph interrupt 쓰지 않음) |
+| 선생님 승인(사람 확인) | DB 상태 `PENDING → APPROVED / REJECTED` | 하지 않는다 (사람 확인에 LangGraph interrupt를 쓰지 않음. interrupt는 Agent 재검색 대기(7.8)에만 쓴다) |
 | 대화 및 저장하기로 결정한 기억 | 본인·수업 권한 범위에서 저장·조회·삭제를 담당 | 요청에 포함된 입력으로 컨텍스트를 구성 |
 | DB·S3 접근 | 한다 | 계정·권한 자체가 없다 |
 
-- FastAPI는 **무상태**다. 그래프 state를 저장하지 않고, 요청 하나 안에서 끝낸다.
+- FastAPI는 아무것도 영구 저장하지 않는다(DB·파일 없음). 그래프는 프로세스 메모리 checkpointer(LangGraph `InMemorySaver`)로 컴파일한다. 예외 하나: Agent 재검색(3절)에서 `need_search` 응답과 Spring의 다음 호출 사이에 멈춘 thread를 메모리에 둔다. 최대 600초, 최대 256개다(7.8). 그 밖의 그래프 실행은 요청 하나 안에서 끝나고 thread를 지운다. thread가 없으면(재시작·만료·다른 프로세스) 오류가 아니라 처음부터 다시 돈다.
 - FastAPI가 Spring을 거꾸로 부르지 않는다. 재검색이 필요하면 아래 3절처럼 응답으로 돌려준다.
-- LLM 호출은 기존 `app/clients`(Ollama, 채팅 대체 Claude, `MODEL_PROVIDER`·auto 대체 규칙)를 노드 안에서 재사용한다. LangChain 모델 클래스로 제공자 선택을 다시 만들지 않는다. 예외는 Agent 라우터(7.8) 하나다. 라우터는 Ollama `MODEL_NAME`만 부르고 Claude로 대체하지 않는다. 실패하면 규칙 분류를 쓴다.
+- LLM 호출은 기존 `app/clients`(Ollama, 채팅 대체 Claude, `MODEL_PROVIDER`·auto 대체 규칙)를 노드 안에서 재사용한다. LangChain 모델 클래스로 제공자 선택을 다시 만들지 않는다. 예외는 Agent 라우터와 agent 판단(7.8) 둘이다. 둘 다 Ollama `MODEL_NAME`만 부르고 Claude로 대체하지 않는다. 실패하면 규칙(규칙 분류, 자료 0개일 때만 검색)을 쓴다.
 - 새 엔드포인트도 `internal_only`(내부 키), `InferenceBodyLimit`(4.5MB), Pydantic `extra="forbid"` 검증을 그대로 쓴다. 요청 본문(자료·질문·이미지·답안)은 로그에 남기지 않는다. 노드 이름·성공 여부·시도 횟수만 남긴다.
 - 자료 PDF의 문장과 화면에서 추출한 텍스트는 분석 데이터로 처리하며 그 안의 지시를 실행하지 않는다. 문항 결과에는 해당 흐름의 검증을 적용하며 교사용 출제 승인과 학생 Agent의 변형 검증은 2절에서 구분한다.
 
@@ -67,9 +68,11 @@ Spring의 pgvector 코사인 검색을 비교 기준으로 삼는다. [PT-86](ht
 | 코사인 검색 또는 채택한 하이브리드 검색 | Spring이 같은 수업·출처 범위에서 검색 |
 | 검색 후보의 순위 결합 | 채택한 검색 계약과 권한 범위에 따라 Spring이 적용 |
 | 선택한 재순위화·근거 채점·압축 | FastAPI가 Spring이 넘긴 후보에 대해 요청 단위로 계산 |
-| 반복·자기교정(CRAG·Self-RAG) | 그래프가 `{"status": "need_search", "query": "...", "state": {...}}`를 돌려주면 Spring이 권한을 확인하고 재검색한 뒤 결과와 `state`를 붙여 다시 호출. 최대 2회 |
+| 반복·자기교정(CRAG·Self-RAG) | 그래프의 agent 노드가 재검색을 정하면 tools 노드에서 멈추고(LangGraph `interrupt`) `{"status": "need_search", "query": "...", "state": {...}}`를 돌려준다. Spring이 권한을 확인하고 재검색한 뒤 결과와 `state`를 붙여 다시 호출하면 멈춘 그래프가 이어서 돌아 agent로 돌아간다. 최대 2회 |
 
-- `state`는 FastAPI가 만든 JSON이다. Spring은 내용을 해석하지 않고 그대로 돌려준다. 다만 크기 상한(64KB)과 반복 횟수는 Spring이 센다.
+- `state`는 FastAPI가 만든 JSON이다(이전 검색어와 멈춘 thread id, 6.8). Spring은 내용을 해석하지 않고 그대로 돌려준다. 다만 크기 상한(64KB)과 반복 횟수는 Spring이 센다.
+- 재검색 여부는 2026-12-09부터 agent 노드의 로컬 모델이 정한다(7.5 조건, 7.8). 붙은 자료가 없을 때만이 아니라 자료가 질문과 맞지 않거나 부족해도 검색하고, 자료가 필요 없는 질문은 검색하지 않고 답한다. 모델이 실패하거나 꺼져 있으면 이전 규칙(자료 0개일 때만 검색)을 쓴다.
+- 멈춘 thread가 없으면(재시작·만료) 그래프는 `state`의 round와 이전 검색어로 처음부터 다시 돈다. Spring에는 차이가 없다.
 - 튜터 답변은 마지막 노드만 NDJSON 스트리밍하고, 앱으로는 기존 SSE 계약을 유지한다.
 - 세부 요청·응답 형식과 실행 한도는 PT-85·PT-86 구현 계약에서 확정한다. 튜터 Agent의 형식과 한도는 [7절](#7-agent-실행-요청응답-post-v1agentchat)에서 확정했다. 고정한 재검색 상한과 Spring 권한 경계를 적용한다.
 
@@ -262,7 +265,7 @@ Spring은 로그인·수업 권한으로 Agent 종류와 도구 범위를 확정
 
 ## 6. Agent 컨텍스트 계약 (PT-85 · PT-106 · PT-16)
 
-2026-11-25 확정 계약이다. [PT-85](https://gad03302.atlassian.net/browse/PT-85)가 조립·사용을, [PT-106](https://gad03302.atlassian.net/browse/PT-106)이 대화·요약·기억의 저장·조회·삭제를 구현한다. FastAPI는 요청에 담긴 입력만 쓰고 아무것도 저장하지 않는다(1절). 요청 본문 전체 형식은 7절에 있다.
+2026-11-25 확정 계약이다. [PT-85](https://gad03302.atlassian.net/browse/PT-85)가 조립·사용을, [PT-106](https://gad03302.atlassian.net/browse/PT-106)이 대화·요약·기억의 저장·조회·삭제를 구현한다. FastAPI는 요청에 담긴 입력만 쓰고 아무것도 저장하지 않는다(1절. 재검색 대기 중 멈춘 thread를 메모리에 잠시 두는 것만 예외이며 기억·요약·자료 원문은 담지 않는다, 7.8). 요청 본문 전체 형식은 7절에 있다.
 
 ### 6.1 격리 키와 범위
 
@@ -303,8 +306,8 @@ Spring은 로그인·수업 권한으로 Agent 종류와 도구 범위를 확정
 | 시작 조건 | 전체 추정이 6000을 넘을 때만, 넘친 만큼만 줄인다. 6000 이하이면 아무것도 버리거나 줄이지 않는다. 예외 하나: 답변 호출은 기존 `/v1/chat` 모델 요청(메시지 최대 40개, 현재 질문 포함)을 재사용하므로 `context.messages`가 40개이면 예산과 관계없이 가장 오래된 1개를 버리고 `dropped.messages`에 센다(첫 user 메시지면 아래 핀 규칙 적용). Spring은 현재 질문을 뺀 최대 39개를 보내므로 Spring 경로에서는 생기지 않는다 |
 | 버리는 순서 | 1) 보호 구간 밖 메시지(오래된 것부터) 2) 기억(목록 뒤부터) 3) 화면 요약을 200까지 축약한 뒤 제거 4) 자료(순위 낮은 것부터, 최소 1개 유지) 5) 요약을 150까지 축약 6) 보호 구간 메시지를 오래된 것부터 각 120으로 축약 |
 | 보존 | 정책 지시(`hideAnswers` 금지 문구 포함, 질문 분류와 무관하게 항상), 현재 질문(머리 300 + 꼬리 200 축약 허용), 보호 구간 6개(축약만, 제거 안 함), 요약이 있으면 요약, 없으면 첫 user 메시지 150 핀 |
-| 결정성 | 질문 분류(`route`)는 2026-12-09부터 LLM 라우터(7.8)가 **현재 질문만** 보고 정한다. 이력·자료·기억·요약은 라우터에 보내지 않는다. 라우터가 실패하거나 꺼져 있으면 규칙 분류(`classify`)를 쓴다. student의 stuck은 현재 질문의 규칙 막힘 표현이 있거나 최종 route가 `answer_request`이면 참이다. `hintLevel` 연속 단계와 `suggestHelp`의 `code_debug` 횟수는 지금처럼 보호 구간 6개의 **축약 전 원문**에 규칙을 적용해 계산한다. 이력은 LLM에 보내지 않으므로 이 부분은 결정적이다. 라우터 결과는 온도 0·seed 0이어도 GPU에서 비트 단위로 같다고 보장하지 않는다 |
-| 턴 안 요약 | 턴 안에서 요약·기억을 만들지 않는다(요약·기억용 LLM 호출 금지). 넘치면 위 순서대로 버리고 줄이기만 한다. 라우터 호출은 7.8에서 정한다 |
+| 결정성 | 질문 분류(`route`)는 2026-12-09부터 LLM 라우터(7.8)가 **현재 질문만** 보고 정한다. 이력·자료·기억·요약은 라우터에 보내지 않는다. 라우터가 실패하거나 꺼져 있으면 규칙 분류(`classify`)를 쓴다. student의 stuck은 현재 질문의 규칙 막힘 표현이 있거나 최종 route가 `answer_request`이면 참이다. `hintLevel` 연속 단계와 `suggestHelp`의 `code_debug` 횟수는 지금처럼 보호 구간 6개의 **축약 전 원문**에 규칙을 적용해 계산한다. 이력은 LLM에 보내지 않으므로 이 부분은 결정적이다. 재검색 여부(agent 판단)도 2026-12-09부터 LLM(7.8)이 수업 주제·이전 검색어·붙은 자료·현재 질문을 보고 정한다. 이력·기억·요약은 보내지 않는다. 모델이 실패하거나 꺼져 있으면 규칙(자료 0개일 때만 검색, 검색어는 7.5 규칙)을 쓴다. 라우터와 agent 판단 결과는 온도 0·seed 0이어도 GPU에서 비트 단위로 같다고 보장하지 않는다 |
+| 턴 안 요약 | 턴 안에서 요약·기억을 만들지 않는다(요약·기억용 LLM 호출 금지). 넘치면 위 순서대로 버리고 줄이기만 한다. 라우터·agent 판단 호출은 7.8에서 정한다 |
 
 ### 6.4 응답 보고
 
@@ -365,7 +368,7 @@ Java 메서드 이름은 PT-85 구현 PR 기준이며, 위 입출력 의미는 �
 
 ### 6.8 `state` 제한
 
-`need_search`의 `state`(3절)에는 기억·요약·자료 원문을 넣지 않는다. FastAPI는 버전이 붙은 내부 모델로 `state`를 다시 검증하며(실패 시 422), 크기는 UTF-8 JSON 기준 65,536바이트 이하다.
+`need_search`의 `state`(3절)에는 기억·요약·자료 원문을 넣지 않는다. 담는 것은 버전 `v`(1), 이전 검색어 `queries`, 멈춘 그래프 thread id `thread`(선택, 2026-12-09)뿐이다. 예: `{"v": 1, "queries": ["..."], "thread": "<32자리 소문자 16진수>"}`. `thread`는 요청 내용과 무관한 무작위 값이다. `thread`가 없는 v1 `state`도 그대로 받는다. Spring은 지금처럼 해석하지 않고 돌려준다(Spring 변경 없음). FastAPI는 버전이 붙은 내부 모델로 `state`를 다시 검증하며(실패 시 422), 크기는 UTF-8 JSON 기준 65,536바이트 이하다.
 
 ## 7. Agent 실행 요청·응답 (POST /v1/agent/chat)
 
@@ -390,7 +393,7 @@ Java 메서드 이름은 PT-85 구현 PR 기준이며, 위 입출력 의미는 �
 | `materials[].content` | 문자열 1..1500자 | | |
 | `variantSource` | PT-84 `OriginalQuestion` 그대로 (`type` CHOICE/TEXT, `question`, `choices`, `answerIndex`, `modelAnswer`) 또는 `null`. 학생 답안 필드 없음 | `question_variant`와 짝 | `null`만 |
 | `search.round` | 정수 0..2 | 필수 | `0`만 |
-| `search.state` | 객체 ≤65,536바이트 또는 `null` | `round>0`이면 필수, `round=0`이면 `null` | `null`만 |
+| `search.state` | 객체 ≤65,536바이트 또는 `null`. FastAPI가 만든 6.8 형식 `{v, queries, thread?}` 그대로 | `round>0`이면 필수, `round=0`이면 `null` | `null`만 |
 
 Spring 매핑: `ChatRequest.messages`의 마지막 원소(role `user`)가 `question`, 그 앞이 `context.messages`가 된다. 마지막 원소가 user가 아니면 한도 예약 전에 400으로 거절한다. `materials`는 Spring이 권한 범위에서 검색한 조각이며 재검색 뒤에는 새 결과(최대 5개)로 교체한다. 토큰 예산(6.3)은 6000이라 강의 글 5개(합계 5,300자, 추정 약 3,600)와 보통 이력은 버리지 않고 모두 들어간다(`tests/test_agent_materials_five.py`). 예산을 넘으면 순위 낮은 것부터 버리고 `meta.context.dropped.materials`에 센다.
 
@@ -422,7 +425,7 @@ Spring 매핑: `ChatRequest.messages`의 마지막 원소(role `user`)가 `quest
 - `input`·`ctx`는 넣지 않는다.
 - `extra_forbidden`이면 `loc`에서 마지막 원소(클라이언트가 보낸 모르는 키 이름)를 빼고 부모 위치까지만 보인다.
 - `msg`는 필드 상한이나 서버의 고정 문구로만 만들어지는 오류 종류(`missing`, `extra_forbidden`, `value_error`, `literal_error`, 타입·길이·범위·패턴 오류 등)일 때만 그대로 두고, 그 밖의 종류(예: 판별 태그 위조 `union_tag_invalid`, 입력 태그를 인용함)는 `"Invalid value"`로 바꾼다.
-- `search.state.v`는 JSON 정수 `1`만 받는다(`true`·`1.0`·`"1"` 거절).
+- `search.state.v`는 JSON 정수 `1`만 받는다(`true`·`1.0`·`"1"` 거절). `queries` 개수는 `search.round`와 같아야 한다. `search.state.thread`는 생략하거나 소문자 16진수 32자리 문자열(`^[0-9a-f]{32}$`)만 받는다. 형식이 맞지만 FastAPI에 없는 thread는 422가 아니라 처음부터 다시 돈다(7.8).
 
 ### 7.4 요청 예시
 
@@ -480,10 +483,10 @@ Spring 매핑: `ChatRequest.messages`의 마지막 원소(role `user`)가 `quest
 
 | 줄 | 언제 | Spring 처리 |
 | --- | --- | --- |
-| `{"ping": true}` | 출력이 없는 구간(판단·변형)에서 10초마다 | 연결 확인만. SSE로 보내지 않는다 |
+| `{"ping": true}` | 출력이 없는 구간(라우터·agent 판단·변형)에서 10초마다 | 연결 확인만. SSE로 보내지 않는다 |
 | `{"start": {"materialIds": ["c_1032"]}}` | 첫 `delta` 직전 1회. 실제 지시문에 넣은 자료 id (없으면 `[]`) | 그 id의 출처만 `sources`로 한 번 보낸다. `[]`이면 `sources` 없음 |
 | `{"delta": "..."}` | 답변 조각 | SSE `delta {"t"}` |
-| `{"status": "need_search", "query": "...", "state": {...}}` | `delta` 전에만, 그 응답의 마지막 줄. `search.round<2`이고 `material_search` 허용일 때만 | 3절 재검색 후 `round+1`, `state`, 새 `materials`로 다시 호출 |
+| `{"status": "need_search", "query": "...", "state": {...}}` | `delta` 전에만, 그 응답의 마지막 줄. `search.round<2`, `material_search` 허용, `policy.preferMaterials=true`, 변형 턴이 아니고 agent가 `search`를 정했을 때만(아래 조건). 그래프는 tools 노드에서 멈춰 있다 | 3절 재검색 후 `round+1`, `state`, 새 `materials`로 다시 호출 |
 | `{"variant": {"status": "ok", "attempts": n, "variant": {...}}}` 또는 `{"variant": {"status": "failed", "attempts": n, "failure_reasons": [...]}}` | 변형 도구를 실행한 턴, `delta` 전 1회. PT-84 `VariantResult` 그대로(정답·해설 포함) | 내부 전용. 원본을 SSE로 보내지 않고 정책을 적용해 렌더(7.7) |
 | `{"meta": {...}}` | 정상 종료의 마지막 줄 | 로그 한 줄과 SSE `agent` 이벤트 재료 |
 | `{"error": "llm_unavailable" \| "agent_timeout" \| "tool_not_allowed"}` | 실패 종료의 마지막 줄 | SSE `error {"message"}` (사용자 문구는 Spring) |
@@ -495,8 +498,10 @@ Spring 매핑: `ChatRequest.messages`의 마지막 원소(role `user`)가 `quest
 | `agent` | `"student"` \| `"personal"` | 실행한 Agent |
 | `route` | `"concept"` \| `"answer_request"` \| `"answer_check"` \| `"code_debug"` \| `"variant"` | 질문 분류 결과. `router="llm"`이면 라우터 결과, 그 밖에는 규칙 분류 결과. 변형 도구를 실행한 턴은 `"variant"` |
 | `router` | `"llm"` \| `"rules_fallback"` \| `"rules"` | route를 정한 방법(7.8). `llm`: 라우터 결과를 씀. `rules_fallback`: 라우터를 불렀지만 실패해 규칙을 씀. `rules`: 라우터를 부르지 않음(`AGENT_ROUTER=rules`, `MODEL_PROVIDER=cloud`, 변형 턴. 변형 실패 뒤 일반 답변도 규칙 분류를 쓴다) |
-| `nodes[]` | 노드 이름 문자열 | 거친 경로. 노드 이름만 담고 질문·자료 원문은 넣지 않는다. 답변 턴은 student `classify → router → hint → compose → respond`, personal `classify → router → compose → respond`. 변형 턴(`classify → variant`)과 재검색 턴(`classify → search`)에는 `router`가 없다 |
-| `llmCalls` | 정수 | 이 요청에서 답변용 LLM 호출 수(일반 턴 1). 라우터 호출은 세지 않는다. 변형 내부 호출은 `variant.attempts`로 센다 |
+| `nodes[]` | 노드 이름 문자열 | 거친 경로. 노드 이름만 담고 질문·자료 원문은 넣지 않는다. 답변 턴은 항상 `agent`를 지난다: student `classify → router → agent → hint → compose → respond`, personal `classify → router → agent → compose → respond`. 검색마다 `tools`가 붙고, 멈춘 thread를 이어서 돈 호출은 앞 호출의 경로까지 쌓인다. 예: 한 번 검색한 student `classify → router → agent → tools → agent → hint → compose → respond`. 처음부터 다시 돈 호출은 그 호출의 경로만 담는다. `AGENT_ROUTER=rules`이면 `router`가 없다. 변형 턴(`classify → variant`)에는 `router`·`agent`가 없다 |
+| `searchBy` | `"llm"` \| `"rules_fallback"` \| `"rules"` | 마지막 agent 판단(재검색·답변)을 정한 방법(7.8). `llm`: 모델 판단을 씀(모델 검색어를 규칙 검색어로 바꾼 경우 포함). `rules_fallback`: 모델을 불렀지만 실패해 규칙을 씀. `rules`: 모델을 부르지 않음(`AGENT_ROUTER=rules`, `MODEL_PROVIDER=cloud`, 검색 조건 밖: personal, `material_search` 없음, `preferMaterials=false`, 변형 턴). 재검색 2회 뒤의 마지막 판단은 모델을 부르지 않으므로 앞 판단의 값이 남는다 |
+| `resumed` | 불리언 | 이 호출이 멈춘 thread를 이어서 돌렸는지. 첫 호출과 처음부터 다시 돈 호출은 `false` |
+| `llmCalls` | 정수 | 이 요청에서 답변용 LLM 호출 수(일반 턴 1). 라우터·agent 판단 호출은 세지 않는다. 변형 내부 호출은 `variant.attempts`로 센다 |
 | `hintLevel` | 1..3 또는 `null` | student 단계 힌트 수준. personal과 변형 성공 턴은 `null` |
 | `suggestHelp` | 불리언 | 도움 요청 추천 여부. personal은 항상 `false` |
 | `searchRound` | 0..2 | 요청의 `search.round` |
@@ -505,20 +510,24 @@ Spring 매핑: `ChatRequest.messages`의 마지막 원소(role `user`)가 `quest
 | `context` | 6.4 | `estimatedInputTokens`, `budget`, `dropped`, `truncated` |
 | `usedMemoryIds[]`, `usedSummaryId` | 6.4 | 실제로 쓴 기억·요약 id |
 
-`need_search`로 끝나는 응답에는 `meta`가 없고 LLM을 호출하지 않는다(라우터 포함).
+`need_search`로 끝나는 응답에는 `meta`가 없고 답변 LLM을 호출하지 않는다. 라우터와 agent 판단은 이 줄 전에 돌 수 있다(멈춘 thread를 이어서 돈 호출은 라우터를 다시 부르지 않는다).
 
-`need_search` 조건과 `query` 규칙:
+`need_search` 조건과 `query` 규칙 (2026-12-09 도구 루프):
 
-- `material_search` 허용, `search.round<2`, 요청 `materials`가 비어 있음, `policy.preferMaterials=true`, 변형 턴이 아님. 이 조건에 더해 아래 규칙으로 만든 새 `query`가 있을 때만 낸다.
-- Spring의 첫 검색이 이미 질문 원문으로 0건이었으므로 어느 round도 질문 원문만으로 다시 검색하지 않는다.
-- round 0: `"<policy.topic> <질문>"`.
-- round 1: 보호 구간의 직전 user 메시지가 있으면 `"<policy.topic> <직전 user 메시지>"`, 없거나 쓸 수 없으면 `"<policy.topic>"`.
-- 공백은 하나로 줄이고 500자에서 자른다. 후보가 질문 원문 또는 `state`의 이전 `query`와 같으면(공백·대소문자 무시) 다음 후보로 넘어가고, 남은 후보가 없으면 `need_search` 없이 자료 없이 답변한다.
+- 기본 조건: `material_search` 허용, `search.round<2`, `policy.preferMaterials=true`, 변형 턴이 아님. 이 조건 밖이면 agent는 모델을 부르지 않고 답한다.
+- 판단: 기본 조건을 만족하면 agent 노드의 로컬 모델(7.8)이 `search`/`answer`와 검색어를 정한다. 요청 `materials`가 있어도 다른 주제·단원이거나 묻는 내용이 없으면 검색할 수 있고, 자료가 필요 없는 질문(인사, 앞 답변을 다시 설명해 달라는 요청 등)은 자료가 없어도 검색하지 않고 답할 수 있다. 이전에는 요청 `materials`가 비어 있을 때만 냈다.
+- 모델 검색어는 공백을 하나로 줄여 1..500자여야 한다(아니면 잘못된 출력 → 규칙). 질문 원문 또는 `state`의 이전 `query`와 같으면(공백·대소문자 무시) 아래 규칙 검색어로 바꾼다.
+- 규칙(대체): 모델을 부르지 않거나(`AGENT_ROUTER=rules`, `MODEL_PROVIDER=cloud`) 모델이 실패하면 요청 `materials`가 비어 있을 때만 검색하고 검색어는 아래 규칙으로 만든다.
+- 규칙 검색어: Spring의 첫 검색이 이미 질문 원문으로 검색했으므로 어느 round도 질문 원문만으로 다시 검색하지 않는다.
+  - round 0: `"<policy.topic> <질문>"`.
+  - round 1: 보호 구간의 직전 user 메시지가 있으면 `"<policy.topic> <직전 user 메시지>"`, 없거나 쓸 수 없으면 `"<policy.topic>"`.
+  - 공백은 하나로 줄이고 500자에서 자른다. 후보가 질문 원문 또는 `state`의 이전 `query`와 같으면(공백·대소문자 무시) 다음 후보로 넘어간다.
+- 쓸 수 있는 새 검색어가 없으면 `need_search` 없이 지금 자료로 답변한다.
 
 예시:
 
 ```json
-{"meta": {"agent": "student", "route": "answer_request", "router": "llm", "nodes": ["classify", "router", "hint", "compose", "respond"], "llmCalls": 1, "hintLevel": 2, "suggestHelp": false, "searchRound": 0, "variant": null, "retryable": false, "context": {"estimatedInputTokens": 812, "budget": 6000, "dropped": {"messages": 0, "memories": 0, "materials": 0, "screenSummary": 0}, "truncated": []}, "usedMemoryIds": [], "usedSummaryId": null}}
+{"meta": {"agent": "student", "route": "answer_request", "router": "llm", "searchBy": "llm", "resumed": false, "nodes": ["classify", "router", "agent", "hint", "compose", "respond"], "llmCalls": 1, "hintLevel": 2, "suggestHelp": false, "searchRound": 0, "variant": null, "retryable": false, "context": {"estimatedInputTokens": 812, "budget": 6000, "dropped": {"messages": 0, "memories": 0, "materials": 0, "screenSummary": 0}, "truncated": []}, "usedMemoryIds": [], "usedSummaryId": null}}
 ```
 
 줄 순서:
@@ -601,8 +610,10 @@ OFF 변형 거절·capabilities 조회·권한/형식 등 HTTP 거절은 CHAT 0,
 
 | 항목 | 한도·규칙 |
 | --- | --- |
-| 첫 `delta` 전 단계 (판단·라우터·변형) | FastAPI 호출마다 120초, `AGENT_DEADLINE_SECONDS`(기본 120). 라우터 시간도 여기에 든다. 넘으면 `{"error": "agent_timeout"}` |
-| 라우터 (2026-12-09) | 답변 턴에서 `classify` 뒤 `router` 노드가 질문 종류를 정한다. 변형 턴·재검색 턴·변형 실패 뒤 일반 답변은 라우터를 부르지 않는다. `classify`는 규칙(정규식) 그대로이고 그 결과는 대체값과 이력 계산에 쓴다. 호출: 로컬 Ollama만, 모델 `MODEL_NAME`(qwen3.5:4b), `num_ctx`는 `MODEL_NUM_CTX`와 같은 값(모델을 다시 올리지 않게), JSON 스키마 출력 `{route, says_stuck}`, `think=false`, `temperature 0`, `seed 0`, `num_predict 40`. 입력은 고정 지시문 + 현재 질문(추정 500토큰까지 축약)뿐이다. 이력·자료·기억·요약은 넣지 않는다. 외부 AI로 보내지 않는다: `MODEL_PROVIDER=cloud`이면 부르지 않고 규칙을 쓴다. route는 라우터 결과다. student의 stuck은 현재 질문의 규칙 막힘 표현 또는 최종 route `answer_request`다. personal은 지금처럼 stuck false, `hintLevel` null, `suggestHelp` false. 대체: 시간 초과·잘못된 출력·Ollama 오류면 규칙 결과. 시간 제한은 min(`AGENT_ROUTER_TIMEOUT_SECONDS`(기본 3), 5, 남은 첫 `delta` 마감)이다. 5초 상한은 10초 `ping` 간격 안에 끝내기 위해서다. 설정 `AGENT_ROUTER`: `llm`(기본) \| `rules`(끄기). 그 밖의 값은 경고 후 `rules`. Spring은 바꿀 것이 없다(Meta DTO는 모르는 필드를 무시하고, AgentTurnLog 경로에 `router` 노드가 보인다) |
+| 첫 `delta` 전 단계 (판단·라우터·agent 판단·변형) | FastAPI 호출마다 120초, `AGENT_DEADLINE_SECONDS`(기본 120). 라우터·agent 판단 시간도 여기에 든다. 2026-12-09부터 라우터와 agent 판단도 이 마감과 `ping` 안에서 돈다: 판단 중에도 10초마다 `ping`이 나가고, 마감을 넘으면 `{"error": "agent_timeout"}` |
+| 라우터 (2026-12-09) | 답변 턴과 재검색을 판단할 턴에서 `classify` 뒤 `router` 노드가 질문 종류를 정한다(agent 판단 전 한 번). 변형 턴, 변형 실패 뒤 일반 답변, 멈춘 thread를 이어서 돈 호출(앞 호출의 route를 그대로 씀)은 라우터를 부르지 않는다. 처음부터 다시 돈 호출은 다시 부른다. `classify`는 규칙(정규식) 그대로이고 그 결과는 대체값과 이력 계산에 쓴다. 호출: 로컬 Ollama만, 모델 `MODEL_NAME`(qwen3.5:4b), `num_ctx`는 `MODEL_NUM_CTX`와 같은 값(모델을 다시 올리지 않게), JSON 스키마 출력 `{route, says_stuck}`, `think=false`, `temperature 0`, `seed 0`, `num_predict 40`. 입력은 고정 지시문 + 현재 질문(추정 500토큰까지 축약)뿐이다. 이력·자료·기억·요약은 넣지 않는다. 외부 AI로 보내지 않는다: `MODEL_PROVIDER=cloud`이면 부르지 않고 규칙을 쓴다. route는 라우터 결과다. student의 stuck은 현재 질문의 규칙 막힘 표현 또는 최종 route `answer_request`다. personal은 지금처럼 stuck false, `hintLevel` null, `suggestHelp` false. 대체: 시간 초과·잘못된 출력·Ollama 오류면 규칙 결과. 시간 제한은 min(`AGENT_ROUTER_TIMEOUT_SECONDS`(기본 3), 5, 남은 첫 `delta` 마감)이다. 5초 상한은 10초 `ping` 간격 안에 끝내기 위해서다. 설정 `AGENT_ROUTER`: `llm`(기본) \| `rules`(끄기). 그 밖의 값은 경고 후 `rules`. Spring은 바꿀 것이 없다(Meta DTO는 모르는 필드를 무시하고, AgentTurnLog 경로에 `router` 노드가 보인다) |
+| agent 판단·도구 루프 (2026-12-09) | 그래프: `START → classify → variant → END`, 또는 `classify → router`(`AGENT_ROUTER=llm`일 때) `→ agent`. `agent → tools → agent`(순환) 또는 `agent → hint → compose`(student) / `agent → compose`(personal). agent 노드는 7.5 기본 조건(`material_search` 허용, `preferMaterials=true`, `search.round<2`, 변형 턴 아님)일 때 로컬 모델로 `search`/`answer`와 검색어를 정한다. 호출: 라우터와 같은 Ollama `MODEL_NAME`, JSON 스키마 출력 `{action: search\|answer, query}`, `think=false`, `temperature 0`, `seed 0`, `num_predict 80`, `num_ctx`는 `MODEL_NUM_CTX`와 같은 값. 입력은 고정 지시문 + 수업 주제, 이전 검색어, 붙은 자료(출처·쪽·본문), 현재 질문(길면 머리+꼬리)이다. 이력·기억·요약은 넣지 않는다. 시간 제한은 라우터와 같다: min(`AGENT_ROUTER_TIMEOUT_SECONDS`(기본 3), 5, 남은 첫 `delta` 마감). `AGENT_ROUTER=rules`나 `MODEL_PROVIDER=cloud`이면 부르지 않는다. 대체: 시간 초과·잘못된 출력·Ollama 오류면 이전 규칙(자료 0개일 때만 검색, 검색어는 7.5 규칙). `search`이면 tools 노드가 `material_search`를 다시 확인(7.3)한 뒤 LangGraph `interrupt()`로 멈추고 FastAPI가 `need_search`를 보낸다. Spring의 다음 호출(round+1, 같은 `state`, 새 `materials`)이 그 thread를 이어서 돌리고 그래프는 agent로 돌아간다. 측정(`docs/PT-85_AGENT_LOOP_EVAL.md`, 합성 문장): test 95.0%(76/80), external 93.8%(75/80), 이전 규칙 50%. 웜 p95 0.66s. 실제 Ollama 확인: round 0 2.49s(라우터+agent), round 1 1.04s(이어서 돎, `nodes`에 순환이 보임). 모델이 메모리에서 내려가 있으면(Ollama keep_alive 뒤) 두 판단이 모두 3초 제한에 걸려 규칙으로 대신하고 답변 호출이 모델을 올린다. Spring은 바꿀 것이 없다 |
+| 멈춘 thread (2026-12-09) | 그래프는 프로세스 메모리 checkpointer(LangGraph `InMemorySaver`)로 컴파일한다. AI 노드 uvicorn worker는 하나다. 멈춘 thread는 최대 600초(`THREAD_TTL_SECONDS`)다. 600초가 지난 thread는 재개하지 않는다. 저장된 것이 있는 동안 30초(`SWEEP_SECONDS`)마다 정리가 돌아, 요청이 없어도 만료 thread와 고아 checkpoint는 최대 630초 안에 지운다. 최대 256개까지 두고 넘으면 오래된 것부터 지운다. 끝나거나 실패하거나 취소된 실행은 thread를 지우고, 취소 뒤 늦게 쓰인 checkpoint(고아)는 30초마다 도는 정리와 다음 실행이 지운다. 자료와 마감 시간은 실행마다 config로 넘겨 checkpoint에 자료 원문이 없다. 질문과 보호 구간(직전 메시지 6개)은 턴이 끝나거나 만료될 때까지 메모리에 있고 로그에는 남기지 않는다. 이어서 돌리는 조건: `search.state.thread`의 thread가 tools에서 멈춰 있고, 요청 해시(agent, scope, question, 보호 구간 메시지 6개, allowedTools, topic, preferMaterials)가 같고, 멈춘 round가 `search.round − 1`. 같은 thread로 요청이 겹치면 먼저 온 요청 하나만 이어서 돌린다(확인과 선점이 원자적). 나머지는 START부터 돈다. 아니면(재시작, 만료, 다른 프로세스, 요청 불일치) 오류 없이 START부터 다시 돌고 round와 이전 검색어는 `search.state`에서 가져온다 |
 | 답변 스트리밍 | 기존 300초 상한 그대로 |
 | 재검색 | 최대 2회(FastAPI 호출 최대 3회). 3번째 `need_search`, `delta` 뒤 `need_search`, `state` 65,536바이트 초과, `query` 빈 값·500자 초과는 검색 없이 `error`. 재검색 전마다 Spring이 수업 권한을 다시 확인 |
 | `AiSlots` | 재검색 루프 전체에서 한 자리. `ticket.run` 하나 안에 `slots.run` 하나 |
@@ -610,7 +621,7 @@ OFF 변형 거절·capabilities 조회·권한/형식 등 HTTP 거절은 CHAT 0,
 | 기능 플래그 | `app.ai.agent.enabled`(`AI_AGENT_ENABLED`, 기본 `false`). `false`면 일반 질문은 기존 `/v1/chat` 경로지만 명시적 변형 요청은 HTTP 503 `VARIANT_DISABLED`로 거절한다. 명시적으로 `true`를 줘야 학생·개인 학습이 Agent 경로를 쓴다. `application.yaml`, `TutorService`, infra compose, env 예제의 기본값이 모두 `false`다 |
 | 배포 순서 | 1) FastAPI(`/v1/agent/chat` 포함)를 먼저 배포하고 엔드포인트가 응답하는지 확인한다. 2) 그 뒤에 `AI_AGENT_ENABLED=true`로 Spring을 다시 띄운다. 값을 주지 않으면 기본 `false`라서 Spring이 먼저 배포되거나 이전 FastAPI와 함께 돌아도 기존 `/v1/chat` 경로로 동작한다. 문제가 생기면 `false`로 되돌리면 기존 경로로 돌아간다 |
 | 추적 | `LANGSMITH_TRACING`, `LANGCHAIN_TRACING_V2`, `LANGSMITH_TRACING_V2`, `LANGCHAIN_TRACING` 네 변수 중 하나라도 참(`true`/`1`/`yes`/`on`, 대소문자·앞뒤 공백 무시)이거나, 설치된 langsmith의 `tracing_is_enabled()`가 참이면 FastAPI가 시작을 거부한다(fail closed). langsmith는 `TRACING_V2`, `TRACING`을 `LANGSMITH_`·`LANGCHAIN_` 두 접두어로 모두 읽기 때문이다. Dockerfile은 네 변수 모두 `false`로 둔다 |
-| 로그 | Spring은 턴마다 한 줄. 성공은 `result=ok`와 Agent 종류, 경로, 분류, 힌트, 추천, 도구, 재검색 횟수, 변형 결과, 소요 시간. 실패 턴도 한 줄 `result=error reason=status_<code>\|ai_unavailable\|ai_unavailable_after_output\|<예외 종류> tools=… searchRounds=… elapsedMs=…`. FastAPI는 노드 이름·성공 여부·횟수만. 결정 줄은 `agent decided … action=… round=N router=… routerMs=…`이고 원문은 넣지 않는다. 질문·검색어·자료·답안 원문, 예외 메시지, `userId`는 남기지 않는다 |
+| 로그 | Spring은 턴마다 한 줄. 성공은 `result=ok`와 Agent 종류, 경로, 분류, 힌트, 추천, 도구, 재검색 횟수, 변형 결과, 소요 시간. 실패 턴도 한 줄 `result=error reason=status_<code>\|ai_unavailable\|ai_unavailable_after_output\|<예외 종류> tools=… searchRounds=… elapsedMs=…`. FastAPI는 노드 이름·성공 여부·횟수만. 결정 줄은 `agent decided … action=… round=N router=… routerMs=… searchBy=… actionMs=… resumed=…`이고(멈춘 턴은 `action=need_search`) 원문은 넣지 않는다. 멈춘 thread를 잇지 못하고 처음부터 다시 돌면 `agent thread restart round=N`을 남긴다. 질문·검색어·자료·답안 원문, 예외 메시지, `userId`는 남기지 않는다 |
 
 ### 7.9 알려진 한계 (PT-85)
 
@@ -622,6 +633,7 @@ OFF 변형 거절·capabilities 조회·권한/형식 등 HTTP 거절은 CHAT 0,
 | 의존성 해시 | `requirements.lock.txt`는 버전만 고정하고 해시는 고정하지 않는다(기존부터) | `--require-hashes` 도입 검토 |
 | 규칙 분류 | 질문 분류 정규식은 선형 시간으로 제한했다. `코드` 뒤 붙은 낱말은 10자까지만 본다 | — |
 | 라우터 오분류·프롬프트 주입 | 라우터는 질문 원문을 읽으므로 질문 글로 route·stuck을 바꿀 수 있다. 영향은 힌트 단계, 디버깅 지시, 도움 요청 추천뿐이다. `hideAnswers` 규칙은 route와 무관하게 항상 지시문에 있다. 동시 요청이 많으면 라우터가 Ollama 대기열에서 기다려 `rules_fallback`이 늘 수 있다. 측정은 `docs/PT-85_CLASSIFY_EVAL.md` 7절 | 로그 `router=rules_fallback` 비율 확인 |
+| agent 오판·프롬프트 주입 (2026-12-09) | agent 판단은 질문과 붙은 자료 원문을 읽으므로 질문·자료 글로 `search`/`answer`를 바꿀 수 있다. 영향은 재검색 한 번 더(상한 2회, 검색과 권한 확인은 Spring) 또는 붙은 자료로 바로 답하는 것뿐이다. `hideAnswers` 규칙은 판단과 무관하게 항상 지시문에 있다. 멈춘 thread는 질문과 보호 구간을 최대 600초, 최대 256개까지 메모리에 둔다. 정확도는 합성 문장으로만 쟀다(`docs/PT-85_AGENT_LOOP_EVAL.md` 5절) | 로그 `searchBy=rules_fallback` 비율, 실제 질문에서 정확도 확인 |
 
 ## 8. 집중도 예측 `/v1/focus/predict` (PT-90, 2026-11-26)
 
@@ -696,11 +708,11 @@ Ollama는 요청에 `think`가 없으면 생각 기능이 있는 모델(`qwen3.5
 | 항목 | 내용 |
 | --- | --- |
 | 설정 | FastAPI `MODEL_THINK`: `"true"` 또는 `"false"`(대소문자·앞뒤 공백 무시), 기본·빈 값 `false`. 그 밖의 값(`1`, `yes`, `on` 등)은 설정 오류이고 앱이 시작하지 않는다. 시작 단계에서는 `MODEL_THINK`만 검사한다(다른 모델 설정은 기존처럼 요청마다) |
-| 적용 범위 | `ollama_client.chat_stream`의 채점이 아닌 모든 호출에 `think`를 명시한다. 모든 생성 경로가 이 함수를 거친다: `/v1/chat`(Spring 튜터 채팅, 화면 요약·질문, 문제 만들기 `QuizAi`), `/v1/agent/chat` 답변, PT-84 문항 변형 생성·검증, `/v1/agent/summarize`(PT-106). 예외: Agent 라우터(7.8)는 분류만 하고 `chat_stream`을 거치지 않으며, 설정과 관계없이 항상 `think=false`다 |
+| 적용 범위 | `ollama_client.chat_stream`의 채점이 아닌 모든 호출에 `think`를 명시한다. 모든 생성 경로가 이 함수를 거친다: `/v1/chat`(Spring 튜터 채팅, 화면 요약·질문, 문제 만들기 `QuizAi`), `/v1/agent/chat` 답변, PT-84 문항 변형 생성·검증, `/v1/agent/summarize`(PT-106). 예외: Agent 라우터와 agent 판단(7.8)은 분류·판단만 하고 `chat_stream`을 거치지 않으며, 설정과 관계없이 항상 `think=false`다 |
 | 채점 | `purpose=grade`는 설정과 관계없이 `think=false`와 9절 조건 그대로다 |
 | 생각 미지원 모델 | Ollama 0.40.18은 생각 기능이 없는 모델에 `think=true`를 보내면 모델을 올리기 전에 400 `"<model>" does not support thinking`을 돌려준다(`gemma3:4b`로 확인). `think=true`를 보냈다가 오류 본문에 `think`가 있는 400을 받았을 때만 `think`를 빼고 **한 번만** 다시 보낸다. `think=false`(기본, 채점 포함)가 거절되면 다시 보내지 않고 `llm_unavailable`이다: `think`를 빼면 Ollama가 생각을 다시 켜기 때문이다(0.40.18이 미지원 모델의 `false`를 거절하지 않는다는 실측은 없다). 다른 400·재시도 실패도 `llm_unavailable` |
 | 생각 조각 | `think=true`일 때 Ollama는 생각을 `message.thinking`으로 따로 보낸다. 답변 조각은 `message.content`만이며 생각은 내보내지 않는다(수정 전에도 같았다). 생각만 하고 본문 없이 끝나면 기존 빈 답변 처리(Agent `llm_unavailable`, 요약 502 `empty_summary`, 변형 `invalid_format`)를 따른다 |
-| 바꾸지 않은 것 | 온도 등 `options`는 채점 외 경로에 보내지 않는다(서버·Modelfile 값). 예외: Agent 라우터(7.8)는 `temperature 0`, `seed 0`, `num_predict 40`을 보낸다. `num_ctx`는 2026-12-09부터 `MODEL_NUM_CTX`를 넣었을 때만 보낸다(10.1, 비우면 이전과 같이 보내지 않음). Claude 대체 경로에는 `think`·`thinking`을 보내지 않는다(현재 Claude 모델은 생략하면 생각이 켜짐, 생각 블록은 답변으로 내보내지 않음) |
+| 바꾸지 않은 것 | 온도 등 `options`는 채점 외 경로에 보내지 않는다(서버·Modelfile 값). 예외: Agent 라우터(7.8)는 `temperature 0`, `seed 0`, `num_predict 40`을, agent 판단(7.8)은 `temperature 0`, `seed 0`, `num_predict 80`을 보낸다(둘 다 `num_ctx`는 10.1 값). `num_ctx`는 2026-12-09부터 `MODEL_NUM_CTX`를 넣었을 때만 보낸다(10.1, 비우면 이전과 같이 보내지 않음). Claude 대체 경로에는 `think`·`thinking`을 보내지 않는다(현재 Claude 모델은 생략하면 생각이 켜짐, 생각 블록은 답변으로 내보내지 않음) |
 | 운영 반영 | AI 노드 `.env.ai-node`에 값을 넣을 필요가 없다(기본 `false`). 생각을 켜 보려면 `MODEL_THINK=true` 후 컨테이너를 다시 만든다 |
 
 ### 10.1 Ollama 문맥 길이 `MODEL_NUM_CTX` (2026-12-09)
@@ -710,7 +722,7 @@ AI 노드 Ollama 0.40.21은 `qwen3.5:4b`(Modelfile에 `num_ctx` 없음, 모델 �
 | 항목 | 내용 |
 | --- | --- |
 | 설정 | FastAPI `MODEL_NUM_CTX`: 비우면 보내지 않음(기본, 이전과 같음), 아니면 2048~65536 정수. 그 밖의 값은 설정 오류이고 앱이 시작하지 않는다(시작 검사) |
-| 적용 범위 | `MODEL_NAME` 모델을 부르는 모든 호출에 같은 값을 `options.num_ctx`로 보낸다: `/v1/chat`, `/v1/agent/chat` 답변·라우터(7.8), PT-84 변형, `/v1/agent/summarize`, `/v1/ocr`. 값이 같아야 Ollama가 채팅과 OCR 사이에 모델을 다시 올리지 않는다 |
+| 적용 범위 | `MODEL_NAME` 모델을 부르는 모든 호출에 같은 값을 `options.num_ctx`로 보낸다: `/v1/chat`, `/v1/agent/chat` 답변·라우터·agent 판단(7.8), PT-84 변형, `/v1/agent/summarize`, `/v1/ocr`. 값이 같아야 Ollama가 채팅과 OCR 사이에 모델을 다시 올리지 않는다 |
 | 채점 | 보내지 않는다(채점 모델 Modelfile `num_ctx 4096` = 학습·평가 조건) |
 | 기본값 | 코드 기본은 비움(보내지 않음). compose(AI 노드·로컬·EC2 `--profile ec2-ai`)는 `${MODEL_NUM_CTX-8192}`: 변수가 없으면 `8192`, `MODEL_NUM_CTX=`처럼 비워 두면 빈 값 그대로라 보내지 않는다. env 예시는 `8192`(PM 결정 2026-12-09): Agent 예산 6000이 FastAPI가 도는 곳마다 같이 들어가도록. Ollama를 쓰지 않는 경로(Claude·OpenAI)에는 영향이 없다 |
 | 실측 | AI 노드 `MODEL_NUM_CTX=8192`. 실측: qwen 3.1GB→3.3GB, qwen + bge-m3 4558→4630MiB, 웜 생성 1.26~1.67s로 4096과 차이 없음 |

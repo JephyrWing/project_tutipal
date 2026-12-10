@@ -1,14 +1,16 @@
 """Run one agent turn and stream NDJSON lines (contract 7.5-7.8).
 
-The graph decides: rules, then on answer turns one local router call for the route (contract 7.8). This
-module then performs the decision: the PT-84
-variant tool, a need_search line, or the single answer call through the existing stream_chat,
-so cancellation and provider fallback stay exactly as in /v1/chat.
+The graph decides (contract 7.8): rules, then on answer turns the local router (route) and the agent loop
+(search or answer). A search pauses the graph in its tools node; this module sends need_search with the
+thread id in search.state, and Spring's next call resumes that thread with the new materials. This module
+then performs the decision: the PT-84 variant tool, a need_search line, or the single answer call through
+the existing stream_chat, so cancellation and provider fallback stay exactly as in /v1/chat.
 
 `stream_chat` and `generate_question_variant` are module globals looked up at call time so
 tests can replace them. Logs carry node names, counts and outcomes only, never request text.
 """
 import asyncio
+import hashlib
 import json
 import logging
 import math
@@ -23,10 +25,10 @@ from app.models.question_variant import VariantFailure, VariantResult
 from app.services.agent import prompts
 from app.services.agent.classify import PROTECTED_WINDOW
 from app.services.agent.context import BUDGET, FittedContext, fit_context, shorten
-from app.services.agent.graph import shared_graph
+from app.services.agent.graph import claim_paused, forget, new_thread, run_turn
 from app.services.agent.nodes import hint_values
 from app.services.agent.router import router_mode
-from app.services.agent.search_gate import next_state, previous_queries
+from app.services.agent.search_gate import next_state, previous_queries, state_thread
 from app.services.agent.tools import ANSWER_QUESTION, ToolNotAllowed, require_tool
 from app.services.inference_service import stream_chat
 from app.services.question_variant_service import generate_question_variant
@@ -103,7 +105,17 @@ async def _stop(task: asyncio.Task | None) -> None:
     await asyncio.gather(task, return_exceptions=True)
 
 
-def _initial_state(request: AgentChatRequest, deadline: float | None = None) -> dict:
+def _binding(request: AgentChatRequest) -> str:
+    """Fields a resumed thread must share with this request, hashed: everything the graph state was built from
+    (the protected window included, since hint_node reads it from the checkpoint)."""
+    window = [m.model_dump() for m in request.context.messages[-PROTECTED_WINDOW:]]
+    key = json.dumps([request.agent, request.context.scope.model_dump(mode="json"), request.question, window,
+                      list(request.allowedTools), request.policy.topic, request.policy.preferMaterials],
+                     ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()
+
+
+def _initial_state(request: AgentChatRequest, binding: str = "") -> dict:
     window = [m.model_dump() for m in request.context.messages[-PROTECTED_WINDOW:]]
     return {
         "agent": request.agent,
@@ -120,10 +132,13 @@ def _initial_state(request: AgentChatRequest, deadline: float | None = None) -> 
         "hint_level": None,
         "suggest_help": False,
         "router_mode": router_mode(),
-        "deadline_at": deadline,
+        "binding": binding,
         # Not routed by the model unless the turn passes router_node (answer turns only).
         "router": "rules",
         "router_ms": 0,
+        # Not decided by the model unless the turn passes agent_node with search allowed.
+        "search_by": "rules",
+        "action_ms": 0,
         "nodes": [],
     }
 
@@ -143,6 +158,8 @@ class _Turn:
         self.hint_level = decided["hint_level"]
         self.suggest_help = decided["suggest_help"]
         self.router = decided.get("router", "rules")
+        self.search_by = decided.get("search_by", "rules")
+        self.resumed = False
         self.llm_calls = 0
         self.variant: str | None = None
         self.retryable = False
@@ -168,6 +185,8 @@ class _Turn:
             "hintLevel": self.hint_level,
             "suggestHelp": self.suggest_help,
             "router": self.router,
+            "searchBy": self.search_by,
+            "resumed": self.resumed,
             "searchRound": self.request.search.round,
             "variant": self.variant,
             "retryable": self.retryable,
@@ -177,24 +196,64 @@ class _Turn:
         }})
 
 
+async def _decide(request: AgentChatRequest, deadline: float) -> tuple[dict, str | None, str, bool]:
+    """(graph values, need_search query or None, thread id, resumed). Resumes the paused thread named by
+    search.state when it still matches this request; otherwise runs the graph from START."""
+    materials = [m.model_dump() for m in request.materials]
+    binding = _binding(request)
+    thread = state_thread(request.search.state)
+    if thread is not None and request.search.round > 0:
+        values = await claim_paused(thread)
+        if (values is not None and values.get("binding") == binding
+                and values.get("search_round") == request.search.round - 1):
+            out, query = await run_turn(thread, state=None, materials=materials, deadline_at=deadline,
+                                        resume={"material_count": len(materials)})
+            return out, query, thread, True
+        if values is not None:
+            forget(thread)
+        log.info("agent thread restart round=%d", request.search.round)
+    thread = new_thread()
+    out, query = await run_turn(thread, state=_initial_state(request, binding), materials=materials,
+                                deadline_at=deadline)
+    return out, query, thread, False
+
+
 async def run_agent(request: AgentChatRequest) -> AsyncIterator[str]:
     started = _now()
     deadline = started + deadline_seconds()
-    decided = await shared_graph().ainvoke(_initial_state(request, deadline))
+    # The model decisions (router, agent loop) run before any output: ping meanwhile and keep the deadline.
+    task = asyncio.create_task(_decide(request, deadline))
+    try:
+        while not await _tick(task, deadline):
+            yield _PING
+        decided, query, thread, resumed = task.result()
+    except _DeadlineReached:
+        await _stop(task)
+        log.warning("agent decision deadline reached")
+        yield _line({"error": "agent_timeout"})
+        return
+    finally:
+        if not task.done():
+            task.cancel()
+            _background.add(task)
+            task.add_done_callback(_background.discard)
     turn = _Turn(request, decided)
+    turn.resumed = resumed
     outcome = "error"
     try:
         # round = request search.round, so need_search turns can be counted per round (no question or query text).
-        log.info("agent decided agent=%s nodes=%s route=%s hint=%s help=%s action=%s round=%d router=%s routerMs=%d",
+        log.info("agent decided agent=%s nodes=%s route=%s hint=%s help=%s action=%s round=%d router=%s routerMs=%d "
+                 "searchBy=%s actionMs=%d resumed=%s",
                  request.agent, ",".join(turn.nodes), turn.route, turn.hint_level, turn.suggest_help,
-                 decided["action"], request.search.round, turn.router, decided.get("router_ms", 0))
+                 "need_search" if query is not None else decided["action"], request.search.round, turn.router,
+                 decided.get("router_ms", 0), turn.search_by, decided.get("action_ms", 0), resumed)
+        if query is not None:
+            state = next_state(request.search.state, query, thread)
+            outcome = "need_search"
+            yield _line({"status": "need_search", "query": query, "state": state})
+            return
         if decided["action"] == "error":
             yield _line({"error": decided["error"]})
-            return
-        if decided["action"] == "need_search":
-            state = next_state(request.search.state, decided["query"])
-            outcome = "need_search"
-            yield _line({"status": "need_search", "query": decided["query"], "state": state})
             return
 
         variant_fallback = False
