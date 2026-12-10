@@ -14,7 +14,7 @@ from agent_support import FakeVariant, meta_of, personal_body, run, student_body
 from app.clients import ollama_client
 from app.clients.ollama_client import ModelUnavailable
 from app.core.settings import ModelSettings
-from app.services.agent import prompts, router
+from app.services.agent import action, prompts, router
 from app.services.agent.classify import Route
 from app.services.agent.graph import build_graph
 
@@ -40,12 +40,18 @@ class FakeRouter:
         return self.result
 
 
+async def _answer_action(content):
+    return "answer", ""
+
+
 @pytest.fixture
 def llm_router(monkeypatch):
     def install(result="code_debug"):
         fake = FakeRouter(result)
         monkeypatch.setenv("AGENT_ROUTER", "llm")
         monkeypatch.setattr(router, "ask_router", fake)
+        # The agent loop's model decision (test_agent_loop.py covers it): answer with the attached materials.
+        monkeypatch.setattr(action, "ask_action", _answer_action)
         return fake
     return install
 
@@ -68,7 +74,7 @@ async def test_router_route_drives_meta_and_prompt(monkeypatch, llm_router):
     meta = meta_of(events)
     assert meta["route"] == "code_debug"
     assert meta["router"] == "llm"
-    assert meta["nodes"] == ["classify", "router", "hint", "compose", "respond"]
+    assert meta["nodes"] == ["classify", "router", "agent", "hint", "compose", "respond"]
     assert meta["llmCalls"] == 1  # router calls are not answer calls
     assert prompts.CODE_DEBUG_RULE in llm.systems[0]
     assert fake.questions == [body["question"]]
@@ -129,7 +135,7 @@ async def test_personal_is_routed_but_never_stuck_or_hinted(monkeypatch, llm_rou
     llm_router("answer_request")
     events, _, _ = await run(personal_body(question="모르겠어요 답 줘"), monkeypatch)
     meta = meta_of(events)
-    assert meta["nodes"] == ["classify", "router", "compose", "respond"]
+    assert meta["nodes"] == ["classify", "router", "agent", "compose", "respond"]
     assert (meta["route"], meta["hintLevel"], meta["suggestHelp"], meta["router"]) == \
         ("answer_request", None, False, "llm")
 
@@ -145,12 +151,11 @@ async def test_student_stuck_comes_from_rule_words_or_answer_request(monkeypatch
         ("concept", False, "llm")
 
 
-async def test_variant_and_need_search_turns_never_call_the_router(monkeypatch, llm_router):
+async def test_variant_turns_never_call_the_router(monkeypatch, llm_router):
+    # Search turns call it once before the loop; test_agent_loop.py checks a resumed round does not repeat it.
     fake = llm_router("code_debug")
     events, _, _ = await run(variant_body(), monkeypatch)
     assert meta_of(events)["router"] == "rules"
-    events, _, _ = await run(student_body(materials=[]), monkeypatch)
-    assert events[-1]["status"] == "need_search"
     failed = FakeVariant({"status": "failed", "attempts": 3, "failure_reasons": ["concept_mismatch"]})
     events, _, _ = await run(variant_body(), monkeypatch, variant=failed)
     assert meta_of(events)["router"] == "rules"
@@ -169,7 +174,7 @@ async def test_rules_mode_matches_the_previous_graph(monkeypatch, llm_router):
     fake = llm_router("code_debug")
     monkeypatch.setenv("AGENT_ROUTER", "rules")
     meta = meta_of((await run(student_body(question="정답 좀"), monkeypatch))[0])
-    assert meta["nodes"] == ["classify", "hint", "compose", "respond"]
+    assert meta["nodes"] == ["classify", "agent", "hint", "compose", "respond"]
     assert (meta["route"], meta["router"]) == ("answer_request", "rules")
     assert fake.questions == []
 

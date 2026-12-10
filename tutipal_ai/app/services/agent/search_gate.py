@@ -56,6 +56,13 @@ def previous_queries(state: dict | None) -> list[str]:
     return list(SearchState.model_validate(state).queries) if state else []
 
 
-def next_state(previous: dict | None, query: str) -> dict:
-    """State for the next round: previous queries only, never memories, summary or material text (6.8)."""
-    return SearchState(v=SEARCH_STATE_VERSION, queries=[*previous_queries(previous), query]).model_dump()
+def state_thread(state: dict | None) -> str | None:
+    """The paused graph thread named by search.state, if any."""
+    return SearchState.model_validate(state).thread if state else None
+
+
+def next_state(previous: dict | None, query: str, thread: str | None = None) -> dict:
+    """State for the next round: previous queries and the paused thread id only, never memories, summary or
+    material text (6.8)."""
+    return SearchState(v=SEARCH_STATE_VERSION, queries=[*previous_queries(previous), query],
+                       thread=thread).model_dump(exclude_none=True)
